@@ -512,11 +512,13 @@ function PublicDownloadPage() {
   // Check if game is already installed
   useEffect(() => {
     if (!gameData?.game) return;
+    setIsGameInstalled(false);
     installedGamesService
       .checkGameStatus(gameData.game, gameData.version)
       .then(({ isInstalled, needsUpdate }) => {
         setIsGameInstalled(isInstalled && !needsUpdate && !gameData.isUpdating);
-      });
+      })
+      .catch(() => setIsGameInstalled(false));
   }, [gameData?.game, gameData?.version, gameData?.isUpdating]);
 
   useEffect(() => {
