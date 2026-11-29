@@ -5556,6 +5556,29 @@
       "refresh": "Refresh adapters",
       "title": "Bind to network interface"
     },
+    "torrentClient": {
+      "builtin": "Built-in",
+      "builtinDescription": "Ascendara downloads torrents itself.",
+      "connected": "Connected to qBittorrent {{version}}",
+      "errors": {
+        "auth": "qBittorrent rejected the username or password.",
+        "badResponse": "qBittorrent sent a response Ascendara doesn't understand. Check the address.",
+        "banned": "qBittorrent has temporarily blocked this computer after too many failed sign-ins. Wait a while and try again.",
+        "unreachable": "Could not reach qBittorrent. Make sure it's running with the Web UI turned on."
+      },
+      "host": "Host",
+      "localPath": "Same folder on this computer",
+      "password": "Password",
+      "pathMapping": "Folder mapping",
+      "pathMappingHint": "Only needed when qBittorrent runs on another computer or in Docker. Ascendara copies finished downloads from this folder, so this computer must be able to open it, for example through a network share.",
+      "port": "Port",
+      "qbittorrent": "qBittorrent",
+      "qbittorrentDescription": "Torrents are sent to your qBittorrent, which downloads them and keeps seeding. Ascendara copies the finished files and installs the game.",
+      "remotePath": "qBittorrent's download folder",
+      "title": "Torrent client",
+      "username": "Username",
+      "webUiHint": "Turn on the Web UI in qBittorrent under Tools → Options → Web UI. Torrents are added to the \"Ascendara\" category."
+    },
     "torrentLockedBySourceNote": "Torrenting can't be disabled while {{name}} is selected - some of its torrent links require Ascendara's local torrent client. Change the external source in Local Refresh first.",
     "torrentRequiredBySource": "Your selected external source requires torrenting.",
     "torrentWarningDialog": {
@@ -5568,7 +5591,7 @@
       "vpnWarning": "Your IP address will be visible to other peers. Use a VPN to protect your privacy and avoid potential legal issues."
     },
     "torrenting": "Torrenting",
-    "torrentingDescription": "Download torrents directly with Ascendara's built-in torrent client. A VPN is strongly recommended.",
+    "torrentingDescription": "Download torrents with Ascendara's built-in client or your own qBittorrent. A VPN is strongly recommended.",
     "torznab": {
       "apiKey": "API key",
       "apiKeyHint": "Found in Prowlarr under Settings > General > Security.",

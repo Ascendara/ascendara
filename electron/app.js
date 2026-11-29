@@ -404,6 +404,7 @@ function registerCriticalHandlers() {
   require("./modules/downloads/privateSources").registerPrivateSourceHandlers();
   require("./modules/sources/torznab").registerTorznabHandlers();
   require("./modules/downloads/usenet").registerUsenetHandlers();
+  require("./modules/downloads/qbittorrent").registerQbittorrentHandlers();
   games.registerGameHandlers();
   require("./modules/library/libraryTransfer").registerLibraryTransferHandlers();
   require("./modules/library/steamShortcuts").registerSteamShortcutHandlers();

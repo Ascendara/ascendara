@@ -228,6 +228,9 @@ contextBridge.exposeInMainWorld("electron", {
     test: () => ipcRenderer.invoke("usenet-test"),
     start: options => ipcRenderer.invoke("usenet-start", options),
   },
+  qbittorrent: {
+    test: () => ipcRenderer.invoke("qbittorrent-test"),
+  },
   setExternalSourceJson: (sourceId, data) =>
     ipcRenderer.invoke("set-external-source-json", sourceId, data),
   getExternalSourceJson: sourceId =>

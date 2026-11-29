@@ -138,6 +138,7 @@ test("every sensitive setting gets the stored format", async () => {
         "torznabApiKey",
         "usenetApiKey",
         "usenetPassword",
+        "torrentPassword",
       ];
       assert.deepEqual(manager.sensitiveKeys, names);
       for (const name of names)

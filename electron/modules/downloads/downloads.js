@@ -118,10 +118,16 @@ function registerDownloadHandlers() {
   const settingsManager = getSettingsManager();
   // The downloader reads the same settings file as this app instance, so a
   // development build never picks up the installed app's thread count or limit.
-  const downloaderEnv = () => ({
-    ...process.env,
-    ASCENDARA_SETTINGS: settingsManager.filePath,
-  });
+  const downloaderEnv = () => {
+    const env = { ...process.env, ASCENDARA_SETTINGS: settingsManager.filePath };
+    // The settings file keeps the password sealed; hand the downloader the
+    // readable one for the qBittorrent Web UI.
+    const settings = settingsManager.getSettings();
+    if (settings.torrentClient === "qbittorrent") {
+      env.ASCENDARA_QBIT_PASSWORD = settings.torrentPassword || "";
+    }
+    return env;
+  };
 
   ipcMain.handle("extraction-recovery-action", async (_, game, requestId, action) => {
     if (!["retry", "cancel"].includes(action)) {

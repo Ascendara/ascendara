@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { resetPageTours } from "@/components/PageTours";
 import { Input } from "@/components/ui/input";
 import DownloadLimitSelector from "@/components/DownloadLimitSelector";
-import TorrentInterfaceSelector from "@/components/TorrentInterfaceSelector";
+import TorrentClientSettings from "@/components/TorrentClientSettings";
 import { motion, AnimatePresence } from "framer-motion";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
@@ -2159,7 +2159,7 @@ function Settings() {
                   />
                 </div>
                 {settings.torrentEnabled && (
-                  <TorrentInterfaceSelector
+                  <TorrentClientSettings
                     settings={settings}
                     onSettingChange={handleSettingChange}
                   />

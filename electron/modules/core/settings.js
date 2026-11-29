@@ -48,6 +48,7 @@ class SettingsManager {
       "torznabApiKey",
       "usenetApiKey",
       "usenetPassword",
+      "torrentPassword",
     ];
     // Logins from features that are gone. Nothing reads them, but files can still hold them.
     this.retiredSensitiveKeys = ["twitchSecret", "twitchClientId"];
@@ -94,10 +95,15 @@ class SettingsManager {
       // The client's download folder as it sees it, and as this computer sees it
       usenetRemotePath: "",
       usenetLocalPath: "",
+      // "builtin" or "qbittorrent": which client downloads torrents
+      torrentClient: "builtin",
       torrentHost: "localhost",
       torrentPort: 8080,
       torrentUsername: "admin",
       torrentPassword: "adminadmin",
+      // qBittorrent's download folder as it sees it, and as this computer sees it
+      torrentRemotePath: "",
+      torrentLocalPath: "",
       useTorboxForTorrents: true,
       fallbackToQbittorrentOnTorboxFailure: false,
       rpcEnabled: true,
