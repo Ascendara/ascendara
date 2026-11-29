@@ -17,6 +17,7 @@ import {
   Download,
   Search,
   Edit3,
+  Gamepad2,
   ThumbsUp,
   Music2,
   Trophy,
@@ -1086,6 +1087,7 @@ const EditGameInfoDialog = ({
   onClose,
   gameName,
   currentAppId,
+  currentMetadataId,
   steamData,
   t,
   onSave,
@@ -1096,7 +1098,10 @@ const EditGameInfoDialog = ({
   const [isSearching, setIsSearching] = useState(false);
   const [selectedGame, setSelectedGame] = useState(null);
   const [manualAppId, setManualAppId] = useState(currentAppId || "");
-  const [activeTab, setActiveTab] = useState("search"); // "search" or "manual"
+  // Games Steam does not list, from the LaunchBox games database
+  const [otherResults, setOtherResults] = useState(null);
+  const [selectedOther, setSelectedOther] = useState(null);
+  const [activeTab, setActiveTab] = useState("search"); // "search", "other" or "manual"
 
   // Reset state when dialog opens
   useEffect(() => {
@@ -1105,9 +1110,19 @@ const EditGameInfoDialog = ({
       setSearchResults([]);
       setSelectedGame(null);
       setManualAppId(currentAppId || "");
-      setActiveTab("search");
+      setOtherResults(null);
+      setSelectedOther(null);
+      setActiveTab(currentMetadataId ? "other" : "search");
     }
-  }, [open, gameName, currentAppId]);
+  }, [open, gameName, currentAppId, currentMetadataId]);
+
+  const handleSearchOther = async () => {
+    if (!searchQuery.trim()) return;
+    setIsSearching(true);
+    setSelectedOther(null);
+    setOtherResults(await steamService.searchOtherPlatforms(searchQuery));
+    setIsSearching(false);
+  };
 
   const handleSearch = async () => {
     if (!searchQuery.trim()) return;
@@ -1154,16 +1169,22 @@ const EditGameInfoDialog = ({
   };
 
   const handleSave = () => {
+    if (activeTab === "other") {
+      if (!selectedOther) return;
+      onSave(null, selectedOther.title, String(selectedOther.id));
+      onClose();
+      return;
+    }
     if (!manualAppId) {
       toast.error(t("gameScreen.steamAppIdRequired"));
       return;
     }
-    onSave(manualAppId, selectedGame?.name || gameName);
+    onSave(manualAppId, selectedGame?.name || gameName, null);
     onClose();
   };
 
   const handleClear = () => {
-    onSave(null, null); // Clear the steam app id
+    onSave(null, null, null); // Clear the match
     onClose();
   };
 
@@ -1197,7 +1218,11 @@ const EditGameInfoDialog = ({
                 <div>
                   <p className="font-semibold text-foreground">{steamData.name}</p>
                   <p className="text-xs text-muted-foreground">
-                    App ID: {steamData.appid}
+                    {steamData.appid
+                      ? `App ID: ${steamData.appid}`
+                      : t("gameScreen.otherPlatformLabel", {
+                          platform: steamData.platform || "",
+                        })}
                   </p>
                 </div>
               </div>
@@ -1216,6 +1241,17 @@ const EditGameInfoDialog = ({
             >
               <Search className="mr-2 h-4 w-4" />
               {t("gameScreen.searchSteam")}
+            </Button>
+            <Button
+              variant={activeTab === "other" ? "default" : "outline"}
+              size="sm"
+              onClick={() => setActiveTab("other")}
+              className={
+                activeTab === "other" ? "bg-primary text-secondary" : "text-foreground"
+              }
+            >
+              <Gamepad2 className="mr-2 h-4 w-4" />
+              {t("gameScreen.searchOtherPlatforms")}
             </Button>
             <Button
               variant={activeTab === "manual" ? "default" : "outline"}
@@ -1242,7 +1278,79 @@ const EditGameInfoDialog = ({
             </Button>
           </div>
 
-          {activeTab === "search" ? (
+          {activeTab === "other" ? (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                {t("gameScreen.otherPlatformsHelp")}
+              </p>
+              <div className="flex gap-2">
+                <Input
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  placeholder={t("gameScreen.searchOtherPlatformsPlaceholder")}
+                  onKeyDown={e => e.key === "Enter" && handleSearchOther()}
+                  className="text-foreground"
+                />
+                <Button
+                  onClick={handleSearchOther}
+                  disabled={isSearching || !searchQuery.trim()}
+                  className="bg-primary text-secondary"
+                >
+                  {isSearching ? (
+                    <Loader className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Search className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
+
+              <div className="max-h-64 space-y-2 overflow-y-auto">
+                {otherResults?.length === 0 && (
+                  <p className="py-4 text-center text-sm text-muted-foreground">
+                    {t("gameScreen.otherPlatformsNoResults")}
+                  </p>
+                )}
+                {otherResults?.map(entry => (
+                  <div
+                    key={entry.id}
+                    onClick={() => setSelectedOther(entry)}
+                    className={cn(
+                      "flex cursor-pointer items-center gap-3 rounded-lg border p-3 transition-all",
+                      selectedOther?.id === entry.id
+                        ? "border-primary bg-primary/10"
+                        : "border-border hover:border-primary/50"
+                    )}
+                  >
+                    {entry.cover ? (
+                      <img
+                        src={entry.cover}
+                        alt={entry.title}
+                        className="h-16 w-12 rounded object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-16 w-12 items-center justify-center rounded bg-muted">
+                        <ImageIcon className="h-5 w-5 text-muted-foreground" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-foreground">{entry.title}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {[entry.platform, entry.year].filter(Boolean).join(" · ")}
+                      </p>
+                      {entry.description && (
+                        <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                          {entry.description}
+                        </p>
+                      )}
+                    </div>
+                    {selectedOther?.id === entry.id && (
+                      <Check className="h-5 w-5 text-primary" />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : activeTab === "search" ? (
             <div className="space-y-4">
               <div className="flex gap-2">
                 <Input
@@ -1325,7 +1433,7 @@ const EditGameInfoDialog = ({
         </div>
 
         <AlertDialogFooter className="mt-4 flex gap-2">
-          {currentAppId && (
+          {(currentAppId || currentMetadataId) && (
             <Button variant="outline" className="text-red-500" onClick={handleClear}>
               {t("gameScreen.clearMatch")}
             </Button>
@@ -1336,7 +1444,7 @@ const EditGameInfoDialog = ({
           <Button
             className="bg-primary text-secondary"
             onClick={handleSave}
-            disabled={!manualAppId}
+            disabled={activeTab === "other" ? !selectedOther : !manualAppId}
           >
             {t("common.save")}
           </Button>
@@ -2027,10 +2135,12 @@ function InstalledGameScreen() {
     if (!game) return;
     if (game.steamAppId) {
       fetchSteamDataByAppId(game.steamAppId);
+    } else if (game.metadataId) {
+      fetchOtherPlatformData(game.metadataId);
     } else {
       fetchSteamData(game.game || game.name);
     }
-  }, [game?.steamAppId, game?.game, game?.name]);
+  }, [game?.steamAppId, game?.metadataId, game?.game, game?.name]);
 
   // Set up event listeners
   useEffect(() => {
@@ -2800,7 +2910,7 @@ function InstalledGameScreen() {
   };
 
   // Handle saving edited Steam info
-  const handleEditSteamInfoSave = async (appId, gameName) => {
+  const handleEditSteamInfoSave = async (appId, gameName, metadataId = null) => {
     const currentGameName = game?.game || game?.name;
     if (!currentGameName) return;
 
@@ -2815,6 +2925,12 @@ function InstalledGameScreen() {
         } else {
           delete updatedData.steamAppId;
         }
+        // A game matches Steam or another platform, never both
+        if (metadataId && !appId) {
+          updatedData.metadataId = metadataId;
+        } else {
+          delete updatedData.metadataId;
+        }
 
         // Save updated entry
         const saveResult = await window.electron.writeGameEntry(
@@ -2825,12 +2941,18 @@ function InstalledGameScreen() {
         if (saveResult.success) {
           toast.success(t("gameScreen.steamInfoUpdated"));
           // Update local game state
-          setGame(prev => ({ ...prev, steamAppId: appId }));
+          setGame(prev => ({
+            ...prev,
+            steamAppId: appId || undefined,
+            metadataId: (!appId && metadataId) || undefined,
+          }));
           // Clear current steam data and re-fetch
           setSteamData(null);
           if (appId) {
             // Fetch new data by app ID
             fetchSteamDataByAppId(appId);
+          } else if (metadataId) {
+            fetchOtherPlatformData(metadataId);
           }
         } else {
           toast.error(t("gameScreen.steamInfoUpdateError"));
@@ -2840,6 +2962,22 @@ function InstalledGameScreen() {
       console.error("Error saving Steam info:", error);
       toast.error(t("gameScreen.steamInfoUpdateError"));
     }
+  };
+
+  // Fetch a match from another platform (LaunchBox games database)
+  const fetchOtherPlatformData = async metadataId => {
+    try {
+      setSteamLoading(true);
+      const data = await steamService.getOtherPlatformGame(metadataId);
+      if (data) {
+        setSteamData(data);
+      } else {
+        toast.error(t("gameScreen.steamDataNotFound"));
+      }
+    } catch (error) {
+      console.error("Error fetching other platform data:", error);
+    }
+    setSteamLoading(false);
   };
 
   // Fetch Steam data by specific App ID
@@ -2915,7 +3053,8 @@ function InstalledGameScreen() {
       // Steam API is always available (hardcoded)
       console.log("Fetching game data from Steam API");
 
-      const data = await steamService.getGameDetails(gameName);
+      // Library games may not be on Steam: look on other platforms too
+      const data = await steamService.getGameDetails(gameName, { otherPlatforms: true });
 
       if (data) {
         if (data.screenshots && data.screenshots.length > 0) {
@@ -3875,6 +4014,7 @@ function InstalledGameScreen() {
         onClose={() => setShowEditGameInfo(false)}
         gameName={game?.game || game?.name}
         currentAppId={game?.steamAppId || steamData?.appid}
+        currentMetadataId={game?.metadataId || steamData?.metadataId}
         steamData={steamData}
         t={t}
         onSave={handleEditSteamInfoSave}

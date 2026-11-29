@@ -17,6 +17,10 @@ const STEAM_STORE_SEARCH_URL = `${STEAM_PROXY_BASE}/search`;
 // A Steam request that never answers would keep the game page loading forever
 const STEAM_FETCH_TIMEOUT_MS = 15000;
 const STEAM_APP_DETAILS_URL = `${STEAM_PROXY_BASE}/appdetails`;
+// LaunchBox's games database on the Ascendara API, for games Steam does not
+// list: console exclusives, recompilations and ports
+const OTHER_PLATFORMS_SEARCH_URL = `${API_URL}/api/metadata/search`;
+const OTHER_PLATFORMS_GAME_URL = `${API_URL}/retro/metadata/game`;
 // A busy proxy (429, 5xx, network) gets one more try after a short wait
 const STEAM_FETCH_TRIES = 2;
 const STEAM_RETRY_DELAY_MS = 800;
@@ -774,10 +778,112 @@ const removeDuplicatedPhrases = text => {
   return text;
 };
 
+const splitList = value =>
+  (value || "")
+    .split(";")
+    .map(item => item.trim())
+    .filter(Boolean);
+
+/**
+ * Format a LaunchBox games database entry like Steam data, so game pages show
+ * it the same way. It has no App ID, screenshots or system requirements.
+ * @param {Object} entry - Game from the API's metadata search or lookup
+ * @returns {Object|null} Formatted game data
+ */
+const formatOtherPlatformData = entry => {
+  if (!entry?.id) return null;
+  const description = entry.description || "";
+  return {
+    id: `launchbox-${entry.id}`,
+    appid: null,
+    metadataId: String(entry.id),
+    name: entry.title,
+    type: "game",
+    summary: description,
+    description,
+    storyline: null,
+    full_description: description,
+    about_the_game: null,
+    cover: entry.cover
+      ? { id: entry.id, url: entry.cover, formatted_url: entry.cover }
+      : null,
+    screenshots: [],
+    formatted_screenshots: [],
+    videos: [],
+    similar_games: [],
+    genres: splitList(entry.genres).map(name => ({ id: name, name })),
+    platforms: entry.platform ? [{ id: entry.platform, name: entry.platform }] : [],
+    platform: entry.platform || null,
+    developers: splitList(entry.developer),
+    publishers: [],
+    release_date: entry.year || "",
+    site_detail_url: null,
+    system_requirements: null,
+    features: [],
+    source: "launchbox",
+  };
+};
+
+/**
+ * Search games on every platform, for library games that are not on Steam
+ * @param {string} query - Title to search for
+ * @returns {Promise<Array>} Matches, each with `match`: exact, prefix or contains
+ */
+const searchOtherPlatforms = async query => {
+  if (!query?.trim()) return [];
+  try {
+    const response = await fetch(
+      `${OTHER_PLATFORMS_SEARCH_URL}?q=${encodeURIComponent(query.trim())}`,
+      { signal: AbortSignal.timeout(STEAM_FETCH_TIMEOUT_MS) }
+    );
+    if (!response.ok) return [];
+    const data = await response.json();
+    return Array.isArray(data?.games) ? data.games : [];
+  } catch (error) {
+    console.warn("Other platforms search failed:", error);
+    return [];
+  }
+};
+
+/**
+ * Get one game from the LaunchBox games database by its ID
+ * @param {string} metadataId - LaunchBox database ID saved on the game
+ * @returns {Promise<Object|null>} Formatted game data
+ */
+const getOtherPlatformGame = async metadataId => {
+  if (!/^\d{1,20}$/.test(String(metadataId || ""))) return null;
+  try {
+    const response = await fetch(`${OTHER_PLATFORMS_GAME_URL}/${metadataId}`, {
+      signal: AbortSignal.timeout(STEAM_FETCH_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+    return formatOtherPlatformData(await response.json());
+  } catch (error) {
+    console.warn("Other platforms lookup failed:", error);
+    return null;
+  }
+};
+
+/**
+ * The other-platforms entry whose title is exactly this game's, if any. Only
+ * an exact title is used without asking, so a game never gets another's info.
+ */
+const findOtherPlatformGame = async gameName => {
+  const cached = gameApiCache.getCachedGame(gameName, "launchbox");
+  if (cached) return cached;
+  const exact = (await searchOtherPlatforms(gameName)).find(
+    entry => entry.match === "exact"
+  );
+  const formatted = formatOtherPlatformData(exact);
+  if (formatted) gameApiCache.cacheGame(gameName, formatted, "launchbox");
+  return formatted;
+};
+
 /**
  * Get game details from Steam API
  * @param {string} gameName - Name of the game
- * @param {Object} config - Configuration (not used, kept for compatibility)
+ * @param {Object} config - `otherPlatforms` also looks beyond Steam when it has
+ *   no match, for games in the library
  * @returns {Promise<Object>} Game details from Steam
  */
 const getGameDetails = async (gameName, config = {}) => {
@@ -805,11 +911,14 @@ const getGameDetails = async (gameName, config = {}) => {
   // Cache the data if we found any
   if (gameData) {
     gameApiCache.cacheGame(gameName, gameData, "steam", getDetailsLanguage());
-  } else {
-    console.log(`No game data found for: ${gameName}`);
+    return gameData;
   }
-
-  return gameData;
+  if (config.otherPlatforms) {
+    const other = await findOtherPlatformGame(gameName);
+    if (other) return other;
+  }
+  console.log(`No game data found for: ${gameName}`);
+  return null;
 };
 
 /**
@@ -847,6 +956,11 @@ export default {
   getGameDetailsSteam,
   getGameDetailByIdSteam,
   getDetailsLanguage,
+
+  // Games on other platforms (LaunchBox games database)
+  searchOtherPlatforms,
+  getOtherPlatformGame,
+  formatOtherPlatformData,
 
   // Data formatting
   formatSteamData,

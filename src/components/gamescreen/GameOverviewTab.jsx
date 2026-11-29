@@ -54,7 +54,8 @@ export default function GameOverviewTab({
 }) {
   const { t } = useLanguage();
   const [showAllScreenshots, setShowAllScreenshots] = useState(false);
-  const hasMatch = steamData?.appid || game?.steamAppId;
+  const steamAppId = steamData?.appid || game?.steamAppId;
+  const hasMatch = steamAppId || steamData?.metadataId || game?.metadataId;
   const hasDescription = steamData?.about_the_game || steamData?.summary;
   const visibleScreenshots = showAllScreenshots
     ? screenshots
@@ -74,7 +75,9 @@ export default function GameOverviewTab({
                 html={steamData.about_the_game}
               />
             ) : (
-              <p className="leading-relaxed text-muted-foreground">{steamData.summary}</p>
+              <p className="whitespace-pre-line leading-relaxed text-muted-foreground">
+                {steamData.summary}
+              </p>
             )}
           </section>
         ) : (
@@ -158,7 +161,11 @@ export default function GameOverviewTab({
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {hasMatch
-                    ? `Steam App ID: ${steamData?.appid || game?.steamAppId}`
+                    ? steamAppId
+                      ? `Steam App ID: ${steamAppId}`
+                      : t("gameScreen.otherPlatformLabel", {
+                          platform: steamData?.platform || "",
+                        })
                     : t("gameScreen.noSteamMatchDescription")}
                 </p>
               </div>
