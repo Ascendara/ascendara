@@ -75,6 +75,45 @@ fn check_torrent_file(bytes: &[u8], content_type: &str) -> Result<()> {
     Ok(())
 }
 
+/// A torrent ready to hand to a client: a magnet link, or the bytes of a
+/// .torrent file (downloaded first when it was given as a URL).
+pub enum TorrentSource {
+    Magnet(String),
+    File(Vec<u8>),
+}
+
+pub async fn fetch_source(client: &reqwest::Client, input: TorrentInput) -> Result<TorrentSource> {
+    Ok(match input {
+        TorrentInput::File(bytes) => {
+            check_torrent_file(&bytes, "")?;
+            TorrentSource::File(bytes)
+        }
+        TorrentInput::Link(link) if link.trim().to_lowercase().starts_with("magnet:") => {
+            TorrentSource::Magnet(link.trim().to_string())
+        }
+        TorrentInput::Link(link) => {
+            crate::providers::validate_url(&link)?;
+            let response = client
+                .get(link.trim())
+                .timeout(Duration::from_secs(60))
+                .send()
+                .await
+                .context("Could not download the .torrent file")?
+                .error_for_status()
+                .context("Could not download the .torrent file")?;
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_lowercase();
+            let bytes = response.bytes().await.context("Could not download the .torrent file")?;
+            check_torrent_file(&bytes, &content_type)?;
+            TorrentSource::File(bytes.to_vec())
+        }
+    })
+}
+
 /// Look up the network interface torrents are bound to, failing with a
 /// message the user can act on when it is missing (usually a VPN that is off).
 fn bind_device(name: &str) -> Result<BindDevice> {
@@ -132,34 +171,9 @@ pub async fn download(
         }
         None => client,
     };
-    let add = match input {
-        TorrentInput::File(bytes) => {
-            check_torrent_file(&bytes, "")?;
-            AddTorrent::from_bytes(bytes)
-        }
-        TorrentInput::Link(link) if link.trim().to_lowercase().starts_with("magnet:") => {
-            AddTorrent::from_url(link.trim().to_string())
-        }
-        TorrentInput::Link(link) => {
-            crate::providers::validate_url(&link)?;
-            let response = client
-                .get(link.trim())
-                .timeout(Duration::from_secs(60))
-                .send()
-                .await
-                .context("Could not download the .torrent file")?
-                .error_for_status()
-                .context("Could not download the .torrent file")?;
-            let content_type = response
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("")
-                .to_lowercase();
-            let bytes = response.bytes().await.context("Could not download the .torrent file")?;
-            check_torrent_file(&bytes, &content_type)?;
-            AddTorrent::from_bytes(bytes)
-        }
+    let add = match fetch_source(client, input).await? {
+        TorrentSource::Magnet(link) => AddTorrent::from_url(link),
+        TorrentSource::File(bytes) => AddTorrent::from_bytes(bytes),
     };
     let options = SessionOptions {
         dht: Some(DhtSessionConfig { persistence: None, ..Default::default() }),

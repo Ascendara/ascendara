@@ -529,18 +529,11 @@ impl Job {
         self.notify("Download Started", &format!("Starting download for {}", self.game));
         self.may_be_installer = true;
         let client = build_client(None)?;
-        let counter = Arc::new(Counter::default());
-        let stop = self.stop.clone();
-        let limit = self.settings.download_limit();
-        let interface = self.settings.torrent_bind_interface();
-        let target = folder.clone();
-        let task_counter = counter.clone();
-        let task = tokio::spawn(async move {
-            crate::torrent::download(&client, input, &target, &stop, task_counter, limit, interface.as_deref()).await
-        });
-        self.watch_transfer(task, counter.clone(), 0, None).await?;
-        let total = counter.done.load(Ordering::Relaxed);
-        self.finish_download_phase(Some(total))?;
+        if let Some(config) = self.settings.qbittorrent() {
+            self.download_with_qbittorrent(&client, &config, input, &folder).await?;
+        } else {
+            self.download_with_builtin_client(client, input, &folder).await?;
+        }
         let entries: Vec<(String, PathBuf, u64)> = util::walk_files(&folder, &|d| d.starts_with(".ascendara"));
         if entries.is_empty() {
             bail!("no_files_error: The torrent contains no files");
@@ -549,6 +542,76 @@ impl Job {
         self.extract_and_install(archives, loose, Some(folder)).await?;
         if !self.state.has_data() {
             self.notify("Download Complete", &format!("Successfully downloaded {}", self.game));
+        }
+        Ok(())
+    }
+
+    async fn download_with_builtin_client(&mut self, client: Client, input: TorrentInput, folder: &Path) -> Result<()> {
+        let counter = Arc::new(Counter::default());
+        let stop = self.stop.clone();
+        let limit = self.settings.download_limit();
+        let interface = self.settings.torrent_bind_interface();
+        let target = folder.to_path_buf();
+        let task_counter = counter.clone();
+        let task = tokio::spawn(async move {
+            crate::torrent::download(&client, input, &target, &stop, task_counter, limit, interface.as_deref()).await
+        });
+        self.watch_transfer(task, counter.clone(), 0, None).await?;
+        let total = counter.done.load(Ordering::Relaxed);
+        self.finish_download_phase(Some(total))
+    }
+
+    /// qBittorrent downloads and keeps seeding; the finished files are copied
+    /// into `folder` so installing (and cleaning up) never touches its copy.
+    async fn download_with_qbittorrent(
+        &mut self,
+        client: &Client,
+        config: &crate::qbittorrent::QbitConfig,
+        input: TorrentInput,
+        folder: &Path,
+    ) -> Result<()> {
+        self.state.set(json!({"timeUntilComplete": "Sending to qBittorrent..."}));
+        self.state.save()?;
+        let source = crate::torrent::fetch_source(client, input).await?;
+        let counter = Arc::new(Counter::default());
+        let finished = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let task = {
+            let (config, stop, counter, finished) = (config.clone(), self.stop.clone(), counter.clone(), finished.clone());
+            let limit = self.settings.download_limit();
+            tokio::spawn(async move {
+                let files = crate::qbittorrent::download(&config, source, &stop, counter, limit).await?;
+                *finished.lock().unwrap() = files;
+                Ok(())
+            })
+        };
+        self.watch_transfer(task, counter, 0, None).await?;
+        let files = std::mem::take(&mut *finished.lock().unwrap());
+
+        log::info!("Copying {} files from qBittorrent", files.len());
+        self.check_space_for_copy(files.iter().map(|f| f.size).sum())?;
+        remove_path(folder);
+        std::fs::create_dir_all(folder)?;
+        self.state.set(json!({"timeUntilComplete": "Copying from qBittorrent..."}));
+        self.state.save()?;
+        let counter = Arc::new(Counter::default());
+        let task = {
+            let (stop, counter, target) = (self.stop.clone(), counter.clone(), folder.to_path_buf());
+            tokio::spawn(async move {
+                tokio::task::spawn_blocking(move || crate::qbittorrent::copy_finished(&files, &target, &stop, &counter))
+                    .await
+                    .map_err(|e| anyhow!("Copy task failed: {e}"))?
+            })
+        };
+        self.watch_transfer(task, counter.clone(), 0, None).await?;
+        let total = counter.done.load(Ordering::Relaxed);
+        self.finish_download_phase(Some(total))
+    }
+
+    fn check_space_for_copy(&self, needed: u64) -> Result<()> {
+        if let Ok(free) = util::free_space(&self.game_dir) {
+            if needed > free {
+                bail!("Insufficient disk space. Need ~{}", read_size(needed as f64));
+            }
         }
         Ok(())
     }

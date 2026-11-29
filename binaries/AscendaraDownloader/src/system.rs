@@ -68,6 +68,29 @@ impl Settings {
             .map(str::to_string)
     }
 
+    /// qBittorrent connection when the person chose it as their torrent
+    /// client. None means the built-in client handles torrents.
+    pub fn qbittorrent(&self) -> Option<crate::qbittorrent::QbitConfig> {
+        if self.raw.get("torrentClient").and_then(Value::as_str) != Some("qbittorrent") {
+            return None;
+        }
+        let text = |key: &str| self.raw.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let port = match self.raw.get("torrentPort") {
+            Some(Value::Number(n)) => n.as_u64(),
+            Some(Value::String(s)) => s.trim().parse().ok(),
+            _ => None,
+        };
+        Some(crate::qbittorrent::QbitConfig {
+            host: text("torrentHost"),
+            port: port.and_then(|p| u16::try_from(p).ok()).unwrap_or(8080),
+            username: text("torrentUsername"),
+            // The app passes the password readable; the settings file keeps it sealed.
+            password: std::env::var("ASCENDARA_QBIT_PASSWORD").unwrap_or_else(|_| text("torrentPassword")),
+            remote_path: text("torrentRemotePath"),
+            local_path: text("torrentLocalPath"),
+        })
+    }
+
     pub fn behavior_after_download(&self) -> String {
         self.raw
             .get("behaviorAfterDownload")

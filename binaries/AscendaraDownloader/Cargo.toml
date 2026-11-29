@@ -13,7 +13,7 @@ path = "src/main.rs"
 anyhow = "1"
 log = { version = "0.4", features = ["std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs", "sync", "io-util"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "cookies", "json", "http2"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "cookies", "json", "http2", "multipart"] }
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

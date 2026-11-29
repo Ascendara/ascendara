@@ -15,6 +15,7 @@ mod http;
 mod install;
 mod pipeline;
 mod providers;
+mod qbittorrent;
 mod state;
 mod system;
 mod torrent;
@@ -48,7 +49,7 @@ fn parse_args(raw: Vec<String>) -> Result<Args> {
             "--provider" => args.provider = iter.next().ok_or_else(|| anyhow!("--provider needs a value"))?,
             "--password" => args.password = iter.next(),
             "--file-list" => args.file_list = true,
-            // Settings for the old qBittorrent handler; torrents are built in now.
+            // Old qBittorrent flags; the torrent client is read from settings now.
             "--torrentClient" | "--qbitHost" | "--qbitPort" | "--qbitUsername" | "--qbitPassword" => {
                 iter.next();
             }
