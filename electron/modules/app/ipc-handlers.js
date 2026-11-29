@@ -2498,6 +2498,7 @@ function registerMiscHandlers() {
 
   // Import Steam games handler
   require("../library/launcher-import").registerLauncherImportHandlers();
+  require("../library/hydra-import").registerHydraImportHandlers();
 
   // HowLongToBeat completion times handler
   require("../library/hltb").registerHltbHandlers();

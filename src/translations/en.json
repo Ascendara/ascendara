@@ -3315,6 +3315,7 @@
         "battlenet": "Battle.net",
         "epic": "Epic Games",
         "gog": "GOG Galaxy",
+        "hydra": "Hydra",
         "steam": "Steam",
         "ubisoft": "Ubisoft Connect"
       },
@@ -5694,7 +5695,11 @@
     },
     "legacyThemeWarning": "This theme uses an older format and may be missing some color options. Some colors will use default values.",
     "livePing": "I'm playing ping",
-    "livePingDescription": "Count yourself in the live number of people on Ascendara and playing right now, shown on the website. Only a random ID and whether a game is running are sent."
+    "livePingDescription": "Count yourself in the live number of people on Ascendara and playing right now, shown on the website. Only a random ID and whether a game is running are sent.",
+    "hydraImport": {
+      "description": "Moving over from Hydra Launcher? Bring your installed games and download sources into Ascendara. Game files stay where they are.",
+      "title": "Import from Hydra"
+    }
   },
   "storeAccounts": {
     "cancel": "Cancel",
@@ -6067,6 +6072,11 @@
         "windowsGamesFirstPlay": "Sets up on first play",
         "windowsGamesNotSetUp": "Not set up",
         "windowsGamesReady": "Ready"
+      },
+      "hydra": {
+        "notFromHydra": "Skip, I'm not coming from Hydra",
+        "subtitle": "We found Hydra on this PC. Bring your games and sources over so you can pick up where you left off.",
+        "title": "Coming from Hydra?"
       },
       "personalize": {
         "autoUpdateDesc": "Recommended. Updates bring bug fixes, security patches and new features.",
@@ -6584,5 +6594,26 @@
   },
   "realDebrid": {
     "missingKey": "Add your Real-Debrid API key in Settings"
+  },
+  "hydraImport": {
+    "checkAgain": "Check again",
+    "checking": "Looking for Hydra on this PC...",
+    "gamesDesc": "Adds them to your library with their playtime. Game files stay where they are.",
+    "gamesDescNotInstalled_one": "Adds them to your library with their playtime. Game files stay where they are. {{count}} library entry isn't installed and is left out.",
+    "gamesDescNotInstalled_other": "Adds them to your library with their playtime. Game files stay where they are. {{count}} library entries aren't installed and are left out.",
+    "gamesResult": "Added {{imported}} games to your library ({{skipped}} were already there). Artwork downloads in the background.",
+    "gamesTitle_one": "{{count}} installed game",
+    "gamesTitle_other": "{{count}} installed games",
+    "importButton": "Move to Ascendara",
+    "importing": "Moving your stuff over...",
+    "notFound": "Hydra wasn't found on this PC. If you install or open it later, check again.",
+    "nothingToImport": "Hydra is installed, but it has no installed games or download sources to bring over.",
+    "partialFailure": "Some things couldn't be moved over. You can add them later from your library and the Sources page.",
+    "running": "Hydra is still running, so its latest data can't be read. Quit Hydra completely (including from the system tray), then check again.",
+    "sourcesDesc": "Saves them to your sources so you can switch to any of them from the Sources page.",
+    "sourcesResult_one": "Saved {{count}} new source.",
+    "sourcesResult_other": "Saved {{count}} new sources.",
+    "sourcesTitle_one": "{{count}} download source",
+    "sourcesTitle_other": "{{count}} download sources"
   }
 }

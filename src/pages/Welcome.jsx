@@ -50,6 +50,7 @@ import {
   Moon,
   AppWindow,
   ArrowLeftRight,
+  ArrowRightLeft,
 } from "lucide-react";
 import {
   AlertDialog,
@@ -79,6 +80,8 @@ import ImportFromLaunchersDialog from "@/components/ImportFromLaunchersDialog";
 import StoreAccountsDialog from "@/components/StoreAccountsDialog";
 import { useStoreLibrary } from "@/hooks/useStoreLibrary";
 import { useDownloadFolderCheck } from "@/hooks/useDownloadFolderCheck";
+import { useHydraImport } from "@/hooks/useHydraImport";
+import HydraImportPanel from "@/components/HydraImportPanel";
 import {
   DownloadFolderCheckProgress,
   DownloadFolderCheckResult,
@@ -528,6 +531,10 @@ const Welcome = ({ welcomeData, onComplete }) => {
   const [isImportChooserOpen, setIsImportChooserOpen] = useState(false);
   const [isStoreAccountsOpen, setIsStoreAccountsOpen] = useState(false);
   const storeLibrary = useStoreLibrary();
+  const hydra = useHydraImport();
+  // Once asked, the step stays put even if a recheck comes back empty
+  const [showHydraStep, setShowHydraStep] = useState(false);
+  if (!showHydraStep && (hydra.hasData || hydra.data?.running)) setShowHydraStep(true);
   const [autoUpdate, setAutoUpdate] = useState(true);
   const [referralSource, setReferralSource] = useState("");
   const [customReferral, setCustomReferral] = useState("");
@@ -557,11 +564,13 @@ const Welcome = ({ welcomeData, onComplete }) => {
       ...(isOnWindows
         ? ["protectDirectories", "verifyDirectory", "dependencies"]
         : ["linuxDeps"]),
+      // Only asked when there is Hydra data to bring over
+      ...(showHydraStep ? ["hydra"] : []),
       "personalize",
       "extras",
       "finish",
     ],
-    [isOnWindows]
+    [isOnWindows, showHydraStep]
   );
   const setupIndex = setupSteps.indexOf(step);
   const compatibilityReady =
@@ -2100,6 +2109,57 @@ const Welcome = ({ welcomeData, onComplete }) => {
                       )}
                     </DownloadFolderCheckResult>
                   </div>
+                </SetupStep>
+              )}
+
+              {step === "hydra" && (
+                <SetupStep
+                  key="hydra"
+                  icon={ArrowRightLeft}
+                  title={t("welcome.setup.hydra.title")}
+                  subtitle={t("welcome.setup.hydra.subtitle")}
+                  footer={
+                    hydra.result ? (
+                      <Button
+                        size="lg"
+                        onClick={handleNext}
+                        className={primaryButtonClass}
+                      >
+                        {t("welcome.continue")}
+                        <ArrowRight className="ml-2 h-5 w-5" />
+                      </Button>
+                    ) : (
+                      <>
+                        {!hydra.data?.running && (
+                          <Button
+                            size="lg"
+                            onClick={hydra.runImport}
+                            disabled={!hydra.canImport}
+                            className={primaryButtonClass}
+                          >
+                            {hydra.importing ? (
+                              <Loader className="mr-2 h-5 w-5 animate-spin" />
+                            ) : (
+                              <ArrowRightLeft className="mr-2 h-5 w-5" />
+                            )}
+                            {hydra.importing
+                              ? t("hydraImport.importing")
+                              : t("hydraImport.importButton")}
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          onClick={handleNext}
+                          disabled={hydra.importing}
+                          className="text-muted-foreground hover:text-primary"
+                        >
+                          {t("welcome.setup.hydra.notFromHydra")}
+                        </Button>
+                      </>
+                    )
+                  }
+                >
+                  <HydraImportPanel hydra={hydra} />
                 </SetupStep>
               )}
 

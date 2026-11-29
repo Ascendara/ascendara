@@ -107,6 +107,7 @@ import GameIndexManager from "@/components/GameIndexManager";
 import AchievementFolderSearch from "@/components/AchievementFolderSearch";
 import NotificationSoundSettings from "@/components/NotificationSoundSettings";
 import LibraryTransferSettings from "@/components/LibraryTransferSettings";
+import HydraImportSettings from "@/components/HydraImportSettings";
 import PluginSettings from "@/components/PluginSettings";
 import NavigationOrderList from "@/components/NavigationOrderList";
 import { DEFAULT_NAVIGATION_ORDER } from "@/lib/navigationOrder";
@@ -2785,6 +2786,14 @@ function Settings() {
                 description={t("settings.libraryTransfer.description")}
               >
                 <LibraryTransferSettings />
+              </SettingsSection>
+
+              <SettingsSection
+                id="hydra-import"
+                title={t("settings.hydraImport.title")}
+                description={t("settings.hydraImport.description")}
+              >
+                <HydraImportSettings />
               </SettingsSection>
             </SettingsCategory>
 

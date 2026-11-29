@@ -410,6 +410,8 @@ contextBridge.exposeInMainWorld("electron", {
   cancelLauncherImport: () => ipcRenderer.invoke("cancel-launcher-import"),
   onLauncherImportProgress: callback =>
     preloadIpc.subscribe("launcher-import-progress", callback),
+  detectHydraData: () => ipcRenderer.invoke("hydra-import-detect"),
+  importHydraGames: () => ipcRenderer.invoke("hydra-import-games"),
 
   // Game Cover/Image
   updateGameCover: (gameName, imgID, imageData) =>

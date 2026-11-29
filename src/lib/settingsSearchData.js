@@ -458,6 +458,26 @@ export const settingsSearchData = [
     scrollTo: "library-transfer",
   },
   {
+    id: "hydra-import",
+    title: "Import from Hydra",
+    description:
+      "Bring over your installed games and download sources from Hydra Launcher",
+    keywords: [
+      "hydra",
+      "hydra launcher",
+      "import",
+      "migrate",
+      "move",
+      "switch",
+      "sources",
+      "download sources",
+      "games",
+      "playtime",
+    ],
+    section: "Saves & Backups",
+    scrollTo: "hydra-import",
+  },
+  {
     id: "exclude-folders",
     title: "Exclude Folders / Protect Directories",
     description:

@@ -744,7 +744,7 @@ const GameIndexManager = ({
       let next = [];
       setCustomSourcesLibrary(prev => {
         const filtered = (prev || []).filter(s => s?.url !== entry.url);
-        next = [entry, ...filtered].slice(0, 20); // cap at 20 saved sources
+        next = [entry, ...filtered];
         return next;
       });
       await updateSetting("customSourcesLibrary", next);
