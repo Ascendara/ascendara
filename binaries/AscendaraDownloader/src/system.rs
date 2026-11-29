@@ -57,6 +57,17 @@ impl Settings {
         threads.clamp(1, 32) as usize
     }
 
+    /// Network interface the built-in torrent client is bound to, such as a
+    /// VPN adapter. None lets the OS route torrent traffic as usual.
+    pub fn torrent_bind_interface(&self) -> Option<String> {
+        self.raw
+            .get("torrentBindInterface")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+    }
+
     pub fn behavior_after_download(&self) -> String {
         self.raw
             .get("behaviorAfterDownload")

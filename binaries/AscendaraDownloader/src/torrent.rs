@@ -5,6 +5,7 @@ use crate::http::Counter;
 use crate::state::{Cancelled, StopFlag};
 use anyhow::{anyhow, bail, Context, Result};
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, Session, SessionOptions};
+use librqbit_dualstack_sockets::BindDevice;
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -74,8 +75,41 @@ fn check_torrent_file(bytes: &[u8], content_type: &str) -> Result<()> {
     Ok(())
 }
 
-/// Download the torrent's files into `folder`. Progress goes to `counter`;
-/// `on_metadata` runs once the torrent's name and size are known.
+/// Look up the network interface torrents are bound to, failing with a
+/// message the user can act on when it is missing (usually a VPN that is off).
+fn bind_device(name: &str) -> Result<BindDevice> {
+    let device = BindDevice::new_from_name(name).map_err(|e| {
+        log::warn!("Could not use network interface {name}: {e:#}");
+        anyhow!(
+            "The network interface \"{name}\" chosen for torrents is not available. Connect your VPN, or change the interface in Settings."
+        )
+    })?;
+    #[cfg(windows)]
+    if device.local_ipv4().is_none() {
+        bail!("The network interface \"{name}\" chosen for torrents has no IPv4 address. Connect your VPN, or change the interface in Settings.");
+    }
+    Ok(device)
+}
+
+/// HTTP client for fetching .torrent files, bound to `device`
+/// so the tracker site sees the same address as the swarm.
+fn bound_client(device: &BindDevice) -> Result<reqwest::Client> {
+    #[allow(unused_mut)]
+    let mut builder = reqwest::Client::builder().user_agent(crate::http::USER_AGENT);
+    #[cfg(windows)]
+    if let Some(ip) = device.local_ipv4() {
+        builder = builder.local_address(std::net::IpAddr::V4(ip));
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        builder = builder.interface(device.name());
+    }
+    Ok(builder.build()?)
+}
+
+/// Download the torrent's files into `folder`. Progress goes to `counter`.
+/// With `interface`, all torrent traffic is bound to that network interface
+/// and stops instead of leaking when it goes away.
 pub async fn download(
     client: &reqwest::Client,
     input: TorrentInput,
@@ -83,8 +117,21 @@ pub async fn download(
     stop: &StopFlag,
     counter: Arc<Counter>,
     limit_bps: u64,
+    interface: Option<&str>,
 ) -> Result<()> {
     std::fs::create_dir_all(folder)?;
+    let device = interface.map(bind_device).transpose()?;
+    if let (Some(name), Some(device)) = (interface, device.as_ref()) {
+        log::info!("Binding torrent traffic to network interface {name} (index {})", device.index());
+    }
+    let bound;
+    let client = match device.as_ref() {
+        Some(device) => {
+            bound = bound_client(device)?;
+            &bound
+        }
+        None => client,
+    };
     let add = match input {
         TorrentInput::File(bytes) => {
             check_torrent_file(&bytes, "")?;
@@ -118,6 +165,7 @@ pub async fn download(
         dht: Some(DhtSessionConfig { persistence: None, ..Default::default() }),
         persistence: None,
         fastresume: false,
+        bind_device_name: interface.map(str::to_string),
         ratelimits: librqbit::limits::LimitsConfig {
             download_bps: NonZeroU32::new(limit_bps.min(u32::MAX as u64) as u32),
             upload_bps: None,
@@ -127,7 +175,7 @@ pub async fn download(
     let session = Session::new_with_opts(folder.to_path_buf(), options)
         .await
         .map_err(|e| anyhow!("Could not start the torrent engine: {e:#}"))?;
-    let outcome = run(&session, add, folder, stop, counter).await;
+    let outcome = run(&session, add, folder, stop, counter, device.as_ref()).await;
     session.stop().await;
     outcome
 }
@@ -138,6 +186,7 @@ async fn run(
     folder: &Path,
     stop: &StopFlag,
     counter: Arc<Counter>,
+    device: Option<&BindDevice>,
 ) -> Result<()> {
     let adding = session.add_torrent(
         add,
@@ -167,10 +216,26 @@ async fn run(
     };
     log::info!("Torrent added: {}", handle.name().unwrap_or_else(|| "unnamed".into()));
     let mut last_progress = (0u64, Instant::now());
+    let mut last_interface_check = Instant::now();
     loop {
         if stop.is_set() {
             let _ = session.pause(&handle).await;
             return Err(Cancelled.into());
+        }
+        // Bound sockets already refuse to fall back to another route; this
+        // turns a VPN that dropped or came back as a new adapter into an error
+        // instead of a download that silently stalls.
+        if let Some(device) = device {
+            if last_interface_check.elapsed() >= INTERFACE_CHECK_INTERVAL {
+                last_interface_check = Instant::now();
+                if !interface_unchanged(device) {
+                    let _ = session.pause(&handle).await;
+                    bail!(
+                        "The network interface \"{}\" chosen for torrents went away, so the download was stopped. Reconnect your VPN and resume the download.",
+                        device.name()
+                    );
+                }
+            }
         }
         let stats = handle.stats();
         if let Some(error) = &stats.error {
@@ -187,6 +252,15 @@ async fn run(
             bail!("The torrent has had no peers sending data for 30 minutes. Try again later or choose another download source.");
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+const INTERFACE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+fn interface_unchanged(device: &BindDevice) -> bool {
+    match BindDevice::new_from_name(device.name()) {
+        Ok(current) => current.index() == device.index() && current.local_ipv4() == device.local_ipv4(),
+        Err(_) => false,
     }
 }
 
@@ -228,6 +302,13 @@ mod tests {
         std::fs::write(&named, b"d4:infod4:name4:teste").unwrap();
         assert!(is_torrent_file(&named));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_bind_interface_explains_what_to_do() {
+        let error = super::bind_device("Ascendara Test Adapter That Does Not Exist").unwrap_err().to_string();
+        assert!(error.contains("not available"), "{error}");
+        assert!(error.contains("Connect your VPN"), "{error}");
     }
 
     #[test]

@@ -532,9 +532,12 @@ impl Job {
         let counter = Arc::new(Counter::default());
         let stop = self.stop.clone();
         let limit = self.settings.download_limit();
+        let interface = self.settings.torrent_bind_interface();
         let target = folder.clone();
         let task_counter = counter.clone();
-        let task = tokio::spawn(async move { crate::torrent::download(&client, input, &target, &stop, task_counter, limit).await });
+        let task = tokio::spawn(async move {
+            crate::torrent::download(&client, input, &target, &stop, task_counter, limit, interface.as_deref()).await
+        });
         self.watch_transfer(task, counter.clone(), 0, None).await?;
         let total = counter.done.load(Ordering::Relaxed);
         self.finish_download_phase(Some(total))?;

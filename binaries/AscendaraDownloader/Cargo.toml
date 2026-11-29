@@ -28,6 +28,12 @@ zip = { version = "2", default-features = false, features = ["aes-crypto", "bzip
 sevenz-rust2 = { version = "0.20", features = ["aes256", "bzip2", "zstd", "brotli", "lz4"] }
 unrar = "0.5"
 librqbit = { version = "9", default-features = false, features = ["rust-tls"] }
+librqbit-dualstack-sockets = "0.7"
+
+# Patched copies that add network interface binding on Windows. See vendor/README.md.
+[patch.crates-io]
+librqbit = { path = "vendor/librqbit" }
+librqbit-dualstack-sockets = { path = "vendor/librqbit-dualstack-sockets" }
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Threading"] }
