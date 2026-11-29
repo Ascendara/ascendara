@@ -454,15 +454,41 @@ function registerMiscHandlers() {
       try {
         followsAnyHost = /fileditch/i.test(new URL(url).hostname);
       } catch {}
+      const isAllowedHost = host =>
+        allowedHosts.some(allowed => host === allowed || host.endsWith(`.${allowed}`));
+      // Buzzheavier's download button redirects to a signed file link
+      // (/d/{id}?v=...) on a file host whose domain changes (ts.bzzhr.to, then
+      // dl.xh.ax). Download it instead of navigating there, so will-download
+      // catches it whatever the host is called.
+      const isBuzzheavierFileLink = (fromUrl, toUrl) => {
+        try {
+          const from = new URL(fromUrl);
+          const to = new URL(toUrl);
+          return (
+            isAllowedHost(from.hostname.toLowerCase()) &&
+            to.protocol === "https:" &&
+            /^\/d\/[^/]+\/?$/.test(to.pathname) &&
+            to.searchParams.has("v")
+          );
+        } catch {
+          return false;
+        }
+      };
       externalWindow.webContents.on("will-navigate", (event, navUrl) => {
+        if (
+          isSafeExternalUrl(navUrl) &&
+          isBuzzheavierFileLink(externalWindow.webContents.getURL(), navUrl)
+        ) {
+          event.preventDefault();
+          console.log("Downloading Buzzheavier file link:", navUrl);
+          externalWindow.webContents.downloadURL(navUrl);
+          return;
+        }
         try {
           const host = new URL(navUrl).hostname.toLowerCase();
           const isAllowed =
             isSafeExternalUrl(navUrl) &&
-            (followsAnyHost ||
-              allowedHosts.some(
-                allowed => host === allowed || host.endsWith(`.${allowed}`)
-              ));
+            (followsAnyHost || isAllowedHost(host));
           if (!isAllowed) {
             console.log("Blocked navigation in external window:", navUrl);
             event.preventDefault();
