@@ -12,6 +12,7 @@
 
 mod archive;
 mod http;
+mod inplace;
 mod install;
 mod pipeline;
 mod providers;

@@ -1,6 +1,7 @@
 //! One game download from link to installed game, and local extraction retries.
 
 use crate::archive::{self, Damaged, Kind, Manifest, ProgressHandle, WrongPassword};
+use crate::inplace;
 use crate::http::{build_client, ChecksumMismatch, Counter, ErrorPage, Rejected, Transfer, TransferOptions};
 use crate::install::{self, VerificationFailed};
 use crate::providers::{self, RemoteFile};
@@ -674,9 +675,16 @@ impl Job {
 
     async fn extract_once(&mut self, archives: &[PathBuf], loose: &[LooseFile], cleanup: Option<&Path>) -> Result<()> {
         self.stop.check()?;
+        // An in-place extraction removes its volumes as it goes; it stands for them.
+        let (released, archives) = split_in_place(archives);
         // Catch a quarantined or deleted download now, not after a failed extraction.
         ensure_present(archives.iter().chain(loose.iter().map(|l| &l.source)))?;
-        let archives = primaries(archives)?;
+        let mut archives = primaries(&archives)?;
+        for primary in released {
+            if !archives.contains(&primary) {
+                archives.push(primary);
+            }
+        }
         if archives.is_empty() && loose.is_empty() {
             bail!("No archive found to extract");
         }
@@ -691,6 +699,11 @@ impl Job {
         let mut total_files = loose.len() as u64;
         let mut total_bytes: u64 = loose.iter().map(|l| l.size).sum();
         for path in &archives {
+            if let Some(listing) = inplace::listing(path) {
+                total_files += listing.files;
+                total_bytes += listing.bytes;
+                continue;
+            }
             if let Ok(kind) = archive::detect(path) {
                 if let Ok(listing) = archive::list(path, kind) {
                     total_files += listing.files;
@@ -883,6 +896,18 @@ impl Job {
     }
 
     async fn extract_archive(&mut self, path: &Path, destination: &Path) -> Result<Manifest> {
+        // Only Ascendara's own downloads are released: nested archives live in
+        // the stage, private packages keep theirs, and files elsewhere are the person's.
+        let private = self.state.info.get("privateSource").map(|v| !v.is_null()).unwrap_or(false);
+        if path.starts_with(&self.game_dir) && !path.starts_with(destination) && !private && (inplace::started(path) || path.is_file()) {
+            let local = self.extract_stop();
+            let progress = self.progress.clone();
+            let (source, target, stop) = (path.to_path_buf(), destination.to_path_buf(), local.clone());
+            let extracted = self.run_blocking(local, move || inplace::extract(&source, &target, &stop, &progress)).await?;
+            if let Some(manifest) = extracted {
+                return Ok(manifest);
+            }
+        }
         self.wait_until_readable(path).await?;
         let kind = archive::detect(path)?;
         if kind != Kind::Exe {
@@ -917,9 +942,10 @@ impl Job {
                 volumes.push(path.to_path_buf());
             }
         }
+        let present = |volumes: &Vec<PathBuf>| if inplace::started(path) { Ok(()) } else { ensure_present(volumes) };
         loop {
             self.stop.check()?;
-            ensure_present(&volumes)?;
+            present(&volumes)?;
             let before = self.progress.snapshot();
             let outcome = self.extract_archive(path, destination).await;
             let error = match outcome {
@@ -931,7 +957,7 @@ impl Job {
                 Err(error) => error,
             };
             // Removed mid-extraction: say so instead of retrying or prompting.
-            if let Err(missing) = ensure_present(&volumes) {
+            if let Err(missing) = present(&volumes) {
                 log::error!("Extraction of {} failed because a source was removed: {error:#}", archive::display_name(path));
                 return Err(missing);
             }
@@ -944,7 +970,8 @@ impl Job {
             let reason = failure_reason(&error);
             log::warn!("Extraction of {} failed ({reason}): {error:#}", archive::display_name(path));
             let mut failure = anyhow!("{error:#}");
-            if reason == "damaged" && !manual && !redownloaded && !self.local_only {
+            // Part of an archive extracting in place is already gone: resume it, never replace it.
+            if reason == "damaged" && !manual && !redownloaded && !self.local_only && !inplace::started(path) {
                 if let Some(source) = self.source_for(path) {
                     if source.verified && !error.is::<ErrorPage>() {
                         failure = anyhow!(
@@ -1179,6 +1206,9 @@ impl Job {
             if !archive::is_archive_name(&archive::display_name(path)) && !path.starts_with(&downloads) {
                 continue;
             }
+            if let Some(primary) = inplace::primary_for(path) {
+                inplace::discard(&primary);
+            }
             for volume in archive::volumes(path) {
                 remove_path(&volume);
             }
@@ -1266,6 +1296,23 @@ fn digest(path: &Path, stop: &StopFlag) -> Result<Vec<u8>> {
 }
 
 /// First volumes only; a continuation without its first volume is an error.
+/// First volumes of in-place extractions among `archives`, and the rest.
+fn split_in_place(archives: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut released = Vec::new();
+    let mut rest = Vec::new();
+    for path in archives {
+        match inplace::primary_for(path) {
+            Some(primary) => {
+                if !released.contains(&primary) {
+                    released.push(primary);
+                }
+            }
+            None => rest.push(path.clone()),
+        }
+    }
+    (released, rest)
+}
+
 fn primaries(archives: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let mut result: Vec<PathBuf> = Vec::new();
     for path in archives {
@@ -1493,7 +1540,10 @@ fn planned_paths(game_dir: &Path, plan: &Value) -> Result<(Vec<PathBuf>, Vec<Loo
 
 fn planned_sources(game_dir: &Path, plan: &Value) -> Result<(Vec<PathBuf>, Vec<LooseFile>, Option<PathBuf>)> {
     let (archives, loose, cleanup) = planned_paths(game_dir, plan)?;
-    ensure_present(archives.iter().chain(loose.iter().map(|l| &l.source)))?;
+    let (released, present) = split_in_place(&archives);
+    ensure_present(present.iter().chain(loose.iter().map(|l| &l.source)))?;
+    let mut archives = present;
+    archives.extend(released);
     Ok((archives, loose, cleanup))
 }
 

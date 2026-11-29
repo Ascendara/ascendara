@@ -41,6 +41,11 @@ impl StopFlag {
         self.0.store(true, Ordering::Relaxed);
     }
 
+    /// The flag itself, for engines that poll an `AtomicBool`.
+    pub fn atomic(&self) -> &AtomicBool {
+        &self.0
+    }
+
     pub fn check(&self) -> Result<()> {
         if self.is_set() {
             Err(Cancelled.into())
