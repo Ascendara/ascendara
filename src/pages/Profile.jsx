@@ -64,6 +64,7 @@ import {
 import EarnedBadges from "@/components/EarnedBadges";
 import ProfileReviews from "@/components/ProfileReviews";
 import GameContextMenu from "@/components/GameContextMenu";
+import gameService from "@/services/games/gameService";
 
 const VUS = ["online", "away", "busy", "invisible"];
 
@@ -1279,8 +1280,13 @@ const Profile = () => {
     Event.stopPropagation();
     const MenuWidth = 280;
     const MenuHeight = 180;
-    const X = Math.max(0, Math.min(Event.clientX, window.innerWidth - MenuWidth));
-    const Y = Math.max(0, Math.min(Event.clientY, window.innerHeight - MenuHeight));
+    // Opened with the keyboard: no pointer position, so open it at the row
+    const FromKeyboard = Event.type === "click" && Event.detail === 0;
+    const Row = Event.currentTarget.getBoundingClientRect();
+    const PointX = FromKeyboard ? Row.left : Event.clientX;
+    const PointY = FromKeyboard ? Row.bottom : Event.clientY;
+    const X = Math.max(0, Math.min(PointX, window.innerWidth - MenuWidth));
+    const Y = Math.max(0, Math.min(PointY, window.innerHeight - MenuHeight));
     SetGameMenuPosition({ x: X, y: Y });
     SetGameMenuGame(Game);
     SetGameMenuOpen(true);
@@ -1290,10 +1296,16 @@ const Profile = () => {
     Navigate("/gamescreen", { state: { gameData: Game } });
   };
 
-  const HandleOpenGameDownloadPage = Game => {
-    Navigate("/download", {
-      state: { gameData: Game, fromProfileGames: true },
-    });
+  // Library entries don't carry download links, so open the game's catalog
+  // entry, which does
+  const HandleOpenGameDownloadPage = async Game => {
+    const Name = Game.game || Game.name;
+    const Match = await gameService.findCatalogMatch(Name).catch(() => null);
+    if (!Match) {
+      toast.error(T("profile.gameNotInCatalog", { game: Name }));
+      return;
+    }
+    Navigate("/download", { state: { gameData: Match } });
   };
 
   const PlaytimeStats = UseMemo(() => {
@@ -1482,7 +1494,7 @@ const Profile = () => {
                         className="flex w-full items-center gap-3 rounded-xl border border-border/50 bg-background/40 p-2.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={Event => HandleGameMenuOpen(Event, Game)}
                         onContextMenu={Event => HandleGameMenuOpen(Event, Game)}
-                        aria-label={`Open actions for ${GameId}`}
+                        aria-label={T("profile.openGameActions", { game: GameId })}
                       >
                         <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-muted">
                           {GameImages[GameId] && (
