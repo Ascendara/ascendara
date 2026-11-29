@@ -26,7 +26,7 @@ hex = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zip = { version = "2", default-features = false, features = ["aes-crypto", "bzip2", "deflate", "deflate64", "lzma", "zstd", "xz"] }
 sevenz-rust2 = { version = "0.20", features = ["aes256", "bzip2", "zstd", "brotli", "lz4"] }
-unrar = "0.5"
+unrar = { package = "unrar-ng", version = "=0.7.7" }
 librqbit = { version = "9", default-features = false, features = ["rust-tls"] }
 librqbit-dualstack-sockets = "0.7"
 
