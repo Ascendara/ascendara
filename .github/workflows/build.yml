@@ -46,15 +46,15 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust
         run: |
-          rustup toolchain install 1.90.0 --profile minimal --component clippy
-          rustup default 1.90.0
+          rustup toolchain install 1.95.0 --profile minimal --component clippy
+          rustup default 1.95.0
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             binaries/${{ matrix.crate }}/target
-          key: cargo-check-${{ matrix.runner }}-${{ matrix.crate }}-1.90.0-${{ hashFiles(format('binaries/{0}/Cargo.lock', matrix.crate)) }}
+          key: cargo-check-${{ matrix.runner }}-${{ matrix.crate }}-1.95.0-${{ hashFiles(format('binaries/{0}/Cargo.lock', matrix.crate)) }}
       - name: Linux build dependencies
         if: runner.os == 'Linux'
         run: |

@@ -86,7 +86,7 @@ jobs:
       HUSKY: '0'
       PYTHONUTF8: '1'
       PYTHONUNBUFFERED: '1'
-      ASCENDARA_MAC_RUST_TOOLCHAIN: '1.90.0'
+      ASCENDARA_MAC_RUST_TOOLCHAIN: '1.95.0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -109,8 +109,8 @@ jobs:
           cache-dependency-path: binaries/*/requirements.txt
       - name: Install pinned Rust
         run: |
-          rustup toolchain install 1.90.0 --profile minimal
-          rustup default 1.90.0
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup default 1.95.0
       - uses: actions/cache@v4
         with:
           path: |
@@ -119,7 +119,7 @@ jobs:
             binaries/AscendaraCrashReporter/target
             binaries/AscendaraGameHandler/target
             binaries/AscendaraDownloader/target
-          key: cargo-${{ matrix.target }}-1.90.0-${{ hashFiles('binaries/AscendaraCrashReporter/Cargo.lock', 'binaries/AscendaraGameHandler/Cargo.lock', 'binaries/AscendaraDownloader/Cargo.lock') }}
+          key: cargo-${{ matrix.target }}-1.95.0-${{ hashFiles('binaries/AscendaraCrashReporter/Cargo.lock', 'binaries/AscendaraGameHandler/Cargo.lock', 'binaries/AscendaraDownloader/Cargo.lock') }}
       - name: Linux build dependencies
         if: runner.os == 'Linux'
         run: |
