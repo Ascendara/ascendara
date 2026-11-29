@@ -5548,6 +5548,14 @@
     "themes": "App Themes",
     "threads": "Threads",
     "title": "Your Preferences",
+    "torrentBindInterface": {
+      "any": "Any interface",
+      "description": "Only send torrent traffic through this network adapter, such as your VPN. If it disconnects, torrents stop instead of falling back to your regular connection.",
+      "disconnectedOption": "{{name}} (not connected)",
+      "notConnected": "{{name}} is not connected right now. Torrents won't start until it is.",
+      "refresh": "Refresh adapters",
+      "title": "Bind to network interface"
+    },
     "torrentLockedBySourceNote": "Torrenting can't be disabled while {{name}} is selected - some of its torrent links require Ascendara's local torrent client. Change the external source in Local Refresh first.",
     "torrentRequiredBySource": "Your selected external source requires torrenting.",
     "torrentWarningDialog": {

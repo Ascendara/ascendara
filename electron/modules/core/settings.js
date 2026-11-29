@@ -77,6 +77,8 @@ class SettingsManager {
       notificationSoundPath: "",
       downloadHandler: false,
       torrentEnabled: false,
+      // Network adapter (usually a VPN) torrent traffic is bound to; "" = any
+      torrentBindInterface: "",
       // Prowlarr root URL or a single Torznab feed, searched from game pages
       torznabEnabled: false,
       torznabUrl: "",

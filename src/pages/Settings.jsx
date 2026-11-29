@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { resetPageTours } from "@/components/PageTours";
 import { Input } from "@/components/ui/input";
 import DownloadLimitSelector from "@/components/DownloadLimitSelector";
+import TorrentInterfaceSelector from "@/components/TorrentInterfaceSelector";
 import { motion, AnimatePresence } from "framer-motion";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
@@ -2157,6 +2158,12 @@ function Settings() {
                     onCheckedChange={handleTorrentToggle}
                   />
                 </div>
+                {settings.torrentEnabled && (
+                  <TorrentInterfaceSelector
+                    settings={settings}
+                    onSettingChange={handleSettingChange}
+                  />
+                )}
               </SettingsSection>
 
               <SettingsSection id="torznab-search">

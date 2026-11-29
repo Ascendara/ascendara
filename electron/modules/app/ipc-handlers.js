@@ -942,6 +942,22 @@ function registerMiscHandlers() {
     }
   });
 
+  // Network adapters the built-in torrent client can be bound to. Names match
+  // what the downloader looks up (friendly names on Windows, e.g. "NordLynx").
+  ipcMain.handle("get-network-interfaces", () => {
+    const interfaces = os.networkInterfaces();
+    return Object.entries(interfaces)
+      .map(([name, addresses]) => ({
+        name,
+        addresses: (addresses || [])
+          .filter(a => a.family === "IPv4" || a.family === 4)
+          .map(a => a.address),
+        internal: (addresses || []).every(a => a.internal),
+      }))
+      .filter(nic => !nic.internal)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  });
+
   // Get download manager log (last N lines)
   ipcMain.handle("get-download-log", async (_, lines = 200) => {
     try {
