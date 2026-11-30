@@ -54,6 +54,7 @@ import recentGamesService from "@/services/library/recentGamesService";
 import { pullCloudGameDataBeforeLaunch } from "@/services/cloud/gameLaunchCloudSync";
 import { toast } from "sonner";
 import { cn, imageDataUrlFromBase64, sanitizeText } from "@/lib/utils";
+import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 
 // Module-level caches that persist during runtime
 let gamesCache = null;
@@ -651,15 +652,17 @@ const Home = memo(() => {
 
   const handleDownloadFromContext = useCallback(
     game => {
+      if (blockGamePageNavigation(settings, t)) return;
       navigate("/download", {
         state: { gameData: game },
       });
     },
-    [navigate]
+    [navigate, settings, t]
   );
 
   const handleStartDownload = useCallback(
     game => {
+      if (blockGamePageNavigation(settings, t)) return;
       navigate("/download", {
         state: {
           gameData: game,
@@ -667,16 +670,17 @@ const Home = memo(() => {
         },
       });
     },
-    [navigate]
+    [navigate, settings, t]
   );
 
   const handleReadMore = useCallback(
     game => {
+      if (blockGamePageNavigation(settings, t)) return;
       navigate("/download", {
         state: { gameData: game },
       });
     },
-    [navigate]
+    [navigate, settings, t]
   );
 
   const handlePlayLaterFromContext = useCallback(game => {
@@ -1221,6 +1225,7 @@ const Home = memo(() => {
 
   const handleCarouselGameClick = useCallback(
     game => {
+      if (blockGamePageNavigation(settings, t)) return;
       const container = document.querySelector(".page-container");
       if (container) {
         container.classList.add("fade-out");
@@ -1234,7 +1239,7 @@ const Home = memo(() => {
         });
       }, 300);
     },
-    [navigate]
+    [navigate, settings, t]
   );
 
   const handleTouchStart = useCallback(e => {

@@ -1394,6 +1394,64 @@ function Settings() {
                     <NavigationOrderList />
                   </div>
 
+                  <div
+                    id="compat-mode"
+                    className="flex items-center justify-between gap-6"
+                  >
+                    <div className="space-y-0.5">
+                      <Label>
+                        {t("settings.compatMode", { defaultValue: "Compact Mode" })}
+                      </Label>
+                      <p className="text-sm text-muted-foreground">
+                        {t("settings.compatModeDescription", {
+                          defaultValue:
+                            "Show only Library and Settings. Home, Search, Downloads, and game pages are disabled automatically.",
+                        })}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={Boolean(settings.compatMode)}
+                      onCheckedChange={async value => {
+                        await handleSettingChange("compatMode", value);
+                        if (value) navigate("/library");
+                      }}
+                    />
+                  </div>
+
+                  <div
+                    id="disable-game-download-pages"
+                    className={`flex items-center justify-between gap-6 ${settings.compatMode ? "opacity-50" : ""}`}
+                  >
+                    <div className="space-y-0.5">
+                      <Label>
+                        {t("settings.disableGameDownloadPages", {
+                          defaultValue:
+                            "Disable Home, Search, Downloads, and game pages",
+                        })}
+                      </Label>
+                      <p className="text-sm text-muted-foreground">
+                        {settings.compatMode
+                          ? t("settings.disableGameDownloadPagesIncluded", {
+                              defaultValue:
+                                "Compact Mode already applies these restrictions. Turn it off to change this setting.",
+                            })
+                          : t("settings.disableGameDownloadPagesDescription", {
+                              defaultValue:
+                                "Disable these three navigation buttons and block game download pages opened from them.",
+                            })}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={
+                        Boolean(settings.disableGameDownloadPages || settings.compatMode)
+                      }
+                      disabled={Boolean(settings.compatMode)}
+                      onCheckedChange={value =>
+                        handleSettingChange("disableGameDownloadPages", value)
+                      }
+                    />
+                  </div>
+
                   <div id="home-search" className="flex items-center justify-between">
                     <div className="space-y-0.5">
                       <Label>{t("settings.homeSearch")}</Label>

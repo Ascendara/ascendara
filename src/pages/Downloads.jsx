@@ -88,6 +88,7 @@ import DownloadReportDialog, {
 import { freedByPause, isDownloadHalted } from "@/services/downloads/downloadState";
 import { useDownloadStall } from "@/hooks/useDownloadStall";
 import CloudTorrentList, { useCloudTorrents } from "@/components/debrid/CloudTorrentList";
+import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 
 // Helper function to check if download speed is above 50 MB/s
 const isHighSpeed = speedString => {
@@ -1177,6 +1178,7 @@ const Downloads = () => {
   };
 
   const handleRetryDownload = async game => {
+    if (blockGamePageNavigation(settings, t)) return;
     // Try to get cached download data for this game
     const cachedData = getCachedDownloadData(game.game);
 
