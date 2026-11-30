@@ -158,43 +158,43 @@ async function withPlugins(run, routes = {}, electron = {}, settings = {}) {
 test("installs a plugin from the list, runs its calls, and uninstalls it", async () => {
   await withPlugins(async ({ invoke, userData }) => {
     const listed = await invoke("plugins-registry", true);
-    const entry = listed.find(plugin => plugin.id === "hide-ascend-nav");
+    const entry = listed.find(plugin => plugin.id === "hide-nav-items");
     assert.equal(entry.installedVersion, null);
 
-    await invoke("plugins-install", "hide-ascend-nav");
+    await invoke("plugins-install", "hide-nav-items");
     const { plugins } = await invoke("plugins-list");
     assert.deepEqual(
       plugins.map(plugin => [plugin.id, plugin.enabled, plugin.source]),
-      [["hide-ascend-nav", true, "registry"]]
+      [["hide-nav-items", true, "registry"]]
     );
     const [source] = await invoke("plugins-sources");
     assert.match(source.code, /data-nav-path/);
 
-    await invoke("plugins-call", "hide-ascend-nav", "files.write", "notes/a.txt", "hi");
+    await invoke("plugins-call", "hide-nav-items", "files.write", "notes/a.txt", "hi");
     assert.equal(
-      await invoke("plugins-call", "hide-ascend-nav", "files.read", "notes/a.txt"),
+      await invoke("plugins-call", "hide-nav-items", "files.read", "notes/a.txt"),
       "hi"
     );
     await assert.rejects(
-      invoke("plugins-call", "hide-ascend-nav", "files.read", "../../plugins.json"),
+      invoke("plugins-call", "hide-nav-items", "files.read", "../../plugins.json"),
       /outside/
     );
     await assert.rejects(
-      invoke("plugins-call", "hide-ascend-nav", "run", "/bin/echo"),
+      invoke("plugins-call", "hide-nav-items", "run", "/bin/echo"),
       /"processes"/
     );
 
-    await invoke("plugins-set-enabled", "hide-ascend-nav", false);
+    await invoke("plugins-set-enabled", "hide-nav-items", false);
     assert.deepEqual(await invoke("plugins-sources"), []);
     await assert.rejects(
-      invoke("plugins-call", "hide-ascend-nav", "files.exists", "notes/a.txt"),
+      invoke("plugins-call", "hide-nav-items", "files.exists", "notes/a.txt"),
       /turned off/
     );
 
-    await invoke("plugins-uninstall", "hide-ascend-nav");
+    await invoke("plugins-uninstall", "hide-nav-items");
     assert.deepEqual((await invoke("plugins-list")).plugins, []);
     assert.equal(
-      fs.existsSync(path.join(userData, "plugin-data", "hide-ascend-nav")),
+      fs.existsSync(path.join(userData, "plugin-data", "hide-nav-items")),
       false
     );
   });
@@ -202,7 +202,7 @@ test("installs a plugin from the list, runs its calls, and uninstalls it", async
 
 test("refuses plugin files that don't match their pinned hash", async () => {
   const tampered = JSON.parse(fs.readFileSync(path.join(REGISTRY, "index.json"), "utf8"));
-  const target = tampered.plugins.find(plugin => plugin.id === "hide-ascend-nav");
+  const target = tampered.plugins.find(plugin => plugin.id === "hide-nav-items");
   target.files[0].sha256 = "0".repeat(64);
   await withPlugins(
     async ({ invoke }) => {
@@ -272,15 +272,15 @@ test("a plugin with permissions can download, extract and run a program", async 
 });
 
 test("a picked folder only installs after it's confirmed", async () => {
-  const folder = path.join(REGISTRY, "hide-ascend-nav");
+  const folder = path.join(REGISTRY, "hide-nav-items");
   await withPlugins(
     async ({ invoke, userData }) => {
       const picked = await invoke("plugins-pick-folder");
-      assert.equal(picked.id, "hide-ascend-nav");
-      assert.deepEqual(picked.affects, ["Hides the Ascend button in the navigation bar"]);
+      assert.equal(picked.id, "hide-nav-items");
+      assert.deepEqual(picked.affects, ["Hides the navigation bar buttons you choose"]);
       assert.ok(picked.files.some(file => file.path === "index.js" && file.size > 0));
       assert.equal(
-        fs.existsSync(path.join(userData, "plugins", "hide-ascend-nav")),
+        fs.existsSync(path.join(userData, "plugins", "hide-nav-items")),
         false
       );
 
@@ -289,7 +289,7 @@ test("a picked folder only installs after it's confirmed", async () => {
       const { plugins } = await invoke("plugins-list");
       assert.deepEqual(
         plugins.map(plugin => [plugin.id, plugin.enabled, plugin.source]),
-        [["hide-ascend-nav", true, "local"]]
+        [["hide-nav-items", true, "local"]]
       );
       await assert.rejects(invoke("plugins-install-folder", picked.token), /again/);
     },
@@ -376,9 +376,9 @@ test("plugins can find a game's executable and App ID, and open only folders", a
   try {
     await withPlugins(
       async ({ invoke }) => {
-        await invoke("plugins-install", "hide-ascend-nav");
+        await invoke("plugins-install", "hide-nav-items");
         const call = (method, ...args) =>
-          invoke("plugins-call", "hide-ascend-nav", method, ...args);
+          invoke("plugins-call", "hide-nav-items", method, ...args);
         const custom = {
           game: "Game",
           isCustom: true,
@@ -421,9 +421,9 @@ test("a save folder the user picks is the only one plugins get, until it's clear
   try {
     await withPlugins(
       async ({ invoke, userData }) => {
-        await invoke("plugins-install", "hide-ascend-nav");
+        await invoke("plugins-install", "hide-nav-items");
         const call = (method, ...args) =>
-          invoke("plugins-call", "hide-ascend-nav", method, ...args);
+          invoke("plugins-call", "hide-nav-items", method, ...args);
         const game = { game: "Game", isCustom: true, steamAppId: "1437400" };
 
         picks.push(null);

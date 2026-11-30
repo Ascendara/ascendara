@@ -58,8 +58,8 @@
     },
     {
       "id": "compact-mode",
-      "name": "Compact Mode",
-      "version": "1.0.0",
+      "name": "Interface Scale",
+      "version": "1.0.1",
       "author": "tago",
       "description": "Makes text, spacing and game cards smaller so more fits on screen.",
       "details": "Useful on small or low-resolution screens. Pick how compact in this plugin's options. A few fixed-size parts, like the title bar, keep their size.",
@@ -107,8 +107,8 @@
         },
         {
           "path": "manifest.json",
-          "sha256": "9e739e532cc13c0e190fe3572a7c80ac81a81d46bedb13af402669f872e5b5c6",
-          "size": 864
+          "sha256": "1e649da190c66f9f7625f251889644c5a515f0af9660a8d53c3c6de8f637ce65",
+          "size": 867
         }
       ]
     },
@@ -307,36 +307,6 @@
           "path": "manifest.json",
           "sha256": "998885c706944404d07f35fda0a192e5e6eab0ca4e54be28ea0a78b11c786d55",
           "size": 1266
-        }
-      ]
-    },
-    {
-      "id": "hide-ascend-nav",
-      "name": "Hide Ascend",
-      "version": "1.0.0",
-      "author": "tago",
-      "description": "Removes the Ascend button from the navigation bar.",
-      "details": "For anyone who doesn't use Ascend and wants a cleaner navigation bar. Only the button is hidden, so Ascend itself keeps working.",
-      "affects": [
-        "Hides the Ascend button in the navigation bar"
-      ],
-      "changelog": "",
-      "license": "MIT",
-      "homepage": "",
-      "minAppVersion": "",
-      "apiVersion": 1,
-      "permissions": [],
-      "settings": [],
-      "files": [
-        {
-          "path": "index.js",
-          "sha256": "b9e95151146336976a3edd263fe8d73a57c4bb7f9fab5e7db25fa1fa574693fd",
-          "size": 250
-        },
-        {
-          "path": "manifest.json",
-          "sha256": "57832687d4ecefe6b03530edf856bc92c64992e4f477fb2ba05bfbbc173a00f1",
-          "size": 411
         }
       ]
     },

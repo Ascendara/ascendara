@@ -1,6 +1,6 @@
 {
-  "name": "Compact Mode",
-  "version": "1.0.0",
+  "name": "Interface Scale",
+  "version": "1.0.1",
   "author": "tago",
   "description": "Makes text, spacing and game cards smaller so more fits on screen.",
   "details": "Useful on small or low-resolution screens. Pick how compact in this plugin's options. A few fixed-size parts, like the title bar, keep their size.",

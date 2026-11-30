@@ -8,7 +8,7 @@ Each plugin lives in its own folder, named after the plugin's id:
 ```
 plugins/
   index.json            generated, don't edit by hand
-  hide-ascend-nav/
+  hide-nav-items/
     manifest.json
     index.js
 ```

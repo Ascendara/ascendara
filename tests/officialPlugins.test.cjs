@@ -219,7 +219,7 @@ test("the hooks the hide plugins target exist in the app", () => {
   assert.match(navigation, /data-nav-path=\{item\.path\}/);
 });
 
-test("compact mode scales the root font size", () => {
+test("interface scale sets the root font size", () => {
   const { manifest, plugin } = loadPlugin("compact-mode");
   const harness = fakeApi(manifest);
   plugin.start(harness.api);
