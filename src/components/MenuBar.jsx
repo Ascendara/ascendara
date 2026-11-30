@@ -92,7 +92,9 @@ const MenuBar = () => {
   const platform = navigator.userAgentData?.platform || navigator.platform || "";
   const modifierKey = platform.toUpperCase().includes("MAC") ? "⌘" : "Ctrl";
   const showSearchPill =
-    !location.pathname.startsWith("/welcome") && location.pathname !== "/bigpicture";
+    !settings.compatMode &&
+    !location.pathname.startsWith("/welcome") &&
+    location.pathname !== "/bigpicture";
   const dimsOnScroll =
     settings.dimMenuBarOnScroll !== false &&
     (location.pathname === "/" ||
@@ -353,6 +355,32 @@ const MenuBar = () => {
           )}
         </div>
 
+        {settings.compatMode && (
+          <span
+            className="flex shrink-0 items-center whitespace-nowrap rounded border border-primary/25 bg-primary/10 px-2 py-1 text-xs font-medium text-primary"
+            title={t("settings.compatMode", { defaultValue: "Compact Mode" })}
+            data-menubar-priority="critical"
+            data-menubar-badge="compact-mode"
+          >
+            {t("settings.compatMode", { defaultValue: "Compact Mode" })}
+          </span>
+        )}
+
+        {(settings.disableGameDownloadPages || settings.compatMode) && (
+          <span
+            className="flex shrink-0 items-center whitespace-nowrap rounded border border-muted-foreground/20 bg-muted/50 px-2 py-1 text-xs font-medium text-muted-foreground"
+            title={t("settings.downloadsDisabledIndicator", {
+              defaultValue: "Downloads disabled",
+            })}
+            data-menubar-priority="critical"
+            data-menubar-badge="downloads-disabled"
+          >
+            {t("settings.downloadsDisabledIndicator", {
+              defaultValue: "Downloads disabled",
+            })}
+          </span>
+        )}
+
         {/* Badges: data-menubar-badge ids are a stable hook for plugins, keep them */}
         {responsivePolicy.showBranchIdentity && appBranch === "public-testing" && (
           <span
@@ -418,6 +446,7 @@ const MenuBar = () => {
         )}
 
         {hasController &&
+          !settings.compatMode &&
           location.pathname !== "/bigpicture" &&
           responsivePolicy.showSecondary && (
             <button

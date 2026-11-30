@@ -63,6 +63,7 @@ import { useGameViews } from "@/hooks/useGameViews";
 import { catalogSizeText } from "@/lib/installSpace";
 import { usesOfficialIndex } from "@/lib/combinedSources";
 import { API_URL } from "@/config/api";
+import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 
 // Module-level cache with timestamp
 let gamesCache = {
@@ -785,6 +786,7 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
 
   const handleDownload = useCallback(
     async game => {
+      if (blockGamePageNavigation(liveSettings, t)) return;
       // Save the current search query when downloading a game
       const currentSearch = mainSearchRef.current?.value || searchQueryRef.current;
       if (currentSearch && currentSearch.trim()) {
@@ -814,12 +816,13 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
         });
       }
     },
-    [saveRecentSearch, navigate, mainSearchRef]
+    [saveRecentSearch, navigate, mainSearchRef, liveSettings, t]
   );
 
   // Handle clicking on a quick search result
   const handleQuickSearchClick = useCallback(
     game => {
+      if (blockGamePageNavigation(liveSettings, t)) return;
       const currentSearch = mainSearchRef.current?.value || searchQuery;
       if (currentSearch) {
         saveRecentSearch(currentSearch);
@@ -829,7 +832,7 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
         setShowRecentSearches(false);
       }, 100);
     },
-    [searchQuery, saveRecentSearch, handleDownload, mainSearchRef]
+    [searchQuery, saveRecentSearch, handleDownload, mainSearchRef, liveSettings, t]
   );
 
   const handleRefreshIndex = async () => {
@@ -855,6 +858,7 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
 
   const handleStartDownload = useCallback(
     game => {
+      if (blockGamePageNavigation(liveSettings, t)) return;
       navigate("/download", {
         state: {
           gameData: game,
@@ -862,7 +866,7 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
         },
       });
     },
-    [navigate]
+    [navigate, liveSettings, t]
   );
 
   const handleContextMenu = useCallback((e, game) => {
@@ -887,11 +891,12 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
 
   const handleReadMore = useCallback(
     game => {
+      if (blockGamePageNavigation(liveSettings, t)) return;
       navigate("/download", {
         state: { gameData: game },
       });
     },
-    [navigate]
+    [navigate, liveSettings, t]
   );
 
   const handlePlayLaterFromContext = useCallback(game => {
@@ -1411,7 +1416,6 @@ const MemoizedGameCard = memo(
 
 // Featured game card — spans 2 columns with larger image and description
 const FeaturedGameCard = memo(({ game, onDownload, onContextMenu, trackViews }) => {
-  const navigate = useStableNavigate();
   const [viewRef, viewCount] = useGameViews(
     game?.gameID,
     trackViews && !game?.privateSource
@@ -1464,16 +1468,12 @@ const FeaturedGameCard = memo(({ game, onDownload, onContextMenu, trackViews }) 
   }, [game?.gameID]);
 
   const handleClick = useCallback(() => {
-    navigate("/download", {
-      state: {
-        gameData: {
-          ...game,
-          download_links: game.download_links || {},
-          isUpdating: needsUpdate,
-        },
-      },
+    onDownload?.({
+      ...game,
+      download_links: game.download_links || {},
+      isUpdating: needsUpdate,
     });
-  }, [navigate, game, needsUpdate]);
+  }, [onDownload, game, needsUpdate]);
 
   const handleDownloadClick = useCallback(
     e => {
@@ -1659,7 +1659,7 @@ const GameGrid = memo(
       displayedGames.forEach(game => {
         const key = game.imgID || game.id || `${game.game}-${game.version}`;
         if (!callbacks.has(key)) {
-          callbacks.set(key, () => handleDownload(game));
+          callbacks.set(key, overrides => handleDownload({ ...game, ...overrides }));
         }
       });
       if (featuredGame) {
@@ -1668,7 +1668,9 @@ const GameGrid = memo(
           featuredGame.id ||
           `${featuredGame.game}-${featuredGame.version}`;
         if (!callbacks.has(key)) {
-          callbacks.set(key, () => handleDownload(featuredGame));
+          callbacks.set(key, overrides =>
+            handleDownload({ ...featuredGame, ...overrides })
+          );
         }
       }
       return callbacks;

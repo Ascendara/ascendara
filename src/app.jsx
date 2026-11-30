@@ -1839,6 +1839,7 @@ const AppRoutes = () => {
 
     if (
       !isLoading &&
+      !settings?.compatMode &&
       location.pathname === "/" &&
       !showWelcome &&
       !tourActive &&
@@ -1855,8 +1856,35 @@ const AppRoutes = () => {
     location.pathname,
     location.search,
     showWelcome,
+    settings?.compatMode,
     settings?.defaultOpenPage,
     hasInitialRedirect,
+    navigate,
+  ]);
+
+  useEffect(() => {
+    if (isLoading || showWelcome || !settings?.compatMode) return;
+
+    const allowedPaths = new Set([
+      "/library",
+      "/gamescreen",
+      "/retro",
+      "/settings",
+      "/themes",
+      "/extralanguages",
+      "/sidecaranddependencies",
+      "/sources",
+    ]);
+    const allowed =
+      allowedPaths.has(location.pathname) ||
+      location.pathname.startsWith("/folderview/");
+
+    if (!allowed) navigate("/library", { replace: true });
+  }, [
+    isLoading,
+    showWelcome,
+    settings?.compatMode,
+    location.pathname,
     navigate,
   ]);
 

@@ -1813,7 +1813,11 @@ const Library = () => {
 
   return (
     <div
-      className="fixed inset-0 flex overflow-hidden bg-background"
+      data-compat-mode={settings.compatMode ? "true" : undefined}
+      className={cn(
+        "fixed inset-0 flex overflow-hidden bg-background",
+        settings.compatMode && "compat-library"
+      )}
       style={{ top: MENU_BAR_HEIGHT_PX }}
       // The wishlist only lists Steam games, so dropping a game there means nothing
       {...(activeTab !== "wishlist" && {
@@ -1832,9 +1836,30 @@ const Library = () => {
         />
       )}
       {/* ── Left Sidebar ─────────────────────────────────────────── */}
-      <aside className="flex w-60 shrink-0 flex-col border-r border-border/30 shadow-[1px_0_0_0_hsl(var(--border)/0.15)]">
+      <aside
+        className={cn(
+          "flex w-60 shrink-0 flex-col border-r border-border/30 shadow-[1px_0_0_0_hsl(var(--border)/0.15)]",
+          settings.compatMode && "w-52 border-border/20 shadow-none"
+        )}
+      >
+        {settings.compatMode && (
+          <div className="border-b border-border/30 px-4 py-4">
+            <p className="text-sm font-semibold tracking-tight text-foreground">
+              {t("common.library")}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {games.filter(g => !g.isFolder).length + getGamesInFolders().length + ownedStoreGames.length}{" "}
+              {t("library.gamesInLibrary") || "games"}
+            </p>
+          </div>
+        )}
         {/* ── User profile strip ── */}
-        <div className="mx-3 mt-3 overflow-hidden rounded-xl border border-border/40 bg-gradient-to-br from-primary/10 via-muted/30 to-muted/10">
+        <div
+          className={cn(
+            "mx-3 mt-3 overflow-hidden rounded-xl border border-border/40 bg-gradient-to-br from-primary/10 via-muted/30 to-muted/10",
+            settings.compatMode && "hidden"
+          )}
+        >
           <div className="flex items-center gap-1 p-1.5">
             <button
               className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-foreground/5"
@@ -1983,13 +2008,23 @@ const Library = () => {
         </div>
 
         {/* ── Add to library ── */}
-        <div data-tour="library-add" className="flex gap-1.5 px-3 pt-3">
+        <div
+          data-tour="library-add"
+          className={cn("flex gap-1.5 px-3 pt-3", settings.compatMode && "pt-2")}
+        >
           <Button
-            className="h-9 flex-1 gap-2 text-secondary"
+            className={cn(
+              "h-9 flex-1 gap-2 text-secondary",
+              settings.compatMode && "min-w-0 whitespace-nowrap px-2 text-xs"
+            )}
             onClick={() => setIsAddGameOpen(true)}
           >
             <Plus className="h-4 w-4" />
-            {t("library.addGame.title") || "Add Game"}
+            <span className="whitespace-nowrap">
+              {settings.compatMode
+                ? t("library.addGame.compactTitle", { defaultValue: "Add Game" })
+                : t("library.addGame.title") || "Add Game"}
+            </span>
           </Button>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
@@ -2064,8 +2099,16 @@ const Library = () => {
         </div>
 
         {/* ── Library views ── */}
-        <nav data-tour="library-tabs" className="space-y-0.5 px-2 pt-3">
-          <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/60">
+        <nav
+          data-tour="library-tabs"
+          className={cn("space-y-0.5 px-2 pt-3", settings.compatMode && "pt-2")}
+        >
+          <p
+            className={cn(
+              "mb-1 px-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/60",
+              settings.compatMode && "sr-only"
+            )}
+          >
             Library
           </p>
           {(() => {
@@ -2085,35 +2128,38 @@ const Library = () => {
                 className="group/drag relative"
               >
                 {/* Grip handle — absolutely positioned, doesn't affect layout */}
-                <div
-                  draggable
-                  onDragStart={e => {
-                    e.stopPropagation();
-                    dragTabRef.current = index;
-                  }}
-                  onDragEnd={e => {
-                    e.stopPropagation();
-                    const from = dragTabRef.current;
-                    const to = dragOverTabRef.current;
-                    if (from === null || to === null || from === to) {
+                {!settings.compatMode && (
+                  <div
+                    draggable
+                    onDragStart={e => {
+                      e.stopPropagation();
+                      dragTabRef.current = index;
+                    }}
+                    onDragEnd={e => {
+                      e.stopPropagation();
+                      const from = dragTabRef.current;
+                      const to = dragOverTabRef.current;
+                      if (from === null || to === null || from === to) {
+                        dragTabRef.current = null;
+                        dragOverTabRef.current = null;
+                        return;
+                      }
+                      const newOrder = orderedTabs.map(t => t.id);
+                      const [moved] = newOrder.splice(from, 1);
+                      newOrder.splice(to, 0, moved);
+                      setSidebarTabOrder(newOrder);
+                      safeSetItem("library-tab-order", JSON.stringify(newOrder));
                       dragTabRef.current = null;
                       dragOverTabRef.current = null;
-                      return;
-                    }
-                    const newOrder = orderedTabs.map(t => t.id);
-                    const [moved] = newOrder.splice(from, 1);
-                    newOrder.splice(to, 0, moved);
-                    setSidebarTabOrder(newOrder);
-                    safeSetItem("library-tab-order", JSON.stringify(newOrder));
-                    dragTabRef.current = null;
-                    dragOverTabRef.current = null;
-                  }}
-                  className="absolute right-1 top-1/2 z-10 -translate-y-1/2 cursor-grab p-1 text-muted-foreground/25 opacity-0 transition-opacity active:cursor-grabbing group-hover/drag:opacity-100"
-                >
-                  <GripVertical className="h-3 w-3" />
-                </div>
+                    }}
+                    className="absolute right-1 top-1/2 z-10 -translate-y-1/2 cursor-grab p-1 text-muted-foreground/25 opacity-0 transition-opacity active:cursor-grabbing group-hover/drag:opacity-100"
+                  >
+                    <GripVertical className="h-3 w-3" />
+                  </div>
+                )}
 
                 <button
+                  title={settings.compatMode ? tab.label : undefined}
                   onClick={() => {
                     setActiveTab(tab.id);
                     const params = new URLSearchParams(location.search);
@@ -2142,6 +2188,7 @@ const Library = () => {
                   }}
                   className={cn(
                     "relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
+                    settings.compatMode && "rounded-md px-2 py-1.5",
                     activeTab === tab.id
                       ? "font-semibold text-primary"
                       : "font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
@@ -2164,8 +2211,15 @@ const Library = () => {
                   >
                     {tab.icon}
                   </span>
-                  <span className="relative flex-1 text-left">{tab.label}</span>
-                  {tab.count > 0 && (
+                  <span
+                    className={cn(
+                      "relative flex-1 text-left",
+                      settings.compatMode && "truncate"
+                    )}
+                  >
+                    {tab.label}
+                  </span>
+                  {!settings.compatMode && tab.count > 0 && (
                     <span
                       className={cn(
                         "relative min-w-[1.25rem] rounded px-1 py-0.5 text-center text-[10px] font-bold tabular-nums transition-transform duration-150 group-hover/drag:translate-x-[-14px]",
@@ -2470,7 +2524,12 @@ const Library = () => {
       {/* ── Main Content ─────────────────────────────────────────── */}
       <div className="flex flex-1 flex-col overflow-hidden">
         {/* Sticky toolbar */}
-        <div className="flex shrink-0 flex-col gap-2 bg-background/95 px-6 py-3 shadow-[0_1px_0_0_hsl(var(--border)/0.4)] backdrop-blur-sm">
+        <div
+          className={cn(
+            "flex shrink-0 flex-col gap-2 bg-background/95 px-6 py-3 shadow-[0_1px_0_0_hsl(var(--border)/0.4)] backdrop-blur-sm",
+            settings.compatMode && "gap-1.5 border-b border-border/30 px-4 py-2 shadow-none"
+          )}
+        >
           <div className="flex items-center gap-3">
             <div data-tour="library-search" className="relative min-w-0 flex-1">
               <SearchIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />

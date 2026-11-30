@@ -41,6 +41,7 @@ const DOCK_ITEM_SHOWN = {
   scale: 1,
   y: 0,
 };
+const DOCK_ITEM_COMPAT = { ...DOCK_ITEM_SHOWN, width: 40, height: 40 };
 // While a page is scrolled, the dock shrinks to a row of colour dots; the current page's dot
 // stretches into a short pill
 const dockItemCompact = active => ({
@@ -69,6 +70,19 @@ const DOCK_SHELL_COMPACT = {
   paddingRight: 14,
   gap: 6,
 };
+const DOCK_SHELL_COMPAT = {
+  ...DOCK_SHELL_EXPANDED,
+  paddingTop: 6,
+  paddingBottom: 6,
+  paddingLeft: 8,
+  paddingRight: 8,
+  gap: 5,
+};
+const DISABLED_NAV_PATHS_WHEN_GAME_PAGES_DISABLED = new Set([
+  "/",
+  "/search",
+  "/downloads",
+]);
 
 const Navigation = memo(({ items }) => {
   const { t } = useLanguage();
@@ -228,14 +242,26 @@ const Navigation = memo(({ items }) => {
     const itemsByPath = new Map(items.map(item => [item.path, item]));
     const orderedItems = normalizeNavigationOrder(settings.navigationOrder)
       .map(path => itemsByPath.get(path))
-      .filter(Boolean);
+      .filter(Boolean)
+      .filter(
+        item =>
+          !settings.compatMode || ["/library", "/settings"].includes(item.path)
+      )
+      .map(item => ({
+        ...item,
+        disabled:
+          Boolean(settings.disableGameDownloadPages) &&
+          DISABLED_NAV_PATHS_WHEN_GAME_PAGES_DISABLED.has(item.path),
+      }));
 
     // Keep the visual divider after the first five ordered destinations, as in
     // the default dock, while allowing every button to move on either side.
-    orderedItems.splice(Math.min(5, orderedItems.length), 0, {
-      separator: true,
-      path: "separator",
-    });
+    if (!settings.compatMode) {
+      orderedItems.splice(Math.min(5, orderedItems.length), 0, {
+        separator: true,
+        path: "separator",
+      });
+    }
 
     return orderedItems;
   }, [t, settings, debridNavVisible]);
@@ -321,12 +347,19 @@ const Navigation = memo(({ items }) => {
     /**  @param {KeyboardEvent} event */
     const handleCtrlNavigation = event => {
       if (!(event.ctrlKey || event.metaKey)) return;
+      if (settings.compatMode) {
+        if (["1", "3"].includes(event.key)) navigate("/library");
+        else if (["2", "6"].includes(event.key)) navigate("/settings");
+        return;
+      }
       switch (event.key) {
         case "1": {
+          if (settings.disableGameDownloadPages) return;
           navigate("/");
           break;
         }
         case "2": {
+          if (settings.disableGameDownloadPages) return;
           navigate("/search");
           break;
         }
@@ -335,6 +368,7 @@ const Navigation = memo(({ items }) => {
           break;
         }
         case "4": {
+          if (settings.disableGameDownloadPages) return;
           navigate("/downloads");
           break;
         }
@@ -355,7 +389,7 @@ const Navigation = memo(({ items }) => {
       window.removeEventListener("keydown", handleCtrlNavigation);
       window.removeEventListener("navResize", handleResize);
     };
-  }, []);
+  }, [navigate, settings.disableGameDownloadPages, settings.compatMode]);
 
   const compactEnabled = settings.compactDockOnScroll !== false;
   const [scrolled, setScrolled] = useState(false);
@@ -394,6 +428,8 @@ const Navigation = memo(({ items }) => {
   }, []);
   // Hovering or tabbing into the dock opens it back up
   const compact = compactPreview || (compactEnabled && scrolled && !dockEngaged);
+  const compatMode = Boolean(settings.compatMode);
+  const itemHeight = compatMode ? 40 : NAVIGATION_EXPANDED_ITEM_HEIGHT_PX;
   // Stays parked while hovered, so the opened dock doesn't slide out from under the cursor
   const parkRight = isGamePage && compactEnabled && scrolled;
 
@@ -424,9 +460,15 @@ const Navigation = memo(({ items }) => {
         >
           {/* data-boot-dock: slides up from the window edge as the boot logo lands (app.css) */}
           <motion.div
-            className="pointer-events-auto relative mx-auto flex w-fit items-center justify-center rounded-[18px] border border-border shadow-lg backdrop-blur-lg"
+            className={`pointer-events-auto relative mx-auto flex w-fit items-center justify-center border border-border backdrop-blur-lg ${compatMode ? "rounded-full border-border/35 shadow-md" : "rounded-[18px] shadow-lg"}`}
             initial={false}
-            animate={compact ? DOCK_SHELL_COMPACT : DOCK_SHELL_EXPANDED}
+            animate={
+              compact
+                ? DOCK_SHELL_COMPACT
+                : compatMode
+                  ? DOCK_SHELL_COMPAT
+                  : DOCK_SHELL_EXPANDED
+            }
             transition={DOCK_SPRING}
             onPointerEnter={() => setDockEngaged(true)}
             onPointerLeave={() => setDockEngaged(false)}
@@ -484,16 +526,20 @@ const Navigation = memo(({ items }) => {
                       ...DOCK_ITEM_HIDDEN,
                       height: compact
                         ? NAVIGATION_COMPACT_ITEM_HEIGHT_PX
-                        : NAVIGATION_EXPANDED_ITEM_HEIGHT_PX,
+                        : itemHeight,
                     }}
                     animate={
-                      compact ? dockItemCompact(isActive(item.path)) : DOCK_ITEM_SHOWN
+                      compact
+                        ? dockItemCompact(isActive(item.path))
+                        : compatMode
+                          ? DOCK_ITEM_COMPAT
+                          : DOCK_ITEM_SHOWN
                     }
                     exit={{
                       ...DOCK_ITEM_HIDDEN,
                       height: compact
                         ? NAVIGATION_COMPACT_ITEM_HEIGHT_PX
-                        : NAVIGATION_EXPANDED_ITEM_HEIGHT_PX,
+                        : itemHeight,
                     }}
                     transition={DOCK_ITEM_TRANSITION}
                   >
@@ -506,7 +552,15 @@ const Navigation = memo(({ items }) => {
                       }`}
                       initial={false}
                       animate={{
-                        opacity: compact ? (isActive(item.path) ? 1 : 0.6) : 0,
+                        opacity: item.disabled
+                          ? compact
+                            ? 0.2
+                            : 0
+                          : compact
+                            ? isActive(item.path)
+                              ? 1
+                              : 0.6
+                            : 0,
                       }}
                       // The dots and icons overlap as they swap, so the dock never
                       // looks empty halfway through
@@ -520,27 +574,44 @@ const Navigation = memo(({ items }) => {
                     >
                       <Link
                         to={item.path}
-                        onClick={() => {
+                        aria-disabled={item.disabled || undefined}
+                        tabIndex={item.disabled ? -1 : undefined}
+                        onClick={event => {
+                          if (item.disabled) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            return;
+                          }
                           if (item.path !== location.pathname) setPendingPath(item.path);
                         }}
                         // Fetch Ascend's data on the way to the click
                         onPointerEnter={
                           item.path === "/ascend" ? prefetchAscendData : undefined
                         }
-                        className={`group relative flex h-12 w-12 items-center justify-center rounded-xl transition-all duration-300 ${
-                          isActive(item.path)
-                            ? "z-10 scale-110 bg-primary text-background"
-                            : "z-0 scale-100 text-muted-foreground hover:z-10 hover:scale-110 hover:bg-secondary hover:text-foreground"
+                        className={`group relative flex ${compatMode ? "h-10 w-10 rounded-lg" : "h-12 w-12 rounded-xl"} items-center justify-center transition-all duration-300 ${
+                          item.disabled
+                            ? "z-0 scale-100 cursor-not-allowed text-muted-foreground opacity-35"
+                            : isActive(item.path)
+                              ? compatMode
+                                ? "z-10 text-background"
+                                : "z-10 scale-110 bg-primary text-background"
+                              : compatMode
+                                ? "z-0 text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
+                                : "z-0 scale-100 text-muted-foreground hover:z-10 hover:scale-110 hover:bg-secondary hover:text-foreground"
                         }`}
                       >
                         <div
-                          className={`absolute inset-0 rounded-xl bg-gradient-to-br ${item.color} transition-opacity duration-300 ${isActive(item.path) ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
+                          className={`absolute inset-0 ${compatMode ? "rounded-md" : "rounded-xl"} bg-gradient-to-br ${item.color} transition-opacity duration-300 ${item.disabled ? "opacity-0" : isActive(item.path) ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
                         />
                         {/* The gradient layer above fades the active colour in; a gradient set
                             here would swap instantly, since background images can't transition */}
                         <div
-                          className={`relative flex h-12 w-12 items-center justify-center rounded-lg transition-colors duration-300 ${
-                            isActive(item.path) ? "" : "group-hover:bg-white/10"
+                          className={`relative flex ${compatMode ? "h-10 w-10 rounded-md" : "h-12 w-12 rounded-lg"} items-center justify-center transition-colors duration-300 ${
+                            item.disabled
+                              ? ""
+                              : isActive(item.path)
+                                ? ""
+                                : "group-hover:bg-white/10"
                           }`}
                         >
                           <item.icon className="h-5 w-5" />

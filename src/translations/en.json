@@ -2899,6 +2899,7 @@
   "library": {
     "addFavorite": "Add to Favorites",
     "addGame": {
+      "compactTitle": "Add Game",
       "dropDescription": "Release to add it as a custom game",
       "dropInvalidFile": "Please drop a valid .exe file",
       "dropTitle": "Drop your game's .exe here",
@@ -4893,6 +4894,14 @@
     "navigationOrderMoveDown": "Move {{name}} down",
     "navigationOrderDrag": "Drag to reorder {{name}}",
     "navigationOrderOptional": "Optional",
+    "compatMode": "Compact Mode",
+    "compatModeDescription": "Show only Library and Settings. Home, Search, Downloads, and game pages are disabled automatically.",
+    "disableGameDownloadPages": "Disable Home, Search, Downloads, and game pages",
+    "disableGameDownloadPagesDescription": "Disable these three navigation buttons and block game download pages opened from them.",
+    "disableGameDownloadPagesIncluded": "Compact Mode already applies these restrictions. Turn it off to change this setting.",
+    "gamePagesDisabledNotice": "Game download pages are disabled in Options.",
+    "gamePagesDisabledInCompactMode": "Game download pages are disabled in Compact Mode.",
+    "downloadsDisabledIndicator": "Downloads disabled",
     "components": "Application Components",
     "componentsDescription": "View all official app sidecars and check which game dependencies are installed. You can also reinstall required dependencies from this page.",
     "controllerConnected": "Controller Connected",
