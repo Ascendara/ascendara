@@ -74,7 +74,7 @@ export default function ImportFromLaunchersDialog({
             icon={HardDrive}
             title={t("library.importChooser.scanTitle")}
             description={t("library.importChooser.scanDescription")}
-            badge={t("library.importChooser.recommended")}
+            badge={connectedStores.length ? null : t("library.importChooser.recommended")}
             status={isScanning ? t("library.importChooser.scanRunning") : null}
             onClick={onScanThisPC}
           />
