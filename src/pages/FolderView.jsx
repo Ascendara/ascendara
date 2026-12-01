@@ -230,6 +230,7 @@ const FolderView = () => {
     installedItems(getFolderByName(decodeURIComponent(folderName))?.items)
   );
   const { settings } = useSettings();
+  const installedOnly = new URLSearchParams(location.search).get("installed") === "1";
   const storeLibrary = useStoreLibrary();
   // Games the folder remembers that aren't installed, and the library records needed
   // to tell which of them are in the library some other way
@@ -424,9 +425,15 @@ const FolderView = () => {
       taken: [...installed, ...storeGames],
     });
     return resolveFolderItems(missingItems, [...storeGames, ...entries]).filter(
-      game => !display.installedOnly || isInstalledGame(game)
+      game => !installedOnly || isInstalledGame(game)
     );
-  }, [libraryRecords, missingItems, storeLibrary.accounts, storeLibrary.preferences]);
+  }, [
+    libraryRecords,
+    missingItems,
+    storeLibrary.accounts,
+    storeLibrary.preferences,
+    installedOnly,
+  ]);
 
   // Sort games to show favorites at the top
   useEffect(() => {
@@ -543,7 +550,7 @@ const FolderView = () => {
   const handleOpenUninstalled = async game => {
     if (game._isStoreOwned) {
       navigate("/gamescreen", {
-        state: { returnToFolder: location.pathname, gameData: game },
+        state: { returnToFolder: location.pathname + location.search, gameData: game },
       });
       return;
     }
@@ -578,7 +585,7 @@ const FolderView = () => {
     if (known) {
       navigate("/gamescreen", {
         state: {
-          returnToFolder: location.pathname,
+          returnToFolder: location.pathname + location.search,
           gameData: {
             ...known,
             ...(game.folderSpecificProps
@@ -606,7 +613,7 @@ const FolderView = () => {
         // Use the installed game data but preserve any folder-specific properties
         navigate("/gamescreen", {
           state: {
-            returnToFolder: location.pathname,
+            returnToFolder: location.pathname + location.search,
             gameData: {
               ...installedGame,
               isCustom: false,
@@ -633,7 +640,7 @@ const FolderView = () => {
         // Use the custom game data but preserve any folder-specific properties
         navigate("/gamescreen", {
           state: {
-            returnToFolder: location.pathname,
+            returnToFolder: location.pathname + location.search,
             gameData: {
               ...customGame,
               isCustom: true,
@@ -653,7 +660,7 @@ const FolderView = () => {
     // Fallback to using the folder game data if we couldn't get the complete data
     navigate("/gamescreen", {
       state: {
-        returnToFolder: location.pathname,
+        returnToFolder: location.pathname + location.search,
         gameData: game,
       },
     });
@@ -823,7 +830,9 @@ const FolderView = () => {
                     updateFolderName(oldFolderName, newFolderName);
 
                     // Navigate to the new folder URL
-                    navigate(`/folderview/${encodeURIComponent(newFolderName)}`);
+                    navigate(
+                      `/folderview/${encodeURIComponent(newFolderName)}${location.search}`
+                    );
 
                     // Close dialog
                     setShowRenameDialog(false);

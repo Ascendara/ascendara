@@ -150,6 +150,7 @@ import {
   markPlayLaterDownload,
   pruneInstalledPlayLater,
   readCollectionDisplay,
+  readLibraryTabOrder,
   readPlayLater,
   removeFromPlayLater,
   SHOW_HISTORY_KEY,
@@ -191,6 +192,8 @@ import { MENU_BAR_HEIGHT_PX } from "@/lib/appChromeGeometry";
 const Retro = React.lazy(() => import("./Retro"));
 
 let libraryGamesCache = null;
+// Whether the library was last on its Installed page this session
+let returnToInstalled = false;
 
 // Warm the pages opened from here so the first open doesn't flash the Suspense fallback
 const preloadLibraryPages = () =>
@@ -380,12 +383,7 @@ const Library = () => {
     favorites: false,
     vrOnly: false,
     onlineGames: false,
-    // Remembered so connected store libraries stay out of the way between launches
-    installedOnly: localStorage.getItem("library-installedOnly") === "true",
   });
-  useEffect(() => {
-    safeSetItem("library-installedOnly", String(filters.installedOnly));
-  }, [filters.installedOnly]);
   const [collectionDisplay, setCollectionDisplay] = useState(readCollectionDisplay);
   useEffect(() => {
     safeSetItem(SHOW_PLAY_LATER_KEY, String(collectionDisplay.playLater));
@@ -463,26 +461,12 @@ const Library = () => {
   });
   const [isCalculatingValue, setIsCalculatingValue] = useState(false);
   const [valueProgress, setValueProgress] = useState({ current: 0, total: 0, game: "" });
-  const [sidebarTabOrder, setSidebarTabOrder] = useState(() => {
-    const saved = localStorage.getItem("library-tab-order");
-    const order = saved
-      ? JSON.parse(saved)
-      : ["all", "favoritesGallery", "cloud", "wishlist", "playLater", "history"];
-    if (!order.includes("hiddenFolders"))
-      order.splice(Math.max(0, order.indexOf("all") + 1), 0, "hiddenFolders");
-    // Saved orders from before the wishlist tab get it next to the cloud tab
-    if (!order.includes("wishlist")) {
-      const after = order.indexOf("cloud") + 1 || order.indexOf("favoritesGallery") + 1;
-      order.splice(after || order.length, 0, "wishlist");
-    }
-    return order;
-  });
+  const [sidebarTabOrder, setSidebarTabOrder] = useState(readLibraryTabOrder);
   const [activeTab, setActiveTab] = useState(() => {
-    const saved = localStorage.getItem("library-tab-order");
-    const order = saved
-      ? JSON.parse(saved)
-      : ["all", "favoritesGallery", "cloud", "wishlist", "playLater", "history"];
+    const order = readLibraryTabOrder();
     const hiddenTabs = localStorage.getItem("library-hidden-tabs") || "[]";
+    // Coming back from a game or folder opened on the Installed page
+    if (returnToInstalled && !hiddenTabs.includes('"installed"')) return "installed";
     return (
       order.find(
         id =>
@@ -490,12 +474,17 @@ const Library = () => {
           (id !== "hiddenFolders" || loadFolders().some(folder => folder.hidden))
       ) || "all"
     );
-  }); // "all" | "favoritesGallery" | "cloud" | "wishlist" | "playLater" | "history"
+  }); // "all" | "installed" | "favoritesGallery" | "cloud" | "wishlist" | "playLater" | "history"
 
-  // Multiselect is only supported on the "All Games" tab, so leaving it
-  // should clear any in-progress selection instead of leaving it stuck on.
+  const isInstalledTab = activeTab === "installed";
+  // The pages that show the whole library grid
+  const isGamesTab = activeTab === "all" || isInstalledTab;
+
+  // Changing pages clears any in-progress selection, so nothing that is no
+  // longer on screen stays selected.
   useEffect(() => {
-    if (activeTab !== "all" && selectionMode) {
+    returnToInstalled = activeTab === "installed";
+    if (selectionMode) {
       setSelectionMode(false);
       setSelectedGames([]);
     }
@@ -736,7 +725,7 @@ const Library = () => {
   const collectionGames = collectionEntries({
     playLater: playLaterGames,
     history: deletedGames,
-    display: { ...collectionDisplay, installedOnly: filters.installedOnly },
+    display: collectionDisplay,
     taken: [
       ...libraryRecords,
       ...games.filter(game => !game.isFolder),
@@ -747,7 +736,12 @@ const Library = () => {
   });
   const folderItems = folder =>
     resolveFolderItems(folder.items, [...ownedStoreGames, ...collectionGames]).filter(
-      game => !filters.installedOnly || isInstalledGame(game)
+      game => !isInstalledTab || isInstalledGame(game)
+    );
+  // A folder opened from the Installed page shows only its installed games
+  const openFolder = folder =>
+    navigate(
+      `/folderview/${encodeURIComponent(folder.game)}${isInstalledTab ? "?installed=1" : ""}`
     );
   const gamesWithQueued = [
     ...games,
@@ -771,7 +765,8 @@ const Library = () => {
       const matchesVr = !filters.vrOnly || game.isVr;
       const matchesOnline = !filters.onlineGames || game.online;
       const matchesInstalled =
-        !filters.installedOnly || isInstalledGame(game);
+        !isInstalledTab ||
+        (game.isFolder ? folderItems(game).length > 0 : isInstalledGame(game));
       return (
         matchesSearch &&
         matchesFavorites &&
@@ -1754,6 +1749,15 @@ const Library = () => {
         collectionGames.length,
     },
     {
+      id: "installed",
+      label: t("library.installed.title"),
+      icon: <HardDrive className="h-4 w-4" />,
+      count:
+        games.filter(g => !g.isFolder).length +
+        getGamesInFolders().length +
+        ownedStoreGames.filter(isInstalledGame).length,
+    },
+    {
       id: "hiddenFolders",
       label: t("library.hiddenFolders.title"),
       icon: <EyeOff className="h-4 w-4" />,
@@ -2609,11 +2613,7 @@ const Library = () => {
                 value={searchQuery}
                 onChange={e => {
                   setSearchQuery(e.target.value);
-                  if (
-                    e.target.value &&
-                    activeTab !== "all" &&
-                    activeTab !== "hiddenFolders"
-                  ) {
+                  if (e.target.value && !isGamesTab && activeTab !== "hiddenFolders") {
                     setActiveTab("all");
                     const params = new URLSearchParams(location.search);
                     if (params.has("tab")) {
@@ -2631,7 +2631,7 @@ const Library = () => {
             </div>
 
             <TooltipProvider>
-              {(activeTab === "all" ||
+              {(isGamesTab ||
                 activeTab === "favorites" ||
                 activeTab === "hiddenFolders") && (
                 <div
@@ -2670,7 +2670,6 @@ const Library = () => {
                     const activeFilterCount = [
                       filters.vrOnly,
                       filters.onlineGames,
-                      filters.installedOnly,
                     ].filter(Boolean).length;
                     const hasActiveFilters =
                       activeFilterCount > 0 ||
@@ -2924,96 +2923,72 @@ const Library = () => {
                       <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
                     )}
                   </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() =>
-                      setFilters(prev => ({
-                        ...prev,
-                        installedOnly: !prev.installedOnly,
-                      }))
-                    }
-                    className={cn(
-                      "cursor-pointer",
-                      filters.installedOnly
-                        ? "bg-primary/10 font-medium text-primary"
-                        : "text-foreground"
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
-                        filters.installedOnly
-                          ? "bg-primary/20 text-primary"
-                          : "bg-muted/60 text-muted-foreground"
-                      )}
-                    >
-                      <HardDrive className="h-4 w-4" />
-                    </span>
-                    {t("library.filters.installedOnly")}
-                    {filters.installedOnly && (
-                      <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
-                    )}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() =>
-                      setCollectionDisplay(prev => ({
-                        ...prev,
-                        playLater: !prev.playLater,
-                      }))
-                    }
-                    className={cn(
-                      "cursor-pointer",
-                      collectionDisplay.playLater && !filters.installedOnly
-                        ? "bg-primary/10 font-medium text-primary"
-                        : "text-foreground"
-                    )}
-                    disabled={filters.installedOnly}
-                  >
-                    <span
-                      className={cn(
-                        "mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
-                        collectionDisplay.playLater && !filters.installedOnly
-                          ? "bg-primary/20 text-primary"
-                          : "bg-muted/60 text-muted-foreground"
-                      )}
-                    >
-                      <Clock className="h-4 w-4" />
-                    </span>
-                    {t("library.filters.showPlayLater")}
-                    {collectionDisplay.playLater && !filters.installedOnly && (
-                      <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
-                    )}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() =>
-                      setCollectionDisplay(prev => ({ ...prev, history: !prev.history }))
-                    }
-                    className={cn(
-                      "cursor-pointer",
-                      collectionDisplay.history && !filters.installedOnly
-                        ? "bg-primary/10 font-medium text-primary"
-                        : "text-foreground"
-                    )}
-                    disabled={filters.installedOnly}
-                  >
-                    <span
-                      className={cn(
-                        "mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
-                        collectionDisplay.history && !filters.installedOnly
-                          ? "bg-primary/20 text-primary"
-                          : "bg-muted/60 text-muted-foreground"
-                      )}
-                    >
-                      <History className="h-4 w-4" />
-                    </span>
-                    {t("library.filters.showHistory")}
-                    {collectionDisplay.history && !filters.installedOnly && (
-                      <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
-                    )}
-                  </DropdownMenuItem>
+                  {activeTab !== "installed" && (
+                    <>
+                      <DropdownMenuItem
+                        onClick={() =>
+                          setCollectionDisplay(prev => ({
+                            ...prev,
+                            playLater: !prev.playLater,
+                          }))
+                        }
+                        className={cn(
+                          "cursor-pointer",
+                          collectionDisplay.playLater
+                            ? "bg-primary/10 font-medium text-primary"
+                            : "text-foreground"
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
+                            collectionDisplay.playLater
+                              ? "bg-primary/20 text-primary"
+                              : "bg-muted/60 text-muted-foreground"
+                          )}
+                        >
+                          <Clock className="h-4 w-4" />
+                        </span>
+                        {t("library.filters.showPlayLater")}
+                        {collectionDisplay.playLater && (
+                          <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
+                        )}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() =>
+                          setCollectionDisplay(prev => ({
+                            ...prev,
+                            history: !prev.history,
+                          }))
+                        }
+                        className={cn(
+                          "cursor-pointer",
+                          collectionDisplay.history
+                            ? "bg-primary/10 font-medium text-primary"
+                            : "text-foreground"
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
+                            collectionDisplay.history
+                              ? "bg-primary/20 text-primary"
+                              : "bg-muted/60 text-muted-foreground"
+                          )}
+                        >
+                          <History className="h-4 w-4" />
+                        </span>
+                        {t("library.filters.showHistory")}
+                        {collectionDisplay.history && (
+                          <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
+                        )}
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
 
-              {activeTab === "all" && (
+              {isGamesTab && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button
@@ -3043,7 +3018,7 @@ const Library = () => {
             </TooltipProvider>
           </div>
 
-          {activeTab === "all" && selectionMode && (
+          {isGamesTab && selectionMode && (
             <div className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-primary/20 bg-primary/5 py-1 pl-3 pr-1">
               <span className="text-sm font-semibold text-primary" aria-live="polite">
                 {t("library.tools.selectedCount", {
@@ -3165,8 +3140,12 @@ const Library = () => {
                 all: {
                   icon: <SquareLibrary className="h-5 w-5 text-primary" />,
                   title: t("library.pageTitle") || "My Library",
-                  subtitle:
-                    t("library.pageSubtitle") || "All your games in one place.",
+                  subtitle: t("library.pageSubtitle") || "All your games in one place.",
+                },
+                installed: {
+                  icon: <HardDrive className="h-5 w-5 text-primary" />,
+                  title: t("library.installed.title"),
+                  subtitle: t("library.installed.subtitle"),
                 },
                 cloud: {
                   icon: <Cloud className="h-5 w-5 text-primary" />,
@@ -3210,7 +3189,7 @@ const Library = () => {
             })()}
 
           {/* ── Cloud sync reminder ── */}
-          {activeTab === "all" && library.pendingCount > 0 && (
+          {isGamesTab && library.pendingCount > 0 && (
             <Button
               variant="outline"
               size="sm"
@@ -3224,7 +3203,7 @@ const Library = () => {
               })}
             </Button>
           )}
-          {activeTab === "all" && showCloudSyncReminder && (
+          {isGamesTab && showCloudSyncReminder && (
             <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3">
               <div className="flex items-center gap-3">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/10">
@@ -3260,9 +3239,7 @@ const Library = () => {
           )}
 
           {/* ── All Games / Favorites tab ── */}
-          {(activeTab === "all" ||
-            activeTab === "favorites" ||
-            activeTab === "hiddenFolders") &&
+          {(isGamesTab || activeTab === "favorites" || activeTab === "hiddenFolders") &&
             (() => {
               const renderGameCard = game => (
                 <DeferredLibraryCard
@@ -3307,6 +3284,7 @@ const Library = () => {
                   ) : game.isFolder ? (
                     <DroppableFolderCard
                       folder={game}
+                      onOpen={() => openFolder(game)}
                       onDropGame={droppedGame =>
                         handleMoveToFolder(droppedGame, game.game)
                       }
@@ -3314,6 +3292,7 @@ const Library = () => {
                       <FolderCard
                         key={game.game + "-" + folderItems(game).length}
                         name={game.game || game.name}
+                        onClick={() => openFolder(game)}
                         folder={{ ...game, items: folderItems(game) }}
                         refreshKey={folderItems(game).length}
                         variant={viewMode}
@@ -7422,9 +7401,7 @@ const DraggableGameCard = ({ game, children, disabled = false }) => {
 };
 
 // Droppable wrapper for folder cards
-const DroppableFolderCard = ({ folder, onDropGame, children }) => {
-  const navigate = useNavigate();
-
+const DroppableFolderCard = ({ folder, onOpen, onDropGame, children }) => {
   const [{ isOver, canDrop }, drop] = useDrop(() => ({
     accept: "GAME",
     drop: item => {
@@ -7452,7 +7429,7 @@ const DroppableFolderCard = ({ folder, onDropGame, children }) => {
         borderRadius: "8px",
         transition: "background-color 0.2s",
       }}
-      onClick={() => navigate(`/folderview/${encodeURIComponent(folder.game)}`)}
+      onClick={onOpen}
     >
       {children}
     </div>

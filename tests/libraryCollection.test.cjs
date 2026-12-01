@@ -27,8 +27,6 @@ test("Play Later shows by default, removed games only when asked for", async () 
   assert.deepEqual(shown(), ["Saved", "Removed"]);
   store.set("library-showPlayLater", "false");
   assert.deepEqual(shown(), ["Removed"]);
-  store.set("library-installedOnly", "true");
-  assert.deepEqual(shown(), []);
 });
 
 test("a game already in the library is not listed twice", async () => {
@@ -92,4 +90,43 @@ test("a damaged Play Later list is treated as empty", async () => {
   assert.deepEqual(readPlayLater(), []);
   store.set("play-later-games", JSON.stringify([null, { game: "A" }]));
   assert.deepEqual(names(readPlayLater()), ["A"]);
+});
+
+test("installed means on this PC", async () => {
+  const { isInstalledGame } = await load();
+  assert.equal(isInstalledGame({ game: "A" }), true);
+  assert.equal(isInstalledGame({ game: "A", _isDownloading: true }), true);
+  assert.equal(isInstalledGame({ game: "A", _isQueued: true }), false);
+  assert.equal(isInstalledGame({ game: "A", _collection: "playLater" }), false);
+  assert.equal(isInstalledGame({ game: "A", _isStoreOwned: true }), false);
+  assert.equal(
+    isInstalledGame({ game: "A", _isStoreOwned: true, installed: true }),
+    true
+  );
+});
+
+test("the Installed page sits under All Games and follows the old filter", async () => {
+  const { readLibraryTabOrder } = await load();
+  assert.deepEqual(readLibraryTabOrder().slice(0, 4), [
+    "all",
+    "installed",
+    "hiddenFolders",
+    "favoritesGallery",
+  ]);
+  store.set("library-tab-order", JSON.stringify(["history", "all", "playLater"]));
+  assert.deepEqual(readLibraryTabOrder().slice(0, 3), ["history", "all", "installed"]);
+
+  store.set("library-installedOnly", "true");
+  assert.equal(readLibraryTabOrder()[0], "installed");
+  // Moved once; the user's order is kept from then on
+  assert.equal(store.has("library-installedOnly"), false);
+  assert.equal(readLibraryTabOrder()[0], "installed");
+  store.set("library-tab-order", JSON.stringify(["all", "installed"]));
+  assert.deepEqual(readLibraryTabOrder().slice(0, 2), ["all", "installed"]);
+});
+
+test("a damaged page order falls back to the default", async () => {
+  const { readLibraryTabOrder } = await load();
+  store.set("library-tab-order", "{oops");
+  assert.equal(readLibraryTabOrder()[0], "all");
 });

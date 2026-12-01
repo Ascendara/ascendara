@@ -12,8 +12,49 @@ export const SHOW_HISTORY_KEY = "library-showHistory";
 export const readCollectionDisplay = () => ({
   playLater: localStorage.getItem(SHOW_PLAY_LATER_KEY) !== "false",
   history: localStorage.getItem(SHOW_HISTORY_KEY) === "true",
-  installedOnly: localStorage.getItem("library-installedOnly") === "true",
 });
+
+const TAB_ORDER_KEY = "library-tab-order";
+const DEFAULT_TABS = [
+  "all",
+  "favoritesGallery",
+  "cloud",
+  "wishlist",
+  "playLater",
+  "history",
+];
+
+// The saved order of the library's sidebar pages, with pages added since it was saved
+export function readLibraryTabOrder() {
+  let order = null;
+  try {
+    order = JSON.parse(localStorage.getItem(TAB_ORDER_KEY));
+  } catch {
+    /* use the default order */
+  }
+  order = Array.isArray(order) ? [...order] : [...DEFAULT_TABS];
+  if (!order.includes("installed"))
+    order.splice(order.indexOf("all") + 1, 0, "installed");
+  if (!order.includes("hiddenFolders"))
+    order.splice(order.indexOf("installed") + 1, 0, "hiddenFolders");
+  // Saved orders from before the wishlist tab get it next to the cloud tab
+  if (!order.includes("wishlist")) {
+    const after = order.indexOf("cloud") + 1 || order.indexOf("favoritesGallery") + 1;
+    order.splice(after || order.length, 0, "wishlist");
+  }
+  // The Installed page replaced a filter; people who had it on open the library there
+  if (localStorage.getItem("library-installedOnly") === "true") {
+    order = ["installed", ...order.filter(id => id !== "installed")];
+    try {
+      localStorage.setItem(TAB_ORDER_KEY, JSON.stringify(order));
+    } catch (error) {
+      console.error("Error saving library page order:", error);
+      return order;
+    }
+  }
+  localStorage.removeItem("library-installedOnly");
+  return order;
+}
 
 export function readPlayLater() {
   try {
@@ -76,7 +117,6 @@ export function pruneInstalledPlayLater(records) {
 
 // `taken` are games already shown some other way: installed, queued or store-owned
 export function collectionEntries({ playLater = [], history = [], display, taken = [] }) {
-  if (display.installedOnly) return [];
   const seen = new Set(taken.map(getLibraryIdentityKey));
   const entries = [];
   const add = (game, collection) => {
@@ -100,10 +140,12 @@ export function collectionSource(entry) {
   return game;
 }
 
-// Playable here: installed or added, or installed through its connected store. Folders
+// On this PC: installed or added, or installed through its connected store. Folders
 // and downloads in progress count; queued downloads don't.
 export const isInstalledGame = game =>
-  !game._collection && !game._isQueued && (!game._isStoreOwned || Boolean(game.installed));
+  !game._collection &&
+  !game._isQueued &&
+  (!game._isStoreOwned || Boolean(game.installed));
 
 // Not an Ascendara install: it has no install of its own to check for updates or covers
 export const isUninstalledEntry = game =>

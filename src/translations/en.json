@@ -3219,7 +3219,6 @@
         "empty": "You haven't favorited any games yet...",
         "label": "Favorites"
       },
-      "installedOnly": "Installed Only",
       "onlineGames": "Online Games",
       "showHistory": "Show Removed Games",
       "showPlayLater": "Show Play Later",
@@ -3279,6 +3278,10 @@
       "title": "Bring in games from other launchers"
     },
     "includesAllDLCs": "Includes All DLCs",
+    "installed": {
+      "subtitle": "Games installed on this PC.",
+      "title": "Installed"
+    },
     "launchError": "Launch Error",
     "launchErrorMessage": "Failed to run {{game}}. Sometimes game executables are not named the same as the game name. Please make sure Ascendara is trying to run the correct file.",
     "launcherImport": {
@@ -3943,7 +3946,7 @@
         "title": "Add Games"
       },
       "filters": {
-        "content": "Sort your games, group them and filter them, for example to show only installed, online or VR games.",
+        "content": "Sort your games, group them and filter them, for example to show only online or VR games.",
         "title": "Sort & Filter"
       },
       "final": "That's your Library. Everything you download or add will show up here.",
@@ -3965,7 +3968,7 @@
         "title": "Storage"
       },
       "tabs": {
-        "content": "Switch between pages of your library, like all your games, favorites, Play Later and history. Drag a page by its handle to change the order.",
+        "content": "Switch between pages of your library, like all your games, the ones installed, favorites, Play Later and history. Drag a page by its handle to change the order.",
         "title": "Library Pages"
       },
       "tools": {
