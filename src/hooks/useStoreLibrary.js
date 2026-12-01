@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { readStoreDisplay } from "@/lib/storeLibrary";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { markInstalledStoreGames, mergeInstalledStoreGames, readStoreDisplay } from "@/lib/storeLibrary";
 
 // Libraries synced before Steam names were resolved keep "appid_<id>" titles
 // until the next sync, so resync once per session when any are left.
@@ -22,9 +22,18 @@ function resyncPlaceholderNames(accounts) {
     .catch(() => {});
 }
 
+// Kept for the session, so a page that opens later starts from the last known answer
+// and a check that fails doesn't make installed games look uninstalled
+let lastInstalled = {};
+
 export function useStoreLibrary() {
   const [preferences, setPreferences] = useState(readStoreDisplay);
-  const [accounts, setAccounts] = useState([]);
+  const [storeAccounts, setAccounts] = useState([]);
+  const [installed, setInstalled] = useState(lastInstalled);
+  const accounts = useMemo(
+    () => markInstalledStoreGames(storeAccounts, installed),
+    [storeAccounts, installed]
+  );
   const [error, setError] = useState("");
   const request = useRef(0);
   const refresh = useCallback(async () => {
@@ -36,6 +45,11 @@ export function useStoreLibrary() {
       setAccounts(result.data.accounts);
       setError("");
       resyncPlaceholderNames(result.data.accounts);
+      if (!result.data.accounts.some(account => account.connected)) return;
+      const found = await window.electron.storeAccounts.installedGames().catch(() => null);
+      if (!found?.success) return;
+      lastInstalled = mergeInstalledStoreGames(lastInstalled, found.data);
+      if (revision === request.current) setInstalled(lastInstalled);
     } catch {
       if (revision === request.current) {
         setAccounts([]);

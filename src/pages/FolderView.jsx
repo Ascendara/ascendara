@@ -49,6 +49,7 @@ import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 import {
   collectionEntries,
   collectionSource,
+  isInstalledGame,
   isUninstalledEntry,
   markPlayLaterDownload,
   readCollectionDisplay,
@@ -410,7 +411,6 @@ const FolderView = () => {
   const uninstalledGames = useMemo(() => {
     if (!libraryRecords || !missingItems.length) return [];
     const display = readCollectionDisplay();
-    if (display.installedOnly) return [];
     const installed = libraryRecords.filter(game => !game._isDeleted);
     const storeGames = storeLibraryEntries(
       storeLibrary.accounts,
@@ -423,7 +423,9 @@ const FolderView = () => {
       display,
       taken: [...installed, ...storeGames],
     });
-    return resolveFolderItems(missingItems, [...storeGames, ...entries]);
+    return resolveFolderItems(missingItems, [...storeGames, ...entries]).filter(
+      game => !display.installedOnly || isInstalledGame(game)
+    );
   }, [libraryRecords, missingItems, storeLibrary.accounts, storeLibrary.preferences]);
 
   // Sort games to show favorites at the top

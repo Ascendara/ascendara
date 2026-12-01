@@ -397,6 +397,7 @@ contextBridge.exposeInMainWorld("electron", {
     openGame: (store, id, intent) =>
       ipcRenderer.invoke("store-accounts-open-game", store, id, intent),
     gameDetails: (store, id) => ipcRenderer.invoke("store-game-details", store, id),
+    installedGames: () => ipcRenderer.invoke("store-games-installed"),
     setPlayTimeAdjustment: (store, id, seconds) =>
       ipcRenderer.invoke("store-game-set-playtime-adjustment", store, id, seconds),
     openDirectory: (store, id) =>

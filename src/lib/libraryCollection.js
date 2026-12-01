@@ -100,6 +100,12 @@ export function collectionSource(entry) {
   return game;
 }
 
+// Playable here: installed or added, or installed through its connected store. Folders
+// and downloads in progress count; queued downloads don't.
+export const isInstalledGame = game =>
+  !game._collection && !game._isQueued && (!game._isStoreOwned || Boolean(game.installed));
+
+// Not an Ascendara install: it has no install of its own to check for updates or covers
 export const isUninstalledEntry = game =>
   Boolean(game?._collection || game?._isStoreOwned);
 

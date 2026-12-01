@@ -1,7 +1,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { assertStore } = require("./vault");
+const { STORES, assertStore } = require("./vault");
 const { gameUrl } = require("./providers");
 
 function matchesInstallation(store, id, candidate) {
@@ -34,7 +34,7 @@ function createStoreGames({
       );
     return game;
   }
-  async function installed(store, id, fresh = false) {
+  async function scanStore(store, fresh = false) {
     let scan = scans.get(store);
     if (fresh || !scan || scan.until < Date.now()) {
       scan = { until: Infinity, result: null };
@@ -45,13 +45,39 @@ function createStoreGames({
       scans.set(store, scan);
     }
     try {
-      return (await scan.result).games.find((game) =>
-        matchesInstallation(store, id, game),
-      );
+      return await scan.result;
     } catch {
       if (scans.get(store) === scan) scans.delete(store);
       throw new Error("Could not check installed games. Try again.");
     }
+  }
+  async function installed(store, id, fresh = false) {
+    return (await scanStore(store, fresh)).games.find((game) =>
+      matchesInstallation(store, id, game),
+    );
+  }
+  // Ids of the owned games that are installed here, or null when that can't be told
+  async function installedIds(store) {
+    try {
+      const record = vault.read(store);
+      if (!record) return null;
+      const { games, warnings = [] } = await scanStore(store);
+      // Discovery reports a launcher it couldn't read as a warning and no games
+      if (!games.length && warnings.some((item) => item.startsWith(`${store}:`)))
+        return null;
+      return record.games
+        .filter(({ id }) => games.some((game) => matchesInstallation(store, id, game)))
+        .map(({ id }) => id);
+    } catch {
+      return null;
+    }
+  }
+  async function installedGames() {
+    return Object.fromEntries(
+      await Promise.all(
+        STORES.map(async (store) => [store, await installedIds(store)]),
+      ),
+    );
   }
   async function details(store, id) {
     const game = owned(store, id);
@@ -257,6 +283,6 @@ function createStoreGames({
     }
     return { action: "store", installed: false };
   }
-  return { details, artwork, setCover, open, openDirectory };
+  return { details, installedGames, artwork, setCover, open, openDirectory };
 }
 module.exports = { createStoreGames, matchesInstallation };

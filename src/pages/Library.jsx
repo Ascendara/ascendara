@@ -144,6 +144,7 @@ import { storeGameKey, storeLibraryEntries, storeNames } from "@/lib/storeLibrar
 import {
   collectionEntries,
   collectionSource,
+  isInstalledGame,
   isUninstalledEntry,
   resolveFolderItems,
   markPlayLaterDownload,
@@ -744,10 +745,10 @@ const Library = () => {
       ...ownedStoreGames,
     ],
   });
-  const uninstalledEntries = filters.installedOnly
-    ? []
-    : [...ownedStoreGames, ...collectionGames];
-  const folderItems = folder => resolveFolderItems(folder.items, uninstalledEntries);
+  const folderItems = folder =>
+    resolveFolderItems(folder.items, [...ownedStoreGames, ...collectionGames]).filter(
+      game => !filters.installedOnly || isInstalledGame(game)
+    );
   const gamesWithQueued = [
     ...games,
     ...queuedStubs,
@@ -769,9 +770,8 @@ const Library = () => {
         !filters.favorites || favorites.includes(game.game || game.name);
       const matchesVr = !filters.vrOnly || game.isVr;
       const matchesOnline = !filters.onlineGames || game.online;
-      // Installed only: hide games that are owned on a store or still queued
       const matchesInstalled =
-        !filters.installedOnly || (!game._isStoreOwned && !game._isQueued);
+        !filters.installedOnly || isInstalledGame(game);
       return (
         matchesSearch &&
         matchesFavorites &&

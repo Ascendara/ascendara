@@ -78,3 +78,26 @@ export function storeLibraryEntries(accounts, preferences, installed) {
       _storeKey: `owned:${item.store}:${item.id}`,
     }));
 }
+
+// Which owned games are installed, by store. A store that couldn't be checked keeps
+// its last known answer.
+export function mergeInstalledStoreGames(previous, found) {
+  const next = { ...previous };
+  for (const [store, ids] of Object.entries(found || {})) {
+    if (Array.isArray(ids)) next[store] = ids;
+  }
+  return next;
+}
+
+export function markInstalledStoreGames(accounts, installed) {
+  return accounts.map((account) => {
+    const ids = new Set(installed[account.store] || []);
+    return {
+      ...account,
+      games: (account.games || []).map((game) => ({
+        ...game,
+        installed: ids.has(game.id),
+      })),
+    };
+  });
+}
