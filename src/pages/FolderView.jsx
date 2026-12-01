@@ -4,7 +4,7 @@ import {
   readLibraryChoices,
   reconcileFolderItems,
 } from "@/lib/libraryConflicts";
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useMemo, useState, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import "@/components/ui/button";
 import {
@@ -42,6 +42,22 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { toast } from "sonner";
+import { useSettings } from "@/context/SettingsContext";
+import { useStoreLibrary } from "@/hooks/useStoreLibrary";
+import { blockGamePageNavigation } from "@/lib/gamePageAccess";
+import {
+  collectionEntries,
+  collectionSource,
+  isUninstalledEntry,
+  markPlayLaterDownload,
+  readCollectionDisplay,
+  readPlayLater,
+  resolveFolderItems,
+} from "@/lib/libraryCollection";
+import { getGameDisplayName, normalizeGameName } from "@/lib/libraryGames";
+import { storeLibraryEntries } from "@/lib/storeLibrary";
+import { findRemovedGame } from "@/services/library/removedGameService";
 import { MENU_BAR_HEIGHT_PX } from "@/lib/appChromeGeometry";
 import { displayPlayTime } from "@/lib/playTime";
 
@@ -97,12 +113,20 @@ const GameCard = React.memo(
               <img
                 src={imageData}
                 alt={gameId}
-                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                className={cn(
+                  "h-full w-full object-cover transition-transform duration-300 group-hover:scale-105",
+                  game._collection && "opacity-50 grayscale-[40%]"
+                )}
               />
             ) : (
               <div className="flex h-full w-full items-center justify-center bg-muted">
                 <Gamepad2 className="h-12 w-12 text-muted-foreground/30" />
               </div>
+            )}
+            {game._collection && (
+              <span className="absolute left-2 top-2 z-10 rounded bg-black/60 px-2 py-0.5 text-[10px] font-semibold text-white">
+                {t("library.collection.notInstalled")}
+              </span>
             )}
             {hasUpdate && (
               <span className="absolute left-2 top-2 z-10 flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-secondary">
@@ -159,13 +183,15 @@ const GameCard = React.memo(
             {gameId}
           </h3>
           <p className="text-xs text-muted-foreground">
-            {playTime !== undefined
-              ? playTime < 60
-                ? t("library.lessThanMinute")
-                : playTime < 3600
-                  ? `${Math.floor(playTime / 60)}m`
-                  : `${Math.floor(playTime / 3600)}h`
-              : t("library.neverPlayed")}
+            {game._collection
+              ? t(`library.${game._collection}.title`)
+              : playTime !== undefined
+                ? playTime < 60
+                  ? t("library.lessThanMinute")
+                  : playTime < 3600
+                    ? `${Math.floor(playTime / 60)}m`
+                    : `${Math.floor(playTime / 3600)}h`
+                : t("library.neverPlayed")}
           </p>
         </CardFooter>
       </Card>
@@ -199,9 +225,15 @@ const FolderView = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useLanguage();
-  const [folderGames, setFolderGames] = useState(
-    () => installedItems(getFolderByName(decodeURIComponent(folderName))?.items)
+  const [folderGames, setFolderGames] = useState(() =>
+    installedItems(getFolderByName(decodeURIComponent(folderName))?.items)
   );
+  const { settings } = useSettings();
+  const storeLibrary = useStoreLibrary();
+  // Games the folder remembers that aren't installed, and the library records needed
+  // to tell which of them are in the library some other way
+  const [missingItems, setMissingItems] = useState([]);
+  const [libraryRecords, setLibraryRecords] = useState(null);
   const [favorites, setFavorites] = useState([]);
   const lastFolderNameRef = useRef(folderName);
   const lastFolderGamesRef = useRef([]);
@@ -349,9 +381,10 @@ const FolderView = () => {
         const visible = resolveLibraryConflicts(records, readLibraryChoices()).games;
         libraryRecordsRef.current = records;
         const folder = getFolderByName(decodeURIComponent(folderName));
-        const next = installedItems(
-          reconcileFolderItems(folder?.items || [], visible)
-        );
+        const members = reconcileFolderItems(folder?.items || [], visible);
+        const next = installedItems(members);
+        setMissingItems(members.filter(game => game._missing));
+        setLibraryRecords(records);
         // Only re-render the grid when something visible actually changed
         setFolderGames(prev => (sameFolderGames(prev, next) ? prev : next));
       } catch (error) {
@@ -373,6 +406,25 @@ const FolderView = () => {
       unsubscribe();
     };
   }, [folderName, location.key]);
+
+  const uninstalledGames = useMemo(() => {
+    if (!libraryRecords || !missingItems.length) return [];
+    const display = readCollectionDisplay();
+    if (display.installedOnly) return [];
+    const installed = libraryRecords.filter(game => !game._isDeleted);
+    const storeGames = storeLibraryEntries(
+      storeLibrary.accounts,
+      storeLibrary.preferences,
+      installed
+    );
+    const entries = collectionEntries({
+      playLater: readPlayLater(),
+      history: libraryRecords.filter(game => game._isDeleted),
+      display,
+      taken: [...installed, ...storeGames],
+    });
+    return resolveFolderItems(missingItems, [...storeGames, ...entries]);
+  }, [libraryRecords, missingItems, storeLibrary.accounts, storeLibrary.preferences]);
 
   // Sort games to show favorites at the top
   useEffect(() => {
@@ -486,7 +538,31 @@ const FolderView = () => {
     navigate("/library");
   };
 
+  const handleOpenUninstalled = async game => {
+    if (game._isStoreOwned) {
+      navigate("/gamescreen", {
+        state: { returnToFolder: location.pathname, gameData: game },
+      });
+      return;
+    }
+    if (game._collection === "history" && !game.gameID) {
+      toast.info(t("library.history.customGameInfo"));
+      return;
+    }
+    if (blockGamePageNavigation(settings, t)) return;
+    if (game._collection === "playLater") {
+      markPlayLaterDownload(game.game);
+      navigate("/download", { state: { gameData: collectionSource(game) } });
+      return;
+    }
+    const found = await findRemovedGame(game);
+    if (!isMounted.current) return;
+    if (found) navigate("/download", { state: { gameData: found } });
+    else toast.error(t("library.cloudRestore.gameNotFound"));
+  };
+
   const handlePlayGame = async game => {
+    if (isUninstalledEntry(game)) return handleOpenUninstalled(game);
     const gameId = game.game || game.name;
     const matchesInstall = g =>
       (g.game || g.name) === gameId &&
@@ -601,9 +677,17 @@ const FolderView = () => {
     // Update UI
     const updatedGames = folderGames.filter(game => (game.game || game.name) !== gameId);
     setFolderGames(updatedGames);
+    setMissingItems(prev =>
+      prev.filter(
+        game => normalizeGameName(getGameDisplayName(game)) !== normalizeGameName(gameId)
+      )
+    );
+    const uninstalledLeft = uninstalledGames.filter(
+      game => (game.game || game.name) !== gameId
+    );
 
     // If this was the last game in the folder, navigate back to library
-    if (updatedGames.length === 0) {
+    if (updatedGames.length === 0 && uninstalledLeft.length === 0) {
       // Small delay to allow the UI to update before navigating
       setTimeout(() => {
         navigate("/library");
@@ -658,7 +742,7 @@ const FolderView = () => {
             </button>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {folderGames.length} {t("library.gamesInFolder")}
+            {folderGames.length + uninstalledGames.length} {t("library.gamesInFolder")}
           </p>
         </div>
 
@@ -790,8 +874,13 @@ const FolderView = () => {
 
         <div className="flex-1 overflow-y-auto px-6 py-5">
           {(() => {
+            const isFavorite = game => favorites.includes(game.game || game.name);
             const gamesToShow =
-              folderGames.length > 0 ? folderGames : lastFolderGamesRef.current;
+              folderGames.length + uninstalledGames.length > 0
+                ? [...folderGames, ...uninstalledGames].sort(
+                    (a, b) => isFavorite(b) - isFavorite(a)
+                  )
+                : lastFolderGamesRef.current;
 
             if (gamesToShow.length === 0 && !isLoading) {
               return (
@@ -811,10 +900,16 @@ const FolderView = () => {
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
                 {gamesToShow.map(game => (
                   <GameCard
-                    key={libraryInstallKey(game)}
+                    key={game._storeKey || libraryInstallKey(game)}
                     game={game}
                     favorites={favorites}
-                    hasUpdate={!!(game.gameID && gameUpdates[game.gameID])}
+                    hasUpdate={
+                      !!(
+                        !isUninstalledEntry(game) &&
+                        game.gameID &&
+                        gameUpdates[game.gameID]
+                      )
+                    }
                     onPlay={handlePlayGame}
                     onRemove={handleRemoveFromFolder}
                     onToggleFavorite={toggleFavorite}

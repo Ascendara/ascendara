@@ -3,6 +3,8 @@
  * Handles saving, loading, and manipulating folder data
  */
 
+import { getGameDisplayName, normalizeGameName } from "./libraryGames.js";
+
 const FOLDERS_STORAGE_KEY = "library-folders";
 
 /**
@@ -83,7 +85,10 @@ export const removeGameFromFolder = (gameId, folderName) => {
     folder.game === folderName
       ? {
           ...folder,
-          items: folder.items.filter(game => (game.game || game.name) !== gameId),
+          items: folder.items.filter(
+            game =>
+              normalizeGameName(getGameDisplayName(game)) !== normalizeGameName(gameId)
+          ),
         }
       : folder
   );
@@ -134,6 +139,33 @@ export const getFolderMembers = () => {
 export const getGamesInFolders = () => getFolderMembers().filter(game => !game._missing);
 
 /**
+ * Carry a game's folders and folder favorites over to its new title
+ * @param {string} oldName - Title the game had
+ * @param {string} newName - Title the game has now
+ */
+export const renameGameInFolders = (oldName, newName) => {
+  saveFolders(
+    loadFolders().map(folder => ({
+      ...folder,
+      items: (folder.items || []).map(item =>
+        (item.game || item.name) === oldName
+          ? { ...item, game: newName, name: newName }
+          : item
+      ),
+    }))
+  );
+  try {
+    const favorites = JSON.parse(localStorage.getItem("folder-favorites") || "{}");
+    for (const key of Object.keys(favorites)) {
+      favorites[key] = favorites[key].map(id => (id === oldName ? newName : id));
+    }
+    localStorage.setItem("folder-favorites", JSON.stringify(favorites));
+  } catch (error) {
+    console.error("Error updating folder favorites:", error);
+  }
+};
+
+/**
  * Forget a game the user took out of their library: its folders and its place
  * among their favorites. Uninstalling keeps both, so a reinstall goes back in.
  * @param {string} gameId - ID of the game to forget (game.game or game.name)
@@ -162,14 +194,12 @@ export const forgetGameInFolders = gameId => {
  * @returns {Array} Array of games that are not in any folder
  */
 export const filterGamesNotInFolders = games => {
-  const gamesInFolders = getFolderMembers();
-
-  return games.filter(
-    game =>
-      !gamesInFolders.some(
-        folderGame => (folderGame.game || folderGame.name) === (game.game || game.name)
-      )
+  // Titles match the way folder membership does, whatever their casing
+  const members = new Set(
+    getFolderMembers().map(game => normalizeGameName(getGameDisplayName(game)))
   );
+
+  return games.filter(game => !members.has(normalizeGameName(getGameDisplayName(game))));
 };
 
 /**

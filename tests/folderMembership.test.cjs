@@ -64,3 +64,28 @@ test("forgetting a game clears its folders and folder favorites", async () => {
   );
   assert.deepEqual(JSON.parse(store.get("folder-favorites")), { F: ["B"] });
 });
+
+test("folders match titles whatever their casing", async () => {
+  const folders = await loadModule("src/lib/folderManager.js");
+  store.set(
+    "library-folders",
+    JSON.stringify([{ game: "F", items: [{ game: "Some: Game", _missing: true }] }])
+  );
+  assert.deepEqual(folders.filterGamesNotInFolders([{ game: "some game" }]), []);
+  folders.removeGameFromFolder("some game", "F");
+  assert.deepEqual(folders.loadFolders()[0].items, []);
+});
+
+test("renaming a game keeps its folders and folder favorites", async () => {
+  const folders = await loadModule("src/lib/folderManager.js");
+  store.set(
+    "library-folders",
+    JSON.stringify([{ game: "F", items: [{ game: "Old", name: "Old", _missing: true }] }])
+  );
+  store.set("folder-favorites", JSON.stringify({ F: ["Old"] }));
+  folders.renameGameInFolders("Old", "New");
+  assert.deepEqual(folders.loadFolders()[0].items, [
+    { game: "New", name: "New", _missing: true },
+  ]);
+  assert.deepEqual(JSON.parse(store.get("folder-favorites")), { F: ["New"] });
+});

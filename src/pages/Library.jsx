@@ -1,6 +1,10 @@
 import { useLibraryConflicts } from "@/hooks/useLibraryConflicts";
 import ProfileImage, { getInitial } from "@/components/ProfileImage";
-import { libraryInstallKey, reconcileFolderItems } from "@/lib/libraryConflicts";
+import {
+  libraryInstallKey,
+  reconcileFolderItems,
+  toFolderMember,
+} from "@/lib/libraryConflicts";
 import LibraryConflictDialog from "@/components/LibraryConflictDialog";
 import {
   normalizeGameName,
@@ -140,6 +144,8 @@ import { storeGameKey, storeLibraryEntries, storeNames } from "@/lib/storeLibrar
 import {
   collectionEntries,
   collectionSource,
+  isUninstalledEntry,
+  resolveFolderItems,
   markPlayLaterDownload,
   pruneInstalledPlayLater,
   readCollectionDisplay,
@@ -174,7 +180,9 @@ import {
   createFolder,
   addGameToFolder,
   filterGamesNotInFolders,
+  getFolderMembers,
   getGamesInFolders,
+  renameGameInFolders,
 } from "@/lib/folderManager";
 import { API_URL } from "@/config/api";
 import { MENU_BAR_HEIGHT_PX } from "@/lib/appChromeGeometry";
@@ -699,6 +707,8 @@ const Library = () => {
       ...storeLibrary.preferences,
       names: { ...storeLibrary.preferences.names, [key]: name },
     });
+    // Folders are keyed by title too
+    if (saved) renameGameInFolders(game.game, name);
     // Favorites are keyed by title, so carry the favorite over to the new name
     if (saved && favorites.includes(game.game)) {
       toggleFavorite(game.game);
@@ -722,8 +732,6 @@ const Library = () => {
       );
     }
   };
-  // Games a folder remembers but that aren't installed stay out of sight
-  const folderItems = folder => (folder.items || []).filter(item => !item._missing);
   const collectionGames = collectionEntries({
     playLater: playLaterGames,
     history: deletedGames,
@@ -736,11 +744,14 @@ const Library = () => {
       ...ownedStoreGames,
     ],
   });
+  const uninstalledEntries = filters.installedOnly
+    ? []
+    : [...ownedStoreGames, ...collectionGames];
+  const folderItems = folder => resolveFolderItems(folder.items, uninstalledEntries);
   const gamesWithQueued = [
     ...games,
     ...queuedStubs,
-    ...ownedStoreGames,
-    ...collectionGames,
+    ...filterGamesNotInFolders([...ownedStoreGames, ...collectionGames]),
   ];
 
   // Filter games based on search query
@@ -1368,7 +1379,10 @@ const Library = () => {
     )
       return;
 
-    const updatedFolders = addGameToFolder(game, folderName);
+    const updatedFolders = addGameToFolder(
+      isUninstalledEntry(game) ? toFolderMember(game) : game,
+      folderName
+    );
     const updatedFolder = updatedFolders.find(folder => folder.game === folderName);
     setFolders(updatedFolders);
     setGames(prev =>
@@ -2582,7 +2596,8 @@ const Library = () => {
         <div
           className={cn(
             "flex shrink-0 flex-col gap-2 bg-background/95 px-6 py-3 shadow-[0_1px_0_0_hsl(var(--border)/0.4)] backdrop-blur-sm",
-            settings.compatMode && "gap-1.5 border-b border-border/30 px-4 py-2 shadow-none"
+            settings.compatMode &&
+              "gap-1.5 border-b border-border/30 px-4 py-2 shadow-none"
           )}
         >
           <div className="flex items-center gap-3">
@@ -2940,7 +2955,10 @@ const Library = () => {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() =>
-                      setCollectionDisplay(prev => ({ ...prev, playLater: !prev.playLater }))
+                      setCollectionDisplay(prev => ({
+                        ...prev,
+                        playLater: !prev.playLater,
+                      }))
                     }
                     className={cn(
                       "cursor-pointer",
@@ -3148,7 +3166,7 @@ const Library = () => {
                   icon: <SquareLibrary className="h-5 w-5 text-primary" />,
                   title: t("library.pageTitle") || "My Library",
                   subtitle:
-                    t("library.pageSubtitle") || "All your installed games in one place.",
+                    t("library.pageSubtitle") || "All your games in one place.",
                 },
                 cloud: {
                   icon: <Cloud className="h-5 w-5 text-primary" />,
@@ -3253,33 +3271,39 @@ const Library = () => {
                   name={game.game || game.name}
                 >
                   {game._collection ? (
-                    <CollectionGameCard
-                      game={game}
-                      viewMode={viewMode}
-                      disabled={selectionMode}
-                      onOpen={() =>
-                        game._collection === "playLater"
-                          ? handleDownloadPlayLater(game)
-                          : handleRestoreDeletedGame(game)
-                      }
-                      onRemove={
-                        game._collection === "playLater"
-                          ? () => handleRemoveFromPlayLater(game.game)
-                          : undefined
-                      }
-                    />
+                    <DraggableGameCard game={game} disabled={selectionMode}>
+                      <CollectionGameCard
+                        game={game}
+                        viewMode={viewMode}
+                        disabled={selectionMode}
+                        onMoveToFolder={() => setGameToMove(game)}
+                        onOpen={() =>
+                          game._collection === "playLater"
+                            ? handleDownloadPlayLater(game)
+                            : handleRestoreDeletedGame(game)
+                        }
+                        onRemove={
+                          game._collection === "playLater"
+                            ? () => handleRemoveFromPlayLater(game.game)
+                            : undefined
+                        }
+                      />
+                    </DraggableGameCard>
                   ) : game._isStoreOwned ? (
-                    <StoreOwnedGameCard
-                      game={game}
-                      viewMode={viewMode}
-                      selectionMode={selectionMode}
-                      isSelected={selectedGames.includes(getLibraryCardKey(game))}
-                      onSelect={() => handleSelectGame(game)}
-                      favorite={favorites.includes(game.game)}
-                      onToggleFavorite={() => toggleFavorite(game.game)}
-                      onRemove={() => hideStoreGame(game)}
-                      onRename={name => renameStoreGame(game, name)}
-                    />
+                    <DraggableGameCard game={game} disabled={selectionMode}>
+                      <StoreOwnedGameCard
+                        game={game}
+                        viewMode={viewMode}
+                        selectionMode={selectionMode}
+                        isSelected={selectedGames.includes(getLibraryCardKey(game))}
+                        onSelect={() => handleSelectGame(game)}
+                        favorite={favorites.includes(game.game)}
+                        onToggleFavorite={() => toggleFavorite(game.game)}
+                        onRemove={() => hideStoreGame(game)}
+                        onRename={name => renameStoreGame(game, name)}
+                        onMoveToFolder={() => setGameToMove(game)}
+                      />
+                    </DraggableGameCard>
                   ) : game.isFolder ? (
                     <DroppableFolderCard
                       folder={game}
@@ -3295,7 +3319,10 @@ const Library = () => {
                         variant={viewMode}
                         updateCount={
                           folderItems(game).filter(
-                            item => item.gameID && gameUpdates[item.gameID]
+                            item =>
+                              !isUninstalledEntry(item) &&
+                              item.gameID &&
+                              gameUpdates[item.gameID]
                           ).length
                         }
                       />

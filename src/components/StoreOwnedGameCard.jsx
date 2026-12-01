@@ -5,6 +5,7 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  FolderPlus,
   Gamepad2,
   Heart,
   MessageSquareText,
@@ -25,7 +26,7 @@ import FixStoreShortcutDialog from "@/components/FixStoreShortcutDialog";
 import { displayPlayTime } from "@/lib/playTime";
 
 const MENU_WIDTH = 260;
-const MENU_HEIGHT = 310;
+const MENU_HEIGHT = 370;
 
 function MenuItem({ icon: Icon, iconClassName, destructive, title, description, onClick }) {
   return (
@@ -61,6 +62,7 @@ export default function StoreOwnedGameCard({
   onToggleFavorite,
   onRemove,
   onRename,
+  onMoveToFolder,
   selectionMode = false,
   isSelected = false,
   onSelect,
@@ -227,6 +229,14 @@ export default function StoreOwnedGameCard({
                   title={t("common.contextMenu.openDirectory")}
                   description={t("common.contextMenu.openDirectoryDescription")}
                   onClick={fromMenu(() => void openDirectory())}
+                />
+              )}
+              {onMoveToFolder && (
+                <MenuItem
+                  icon={FolderPlus}
+                  title={t("library.moveToFolder.title")}
+                  description={t("library.moveToFolder.menuDescription")}
+                  onClick={fromMenu(onMoveToFolder)}
                 />
               )}
               <MenuItem

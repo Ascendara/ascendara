@@ -43,6 +43,7 @@ const FolderCard = ({
   const navigate = useNavigate();
   const [isHovered, setIsHovered] = useState(false);
   const folder = suppliedFolder || getFolderByName(name);
+  // The library passes in the games to show, including ones that aren't installed
   const folderGames = (folder?.items || []).filter(game => !game._missing);
   const previewKey = JSON.stringify(
     folderGames.slice(0, 4).map(game => game.game || game.name)
