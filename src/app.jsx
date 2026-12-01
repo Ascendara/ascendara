@@ -121,6 +121,7 @@ import "@/services/app/notificationSoundService";
 import { usesOfficialIndex } from "@/lib/combinedSources";
 import { GLOBAL_TOAST_SAFE_AREA_OFFSET } from "@/lib/toastSafeArea";
 import { getActiveGamepad } from "@/lib/gamepad";
+import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 import { AlertTriangle, RefreshCwIcon, X, Circle, Square, Triangle } from "lucide-react";
 import {
   AlertDialog,
@@ -215,6 +216,26 @@ const Settings = lazyPage(pageLoaders.settings);
 const ThemeStudio = lazyPage(pageLoaders.themeStudio);
 const Welcome = lazyPage(pageLoaders.welcome);
 const BigPicture = lazyPage(pageLoaders.bigPicture);
+
+// Keep every entry point to a game's download page subject to the same Options
+// restriction, including profile menus and saved links that bypass Navigation.
+const GuardedDownloadPage = ({ gameKey }) => {
+  const { settings } = useSettings();
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const pagesDisabled = Boolean(
+    settings?.disableGameDownloadPages || settings?.compatMode
+  );
+
+  useEffect(() => {
+    if (!pagesDisabled) return;
+    blockGamePageNavigation(settings, t);
+    navigate("/library", { replace: true });
+  }, [pagesDisabled, settings, t, navigate]);
+
+  if (pagesDisabled) return null;
+  return <DownloadPage key={gameKey} />;
+};
 
 function RetroRedirect() {
   const { search } = useLocation();
@@ -2177,7 +2198,9 @@ const AppRoutes = () => {
             <Route
               path="download"
               element={
-                <DownloadPage key={location.state?.gameData?.game || "download"} />
+                <GuardedDownloadPage
+                  gameKey={location.state?.gameData?.game || "download"}
+                />
               }
             />
             <Route path="extralanguages" element={<ExtraLanguages />} />
