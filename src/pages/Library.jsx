@@ -110,6 +110,7 @@ import { toast } from "sonner";
 import { useLocation, useNavigate } from "react-router-dom";
 import steamService from "@/services/games/gameInfoService";
 import { useSettings } from "@/context/SettingsContext";
+import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 import { visibleCategories } from "@/lib/matureContent";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -944,6 +945,8 @@ const Library = () => {
 
   // Handle navigating to download page for Play Later game
   const handleDownloadPlayLater = game => {
+    // Checked first so a blocked download does not cost the game its saved spot
+    if (blockGamePageNavigation(settings, t)) return;
     // Remove from Play Later list and cached image
     handleRemoveFromPlayLater(game.game);
 
@@ -1195,6 +1198,9 @@ const Library = () => {
       toast.error(t("library.cloudRestore.noGameId"));
       return;
     }
+
+    // Checked first so no restore data is left behind for a blocked download
+    if (blockGamePageNavigation(settings, t)) return;
 
     setRestoringGame(cloudGame.name);
     try {

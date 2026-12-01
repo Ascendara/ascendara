@@ -56,6 +56,7 @@ import DownloadButton, { useCountdown } from "@/components/download/DownloadButt
 import { loadFolders, saveFolders } from "@/lib/folderManager";
 import { cn, sanitizeText } from "@/lib/utils";
 import { useSettings } from "@/context/SettingsContext";
+import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 import {
   useAudioPlayer,
   killAudioAndMiniplayer,
@@ -2108,6 +2109,8 @@ function InstalledGameScreen() {
 
   const handleSwitchToAscendaraManaged = () => {
     if (!importCatalogMatch) return;
+    // Checked first so a blocked download leaves no pending swap behind
+    if (blockGamePageNavigation(settings, t)) return;
     pendingLibrarySwapService.add(sanitizeText(importCatalogMatch.game), game.game);
     navigate("/download", { state: { gameData: importCatalogMatch } });
   };

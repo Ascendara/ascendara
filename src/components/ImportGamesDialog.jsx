@@ -28,6 +28,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { useLanguage } from "@/context/LanguageContext";
+import { useSettings } from "@/context/SettingsContext";
+import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 import { cn, sanitizeText } from "@/lib/utils";
 import gameService from "@/services/games/gameService";
 import pendingLibrarySwapService from "@/services/downloads/pendingLibrarySwapService";
@@ -49,6 +51,7 @@ export default function ImportGamesDialog({
   allowCatalogSwap = true,
 }) {
   const { t } = useLanguage();
+  const { settings } = useSettings();
   const navigate = useNavigate();
   const [state, setState] = useState(null);
   const [selected, setSelected] = useState(LAUNCHERS);
@@ -167,6 +170,8 @@ export default function ImportGamesDialog({
   }, [items, allowCatalogSwap]);
 
   const handleSwapToDownload = catalogGame => {
+    // Checked first so a blocked download leaves no pending swap behind
+    if (blockGamePageNavigation(settings, t)) return;
     const importedGameName = Object.entries(catalogMatches).find(
       ([, match]) => match === catalogGame
     )?.[0];
