@@ -1,0 +1,115 @@
+import { getLibraryIdentityKey } from "./libraryGames.js";
+
+// Games in the library that aren't installed: saved in Play Later, or uninstalled
+// with their data kept in History. Store-owned games come from storeLibrary.
+
+const PLAY_LATER_KEY = "play-later-games";
+export const SHOW_PLAY_LATER_KEY = "library-showPlayLater";
+export const SHOW_HISTORY_KEY = "library-showHistory";
+
+// Play Later shows unless turned off, since those games were saved on purpose.
+// History shows only when turned on, since those games were uninstalled on purpose.
+export const readCollectionDisplay = () => ({
+  playLater: localStorage.getItem(SHOW_PLAY_LATER_KEY) !== "false",
+  history: localStorage.getItem(SHOW_HISTORY_KEY) === "true",
+  installedOnly: localStorage.getItem("library-installedOnly") === "true",
+});
+
+export function readPlayLater() {
+  try {
+    const value = JSON.parse(localStorage.getItem(PLAY_LATER_KEY) || "[]");
+    return Array.isArray(value) ? value.filter(game => game?.game) : [];
+  } catch {
+    return [];
+  }
+}
+
+const savePlayLater = games => {
+  try {
+    localStorage.setItem(PLAY_LATER_KEY, JSON.stringify(games));
+  } catch (error) {
+    console.error("Error saving Play Later:", error);
+    return;
+  }
+  window.dispatchEvent(new CustomEvent("play-later-updated"));
+};
+
+export function removeFromPlayLater(gameName) {
+  savePlayLater(readPlayLater().filter(game => game.game !== gameName));
+  localStorage.removeItem(`play-later-image-${gameName}`);
+}
+
+// The game keeps its place in Play Later until the download has become an install,
+// so a canceled download doesn't lose it
+export function markPlayLaterDownload(gameName) {
+  savePlayLater(
+    readPlayLater().map(game =>
+      game.game === gameName ? { ...game, downloadStarted: true } : game
+    )
+  );
+}
+
+const isFullyInstalled = game => {
+  const data = game.downloadingData;
+  return !(
+    game._isDownloading ||
+    data?.downloading ||
+    data?.extracting ||
+    data?.updating ||
+    data?.verifying ||
+    data?.stopped ||
+    data?.error ||
+    data?.verifyError?.length
+  );
+};
+
+// Drops the Play Later games whose download has finished installing
+export function pruneInstalledPlayLater(records) {
+  const games = readPlayLater();
+  if (!games.some(game => game.downloadStarted)) return;
+  const installed = new Set(records.filter(isFullyInstalled).map(getLibraryIdentityKey));
+  for (const game of games) {
+    if (game.downloadStarted && installed.has(getLibraryIdentityKey(game)))
+      removeFromPlayLater(game.game);
+  }
+}
+
+// `taken` are games already shown some other way: installed, queued or store-owned
+export function collectionEntries({ playLater = [], history = [], display, taken = [] }) {
+  if (display.installedOnly) return [];
+  const seen = new Set(taken.map(getLibraryIdentityKey));
+  const entries = [];
+  const add = (game, collection) => {
+    const identity = getLibraryIdentityKey(game);
+    if (!identity || seen.has(identity)) return;
+    seen.add(identity);
+    const entry = { ...game, _collection: collection };
+    entry._storeKey = `${collection}:${identity}`;
+    delete entry._isDeleted;
+    entries.push(entry);
+  };
+  if (display.playLater) playLater.forEach(game => add(game, "playLater"));
+  if (display.history) history.forEach(game => add(game, "history"));
+  return entries;
+}
+
+// The game record a collection entry was made from
+export function collectionSource(entry) {
+  const game = { ...entry };
+  for (const key of ["_collection", "_storeKey", "downloadStarted"]) delete game[key];
+  return game;
+}
+
+export const isUninstalledEntry = game =>
+  Boolean(game?._collection || game?._isStoreOwned);
+
+// What a folder shows: its installed games, plus the remembered ones that are in the
+// library without being installed. Anything else it remembers stays out of sight.
+export function resolveFolderItems(items, entries = []) {
+  const byIdentity = new Map(entries.map(entry => [getLibraryIdentityKey(entry), entry]));
+  return (items || []).flatMap(item => {
+    if (!item._missing) return [item];
+    const entry = byIdentity.get(getLibraryIdentityKey(item));
+    return entry ? [entry] : [];
+  });
+}

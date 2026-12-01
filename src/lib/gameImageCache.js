@@ -1,3 +1,4 @@
+import { isUninstalledEntry } from "@/lib/libraryCollection";
 import { holdLoad, releaseWhenDecoded } from "@/lib/loadGate";
 
 // Module-level caches so game artwork survives page switches (Library <-> GameScreen)
@@ -61,6 +62,29 @@ const resolveGameCover = async (gameId, isCustom) => {
   }
 };
 
+// Games that aren't installed have nothing on disk to read or repair
+const resolveUninstalledCover = async game => {
+  if (game.coverUrl) return game.coverUrl;
+  if (game.imgID) {
+    try {
+      const { default: images } = await import("@/services/images/imageCacheService");
+      const url = await images.getImage(game.imgID, {
+        priority: "low",
+        quality: "high",
+      });
+      if (url) return url;
+    } catch (error) {
+      console.warn("Could not load game image:", error);
+    }
+  }
+  try {
+    const { default: sgSvc } = await import("@/services/images/steamGridImageService");
+    return sgSvc.pickUrl(await sgSvc.getAssets(game.game), "card") || null;
+  } catch {
+    return null;
+  }
+};
+
 const pendingCovers = new Map();
 
 // Shared by every library surface so folder previews get the same repair and
@@ -74,7 +98,10 @@ export const loadGameCover = game => {
   if (!pendingCovers.has(gameId)) {
     pendingCovers.set(
       gameId,
-      resolveGameCover(gameId, game.isCustom)
+      (isUninstalledEntry(game)
+        ? resolveUninstalledCover(game)
+        : resolveGameCover(gameId, game.isCustom)
+      )
         .then(image => {
           if (image) gameImageCache.set(gameId, image);
           return image;

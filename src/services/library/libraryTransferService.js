@@ -26,6 +26,8 @@ export const TRANSFER_CATEGORIES = [
       "library-sortOrder",
       "library-viewMode",
       "library-installedOnly",
+      "library-showPlayLater",
+      "library-showHistory",
       "library-wishlist-hidden",
     ],
     prefixes: ["play-later-image-", "game-show-logo-", "launch-with-trainer-"],

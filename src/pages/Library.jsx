@@ -132,10 +132,23 @@ import ImportGamesDialog from "@/components/ImportGamesDialog";
 import StoreAccountsDialog from "@/components/StoreAccountsDialog";
 import WishlistTab from "@/components/WishlistTab";
 import ImportFromLaunchersDialog from "@/components/ImportFromLaunchersDialog";
+import CollectionGameCard from "@/components/CollectionGameCard";
 import StoreOwnedGameCard from "@/components/StoreOwnedGameCard";
 import DeferredLibraryCard from "@/components/DeferredLibraryCard";
 import { useStoreLibrary } from "@/hooks/useStoreLibrary";
 import { storeGameKey, storeLibraryEntries, storeNames } from "@/lib/storeLibrary";
+import {
+  collectionEntries,
+  collectionSource,
+  markPlayLaterDownload,
+  pruneInstalledPlayLater,
+  readCollectionDisplay,
+  readPlayLater,
+  removeFromPlayLater,
+  SHOW_HISTORY_KEY,
+  SHOW_PLAY_LATER_KEY,
+} from "@/lib/libraryCollection";
+import { findRemovedGame } from "@/services/library/removedGameService";
 import LibraryBackupsDialog from "@/components/LibraryBackupsDialog";
 import AddDownloadDialog from "@/components/AddDownloadDialog";
 import NewFolderDialog from "@/components/NewFolderDialog";
@@ -364,6 +377,11 @@ const Library = () => {
   useEffect(() => {
     safeSetItem("library-installedOnly", String(filters.installedOnly));
   }, [filters.installedOnly]);
+  const [collectionDisplay, setCollectionDisplay] = useState(readCollectionDisplay);
+  useEffect(() => {
+    safeSetItem(SHOW_PLAY_LATER_KEY, String(collectionDisplay.playLater));
+    safeSetItem(SHOW_HISTORY_KEY, String(collectionDisplay.history));
+  }, [collectionDisplay]);
   const [lastLaunchedGame, setLastLaunchedGame] = useState(null);
   const lastLaunchedGameRef = useRef(null);
   const [isOnWindows, setIsOnWindows] = useState(true);
@@ -706,7 +724,24 @@ const Library = () => {
   };
   // Games a folder remembers but that aren't installed stay out of sight
   const folderItems = folder => (folder.items || []).filter(item => !item._missing);
-  const gamesWithQueued = [...games, ...queuedStubs, ...ownedStoreGames];
+  const collectionGames = collectionEntries({
+    playLater: playLaterGames,
+    history: deletedGames,
+    display: { ...collectionDisplay, installedOnly: filters.installedOnly },
+    taken: [
+      ...libraryRecords,
+      ...games.filter(game => !game.isFolder),
+      ...getGamesInFolders(),
+      ...queuedStubs,
+      ...ownedStoreGames,
+    ],
+  });
+  const gamesWithQueued = [
+    ...games,
+    ...queuedStubs,
+    ...ownedStoreGames,
+    ...collectionGames,
+  ];
 
   // Filter games based on search query
   const filteredGames = gamesWithQueued
@@ -922,8 +957,7 @@ const Library = () => {
   // Load Play Later games from localStorage
   useEffect(() => {
     const loadPlayLaterGames = () => {
-      const savedGames = JSON.parse(localStorage.getItem("play-later-games") || "[]");
-      setPlayLaterGames(savedGames);
+      setPlayLaterGames(readPlayLater());
     };
 
     loadPlayLaterGames();
@@ -941,22 +975,18 @@ const Library = () => {
 
   // Handle removing a game from Play Later list
   const handleRemoveFromPlayLater = gameName => {
-    const updatedList = playLaterGames.filter(g => g.game !== gameName);
-    safeSetItem("play-later-games", JSON.stringify(updatedList));
-    localStorage.removeItem(`play-later-image-${gameName}`);
-    setPlayLaterGames(updatedList);
+    removeFromPlayLater(gameName);
   };
 
   // Handle navigating to download page for Play Later game
   const handleDownloadPlayLater = game => {
-    // Checked first so a blocked download does not cost the game its saved spot
     if (blockGamePageNavigation(settings, t)) return;
-    // Remove from Play Later list and cached image
-    handleRemoveFromPlayLater(game.game);
+    // It leaves Play Later once it's installed, so a canceled download doesn't lose it
+    markPlayLaterDownload(game.game);
 
     navigate("/download", {
       state: {
-        gameData: game,
+        gameData: collectionSource(game),
       },
     });
   };
@@ -975,20 +1005,7 @@ const Library = () => {
 
     setRestoringDeletedGame(gameName);
     try {
-      let fullGame = null;
-      try {
-        fullGame = await gameService.findGameByGameID(deletedGame.gameID);
-      } catch {
-        /* fall through */
-      }
-      if (!fullGame) {
-        try {
-          const results = await gameService.searchGames(gameName);
-          fullGame = results.find(r => r.game === gameName) || null;
-        } catch {
-          /* fall through */
-        }
-      }
+      const fullGame = await findRemovedGame(deletedGame);
       if (!fullGame) {
         toast.error(
           t("library.cloudRestore.gameNotFound") ||
@@ -1456,6 +1473,7 @@ const Library = () => {
         })),
       ];
 
+      pruneInstalledPlayLater(allGames);
       setLibraryRecords(allGames);
       if (!allGames.length) {
         const currentFolders = loadFolders().map(folder => ({
@@ -1718,7 +1736,8 @@ const Library = () => {
       count:
         games.filter(g => !g.isFolder).length +
         getGamesInFolders().length +
-        ownedStoreGames.length,
+        ownedStoreGames.length +
+        collectionGames.length,
     },
     {
       id: "hiddenFolders",
@@ -1861,7 +1880,10 @@ const Library = () => {
               {t("common.library")}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              {games.filter(g => !g.isFolder).length + getGamesInFolders().length + ownedStoreGames.length}{" "}
+              {games.filter(g => !g.isFolder).length +
+                getGamesInFolders().length +
+                ownedStoreGames.length +
+                collectionGames.length}{" "}
               {t("library.gamesInLibrary") || "games"}
             </p>
           </div>
@@ -1903,7 +1925,8 @@ const Library = () => {
                     <span className="font-semibold text-foreground/90">
                       {games.filter(g => !g.isFolder).length +
                         getGamesInFolders().length +
-                        ownedStoreGames.length}
+                        ownedStoreGames.length +
+                        collectionGames.length}
                     </span>{" "}
                     {t("library.gamesInLibrary") || "games"}
                   </span>
@@ -2915,6 +2938,60 @@ const Library = () => {
                       <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
                     )}
                   </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() =>
+                      setCollectionDisplay(prev => ({ ...prev, playLater: !prev.playLater }))
+                    }
+                    className={cn(
+                      "cursor-pointer",
+                      collectionDisplay.playLater && !filters.installedOnly
+                        ? "bg-primary/10 font-medium text-primary"
+                        : "text-foreground"
+                    )}
+                    disabled={filters.installedOnly}
+                  >
+                    <span
+                      className={cn(
+                        "mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
+                        collectionDisplay.playLater && !filters.installedOnly
+                          ? "bg-primary/20 text-primary"
+                          : "bg-muted/60 text-muted-foreground"
+                      )}
+                    >
+                      <Clock className="h-4 w-4" />
+                    </span>
+                    {t("library.filters.showPlayLater")}
+                    {collectionDisplay.playLater && !filters.installedOnly && (
+                      <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
+                    )}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() =>
+                      setCollectionDisplay(prev => ({ ...prev, history: !prev.history }))
+                    }
+                    className={cn(
+                      "cursor-pointer",
+                      collectionDisplay.history && !filters.installedOnly
+                        ? "bg-primary/10 font-medium text-primary"
+                        : "text-foreground"
+                    )}
+                    disabled={filters.installedOnly}
+                  >
+                    <span
+                      className={cn(
+                        "mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
+                        collectionDisplay.history && !filters.installedOnly
+                          ? "bg-primary/20 text-primary"
+                          : "bg-muted/60 text-muted-foreground"
+                      )}
+                    >
+                      <History className="h-4 w-4" />
+                    </span>
+                    {t("library.filters.showHistory")}
+                    {collectionDisplay.history && !filters.installedOnly && (
+                      <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
+                    )}
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
 
@@ -3175,7 +3252,23 @@ const Library = () => {
                   viewMode={viewMode}
                   name={game.game || game.name}
                 >
-                  {game._isStoreOwned ? (
+                  {game._collection ? (
+                    <CollectionGameCard
+                      game={game}
+                      viewMode={viewMode}
+                      disabled={selectionMode}
+                      onOpen={() =>
+                        game._collection === "playLater"
+                          ? handleDownloadPlayLater(game)
+                          : handleRestoreDeletedGame(game)
+                      }
+                      onRemove={
+                        game._collection === "playLater"
+                          ? () => handleRemoveFromPlayLater(game.game)
+                          : undefined
+                      }
+                    />
+                  ) : game._isStoreOwned ? (
                     <StoreOwnedGameCard
                       game={game}
                       viewMode={viewMode}
@@ -3238,9 +3331,11 @@ const Library = () => {
                 // Build directory groups from all filtered games so each section is complete
                 const dirGroups = new Map();
                 tabGames.forEach(game => {
-                  const dir = game._isStoreOwned
-                    ? storeNames[game.store]
-                    : game._sourceDir || t("library.sort.addedGames");
+                  const dir = game._collection
+                    ? t(`library.${game._collection}.title`)
+                    : game._isStoreOwned
+                      ? storeNames[game.store]
+                      : game._sourceDir || t("library.sort.addedGames");
                   if (!dirGroups.has(dir)) dirGroups.set(dir, []);
                   dirGroups.get(dir).push(game);
                 });

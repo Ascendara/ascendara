@@ -3122,6 +3122,9 @@
       "syncNow": "Sync Now",
       "syncing": "Syncing..."
     },
+    "collection": {
+      "notInstalled": "Not installed"
+    },
     "confirmDelete": "Woah!",
     "confirmRemoveFolderDesc": "Are you sure you want to remove this folder? All games inside will be moved back to your main library.",
     "confirmRemoveFolderTitle": "Remove Folder?",
@@ -3218,6 +3221,8 @@
       },
       "installedOnly": "Installed Only",
       "onlineGames": "Online Games",
+      "showHistory": "Show Removed Games",
+      "showPlayLater": "Show Play Later",
       "vrGames": "VR Games"
     },
     "folderMenu": {
