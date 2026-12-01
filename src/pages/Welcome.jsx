@@ -82,6 +82,8 @@ import { useStoreLibrary } from "@/hooks/useStoreLibrary";
 import { useDownloadFolderCheck } from "@/hooks/useDownloadFolderCheck";
 import { useHydraImport } from "@/hooks/useHydraImport";
 import HydraImportPanel from "@/components/HydraImportPanel";
+import { usePlayniteImport } from "@/hooks/usePlayniteImport";
+import PlayniteImportPanel from "@/components/PlayniteImportPanel";
 import {
   DownloadFolderCheckProgress,
   DownloadFolderCheckResult,
@@ -532,9 +534,36 @@ const Welcome = ({ welcomeData, onComplete }) => {
   const [isStoreAccountsOpen, setIsStoreAccountsOpen] = useState(false);
   const storeLibrary = useStoreLibrary();
   const hydra = useHydraImport();
+  const playnite = usePlayniteImport();
+  // Launchers found on this PC with something to bring over
+  const migrationSources = [
+    {
+      id: "hydra",
+      state: hydra,
+      panel: <HydraImportPanel hydra={hydra} />,
+    },
+    {
+      id: "playnite",
+      state: playnite,
+      panel: <PlayniteImportPanel playnite={playnite} />,
+    },
+  ].filter(source => source.state.hasData || source.state.data?.running);
   // Once asked, the step stays put even if a recheck comes back empty
-  const [showHydraStep, setShowHydraStep] = useState(false);
-  if (!showHydraStep && (hydra.hasData || hydra.data?.running)) setShowHydraStep(true);
+  const [showMigrateStep, setShowMigrateStep] = useState(false);
+  if (!showMigrateStep && migrationSources.length > 0) setShowMigrateStep(true);
+  const migrating = migrationSources.some(source => source.state.importing);
+  const migrationPending = migrationSources.some(
+    source => source.state.canImport && !source.state.result
+  );
+  const migrated =
+    !migrating &&
+    !migrationPending &&
+    migrationSources.some(source => source.state.result);
+  const runMigration = async () => {
+    for (const { state } of migrationSources) {
+      if (state.canImport && !state.result) await state.runImport();
+    }
+  };
   const [autoUpdate, setAutoUpdate] = useState(true);
   const [referralSource, setReferralSource] = useState("");
   const [customReferral, setCustomReferral] = useState("");
@@ -564,13 +593,13 @@ const Welcome = ({ welcomeData, onComplete }) => {
       ...(isOnWindows
         ? ["protectDirectories", "verifyDirectory", "dependencies"]
         : ["linuxDeps"]),
-      // Only asked when there is Hydra data to bring over
-      ...(showHydraStep ? ["hydra"] : []),
+      // Only asked when another launcher has something to bring over
+      ...(showMigrateStep ? ["migrate"] : []),
       "personalize",
       "extras",
       "finish",
     ],
-    [isOnWindows, showHydraStep]
+    [isOnWindows, showMigrateStep]
   );
   const setupIndex = setupSteps.indexOf(step);
   const compatibilityReady =
@@ -2112,14 +2141,14 @@ const Welcome = ({ welcomeData, onComplete }) => {
                 </SetupStep>
               )}
 
-              {step === "hydra" && (
+              {step === "migrate" && (
                 <SetupStep
-                  key="hydra"
+                  key="migrate"
                   icon={ArrowRightLeft}
-                  title={t("welcome.setup.hydra.title")}
-                  subtitle={t("welcome.setup.hydra.subtitle")}
+                  title={t("welcome.setup.migrate.title")}
+                  subtitle={t("welcome.setup.migrate.subtitle")}
                   footer={
-                    hydra.result ? (
+                    migrated ? (
                       <Button
                         size="lg"
                         onClick={handleNext}
@@ -2130,19 +2159,19 @@ const Welcome = ({ welcomeData, onComplete }) => {
                       </Button>
                     ) : (
                       <>
-                        {!hydra.data?.running && (
+                        {(migrationPending || migrating) && (
                           <Button
                             size="lg"
-                            onClick={hydra.runImport}
-                            disabled={!hydra.canImport}
+                            onClick={runMigration}
+                            disabled={migrating}
                             className={primaryButtonClass}
                           >
-                            {hydra.importing ? (
+                            {migrating ? (
                               <Loader className="mr-2 h-5 w-5 animate-spin" />
                             ) : (
                               <ArrowRightLeft className="mr-2 h-5 w-5" />
                             )}
-                            {hydra.importing
+                            {migrating
                               ? t("hydraImport.importing")
                               : t("hydraImport.importButton")}
                           </Button>
@@ -2150,16 +2179,25 @@ const Welcome = ({ welcomeData, onComplete }) => {
                         <Button
                           variant="ghost"
                           onClick={handleNext}
-                          disabled={hydra.importing}
+                          disabled={migrating}
                           className="text-muted-foreground hover:text-primary"
                         >
-                          {t("welcome.setup.hydra.notFromHydra")}
+                          {t("welcome.setup.migrate.skip")}
                         </Button>
                       </>
                     )
                   }
                 >
-                  <HydraImportPanel hydra={hydra} />
+                  <div className="space-y-5">
+                    {migrationSources.map(source => (
+                      <div key={source.id} className="space-y-2">
+                        <p className="text-left text-sm font-semibold text-muted-foreground">
+                          {t(`library.launcherImport.launchers.${source.id}`)}
+                        </p>
+                        {source.panel}
+                      </div>
+                    ))}
+                  </div>
                 </SetupStep>
               )}
 

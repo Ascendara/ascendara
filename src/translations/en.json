@@ -3317,6 +3317,7 @@
         "epic": "Epic Games",
         "gog": "GOG Galaxy",
         "hydra": "Hydra",
+        "playnite": "Playnite",
         "steam": "Steam",
         "ubisoft": "Ubisoft Connect"
       },
@@ -5720,6 +5721,10 @@
     "hydraImport": {
       "description": "Moving over from Hydra Launcher? Bring your installed games and download sources into Ascendara. Game files stay where they are.",
       "title": "Import from Hydra"
+    },
+    "playniteImport": {
+      "description": "Moving over from Playnite? Bring your installed games and the hours you played into Ascendara. Imported playtime stays on this PC.",
+      "title": "Import from Playnite"
     }
   },
   "storeAccounts": {
@@ -6094,10 +6099,10 @@
         "windowsGamesNotSetUp": "Not set up",
         "windowsGamesReady": "Ready"
       },
-      "hydra": {
-        "notFromHydra": "Skip, I'm not coming from Hydra",
-        "subtitle": "We found Hydra on this PC. Bring your games and sources over so you can pick up where you left off.",
-        "title": "Coming from Hydra?"
+      "migrate": {
+        "skip": "Skip, I'm not moving anything over",
+        "subtitle": "We found another game launcher on this PC. Bring your games and playtime over so you can pick up where you left off.",
+        "title": "Coming from another launcher?"
       },
       "personalize": {
         "autoUpdateDesc": "Recommended. Updates bring bug fixes, security patches and new features.",
@@ -6636,5 +6641,26 @@
     "sourcesResult_other": "Saved {{count}} new sources.",
     "sourcesTitle_one": "{{count}} download source",
     "sourcesTitle_other": "{{count}} download sources"
+  },
+  "playniteImport": {
+    "checkAgain": "Check again",
+    "checking": "Looking for Playnite on this PC...",
+    "gamesDesc": "Adds the games Playnite launches from a file on this PC, with their playtime. Game files stay where they are.",
+    "gamesDescNotLaunchable_one": "Adds the games Playnite launches from a file on this PC, with their playtime. Game files stay where they are. {{count}} installed game is launched by a Playnite plugin, like Steam, and only brings its playtime over.",
+    "gamesDescNotLaunchable_other": "Adds the games Playnite launches from a file on this PC, with their playtime. Game files stay where they are. {{count}} installed games are launched by a Playnite plugin, like Steam, and only bring their playtime over.",
+    "gamesResult": "Added {{imported}} games to your library ({{skipped}} were already there). Artwork downloads in the background.",
+    "gamesTitle_one": "{{count}} installed game",
+    "gamesTitle_other": "{{count}} installed games",
+    "importButton": "Move to Ascendara",
+    "importing": "Moving your stuff over...",
+    "notFound": "Playnite wasn't found on this PC. Portable Playnite installs can't be found automatically yet.",
+    "nothingToImport": "Playnite is installed, but it has no games or playtime that match your Ascendara library.",
+    "partialFailure": "Some things couldn't be moved over. You can add games later from your library and edit playtime on each game's page.",
+    "playtimeDesc": "Shows the hours you played in Playnite on games in your Ascendara library. It stays on this PC and doesn't count toward Ascend or the leaderboard. Games where you already set a playtime keep it.",
+    "playtimeResult_one": "Brought playtime over for {{count}} game ({{skipped}} already had one set).",
+    "playtimeResult_other": "Brought playtime over for {{count}} games ({{skipped}} already had one set).",
+    "playtimeTitle_one": "Playtime for {{count}} game",
+    "playtimeTitle_other": "Playtime for {{count}} games",
+    "running": "Playnite is still running, so its library can't be read. Close Playnite completely (including from the system tray), then check again."
   }
 }

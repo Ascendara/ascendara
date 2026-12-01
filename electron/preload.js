@@ -414,6 +414,8 @@ contextBridge.exposeInMainWorld("electron", {
     preloadIpc.subscribe("launcher-import-progress", callback),
   detectHydraData: () => ipcRenderer.invoke("hydra-import-detect"),
   importHydraGames: () => ipcRenderer.invoke("hydra-import-games"),
+  detectPlayniteData: () => ipcRenderer.invoke("playnite-import-detect"),
+  importPlaynite: choices => ipcRenderer.invoke("playnite-import", choices),
 
   // Game Cover/Image
   updateGameCover: (gameName, imgID, imageData) =>

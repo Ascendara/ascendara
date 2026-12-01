@@ -478,6 +478,23 @@ export const settingsSearchData = [
     scrollTo: "hydra-import",
   },
   {
+    id: "playnite-import",
+    title: "Import from Playnite",
+    description: "Bring over your installed games and playtime from Playnite",
+    keywords: [
+      "playnite",
+      "import",
+      "migrate",
+      "move",
+      "switch",
+      "games",
+      "playtime",
+      "hours",
+    ],
+    section: "Saves & Backups",
+    scrollTo: "playnite-import",
+  },
+  {
     id: "exclude-folders",
     title: "Exclude Folders / Protect Directories",
     description:

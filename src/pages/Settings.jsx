@@ -108,6 +108,7 @@ import AchievementFolderSearch from "@/components/AchievementFolderSearch";
 import NotificationSoundSettings from "@/components/NotificationSoundSettings";
 import LibraryTransferSettings from "@/components/LibraryTransferSettings";
 import HydraImportSettings from "@/components/HydraImportSettings";
+import PlayniteImportSettings from "@/components/PlayniteImportSettings";
 import PluginSettings from "@/components/PluginSettings";
 import NavigationOrderList from "@/components/NavigationOrderList";
 import { DEFAULT_NAVIGATION_ORDER } from "@/lib/navigationOrder";
@@ -2853,6 +2854,16 @@ function Settings() {
               >
                 <HydraImportSettings />
               </SettingsSection>
+
+              {isOnWindows && (
+                <SettingsSection
+                  id="playnite-import"
+                  title={t("settings.playniteImport.title")}
+                  description={t("settings.playniteImport.description")}
+                >
+                  <PlayniteImportSettings />
+                </SettingsSection>
+              )}
             </SettingsCategory>
 
             {isOnMac && (
