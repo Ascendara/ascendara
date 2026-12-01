@@ -397,6 +397,8 @@ contextBridge.exposeInMainWorld("electron", {
     openGame: (store, id, intent) =>
       ipcRenderer.invoke("store-accounts-open-game", store, id, intent),
     gameDetails: (store, id) => ipcRenderer.invoke("store-game-details", store, id),
+    setPlayTimeAdjustment: (store, id, seconds) =>
+      ipcRenderer.invoke("store-game-set-playtime-adjustment", store, id, seconds),
     openDirectory: (store, id) =>
       ipcRenderer.invoke("store-game-open-directory", store, id),
     artwork: (store, id) => ipcRenderer.invoke("store-game-artwork", store, id),
@@ -468,6 +470,8 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.invoke("read-game-entry", game, isCustom),
   writeGameEntry: (game, updatedData, isCustom) =>
     ipcRenderer.invoke("write-game-entry", game, updatedData, isCustom),
+  setPlayTimeAdjustment: (game, seconds, isCustom) =>
+    ipcRenderer.invoke("set-play-time-adjustment", game, seconds, isCustom),
   readGameAchievements: (game, isCustom) =>
     ipcRenderer.invoke("read-game-achievements", game, isCustom),
   getAchievementsLeaderboard: (games, options) =>

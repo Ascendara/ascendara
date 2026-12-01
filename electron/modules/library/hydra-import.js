@@ -107,6 +107,7 @@ async function hydraCandidates(data) {
         ? path.join(download.downloadPath, download.folderName)
         : null;
     const lastPlayed = game.lastTimePlayed ? new Date(game.lastTimePlayed) : null;
+    const playedSeconds = Math.floor((Number(game.playTimeInMilliseconds) || 0) / 1000);
     candidates.push({
       game: game.title.trim(),
       launcher: "hydra",
@@ -117,7 +118,9 @@ async function hydraCandidates(data) {
           : path.dirname(executable),
       executable,
       executables: [executable],
-      playTime: Math.floor((Number(game.playTimeInMilliseconds) || 0) / 1000),
+      // Not timed by Ascendara, so it's a local adjustment rather than tracked
+      // playtime, and stays off Ascend
+      ...(playedSeconds > 0 ? { playTimeAdjustment: playedSeconds } : {}),
       ...(lastPlayed && !isNaN(lastPlayed)
         ? { lastPlayed: lastPlayed.toISOString() }
         : {}),

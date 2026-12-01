@@ -25,6 +25,7 @@ import {
   getLibraryGameName,
   loadSmartCollectionLibrary,
 } from "@/services/library/smartCollectionsService";
+import { displayPlayTime } from "@/lib/playTime";
 
 const COLLECTION_ALIASES = {
   "never-played": "neverPlayed",
@@ -196,7 +197,7 @@ const SmartCollectionsCenter = () => {
                   {filteredGames.map(game => {
                     const gameName = getLibraryGameName(game);
                     const recent = recentByName.get(gameName);
-                    const playTime = formatPlayTime(game.playTime);
+                    const playTime = formatPlayTime(displayPlayTime(game));
                     return (
                       <button
                         key={`${game.isCustom ? "custom" : "installed"}:${gameName}`}

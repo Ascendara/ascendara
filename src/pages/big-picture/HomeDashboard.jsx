@@ -16,6 +16,7 @@ import { SurfaceButton, SurfaceGame, useSurface } from "./Surface";
 import { gameName, gameEntries, libraryGames, readStoredList } from "./surfaceNavigation";
 import { useHomeArtwork } from "./useHomeArtwork";
 import { CrossfadeImage } from "./CrossfadeImage";
+import { displayPlayTime } from "@/lib/playTime";
 
 export function HomeDashboard({
   navigation,
@@ -100,7 +101,7 @@ export function HomeDashboard({
   const lastPlayed = history.find(
     item => item.game === (hero && gameName(hero))
   )?.lastPlayed;
-  const seconds = Number(hero?.playTime) || 0;
+  const seconds = displayPlayTime(hero) || 0;
   const playtime =
     seconds >= 3600
       ? `${(seconds / 3600).toFixed(1).replace(/\.0$/, "")}h played`

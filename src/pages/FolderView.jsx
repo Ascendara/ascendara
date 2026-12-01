@@ -43,6 +43,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { MENU_BAR_HEIGHT_PX } from "@/lib/appChromeGeometry";
+import { displayPlayTime } from "@/lib/playTime";
 
 // Shared with Library/GameScreen so covers already loaded there appear instantly
 const imageCache = {
@@ -60,6 +61,7 @@ const GameCard = React.memo(
     );
     const gameId = game.game || game.name;
     const isFavorite = favorites.includes(gameId);
+    const playTime = displayPlayTime(game);
 
     useEffect(() => {
       let cancelled = false;
@@ -157,12 +159,12 @@ const GameCard = React.memo(
             {gameId}
           </h3>
           <p className="text-xs text-muted-foreground">
-            {game.playTime !== undefined
-              ? game.playTime < 60
+            {playTime !== undefined
+              ? playTime < 60
                 ? t("library.lessThanMinute")
-                : game.playTime < 3600
-                  ? `${Math.floor(game.playTime / 60)}m`
-                  : `${Math.floor(game.playTime / 3600)}h`
+                : playTime < 3600
+                  ? `${Math.floor(playTime / 60)}m`
+                  : `${Math.floor(playTime / 3600)}h`
               : t("library.neverPlayed")}
           </p>
         </CardFooter>
@@ -183,6 +185,7 @@ const sameFolderGames = (a, b) =>
       g.gameID === h.gameID &&
       g.version === h.version &&
       g.playTime === h.playTime &&
+      g.playTimeAdjustment === h.playTimeAdjustment &&
       g.online === h.online &&
       g.dlc === h.dlc
     );

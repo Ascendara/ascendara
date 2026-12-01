@@ -94,6 +94,8 @@ import gameService from "@/services/games/gameService";
 import { pullCloudGameDataBeforeLaunch } from "@/services/cloud/gameLaunchCloudSync";
 import pendingLibrarySwapService from "@/services/downloads/pendingLibrarySwapService";
 import GameHero from "@/components/gamescreen/GameHero";
+import EditPlayTimeDialog from "@/components/gamescreen/EditPlayTimeDialog";
+import { displayPlayTime, isPlayTimeEdited } from "@/lib/playTime";
 import StoreGameScreen from "@/components/gamescreen/StoreGameScreen";
 import GameActions from "@/components/gamescreen/GameActions";
 import GameOverviewTab from "@/components/gamescreen/GameOverviewTab";
@@ -1540,6 +1542,7 @@ function InstalledGameScreen() {
   const [missingAppFiles, setMissingAppFiles] = useState([]);
   const [showExecutableManager, setShowExecutableManager] = useState(false);
   const [showEditGameEntry, setShowEditGameEntry] = useState(false);
+  const [showEditPlayTime, setShowEditPlayTime] = useState(false);
   const [showRenameGame, setShowRenameGame] = useState(false);
   const [showEditGameInfo, setShowEditGameInfo] = useState(false);
   const [showExecutableSelect, setShowExecutableSelect] = useState(false);
@@ -3161,8 +3164,10 @@ function InstalledGameScreen() {
           onToggleLogo={toggleLogoDisplay}
           updateInfo={updateInfo}
           onShowUpdate={() => setShowUpdateDialog(true)}
-          playtime={formatPlaytime(game.playTime)}
+          playtime={formatPlaytime(displayPlayTime(game))}
           playtimeJustUpdated={playtimeJustUpdated}
+          playtimeEdited={isPlayTimeEdited(game)}
+          onEditPlaytime={() => setShowEditPlayTime(true)}
           executableExists={executableExists}
           isUninstalling={isUninstalling}
           isAuthenticated={isAuthenticated}
@@ -4005,6 +4010,21 @@ function InstalledGameScreen() {
         isAuthenticated={isAuthenticated}
         onSaved={updatedData => {
           setGame(prev => ({ ...prev, ...updatedData }));
+        }}
+      />
+
+      <EditPlayTimeDialog
+        open={showEditPlayTime}
+        onOpenChange={setShowEditPlayTime}
+        game={game}
+        onSave={async adjustment => {
+          const result = await window.electron.setPlayTimeAdjustment(
+            game.game || game.name,
+            adjustment,
+            game.isCustom
+          );
+          if (!result?.success) throw new Error(result?.error);
+          setGame(prev => ({ ...prev, playTimeAdjustment: adjustment || undefined }));
         }}
       />
 

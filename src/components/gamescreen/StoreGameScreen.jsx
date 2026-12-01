@@ -36,8 +36,10 @@ import { useStoreLibrary } from "@/hooks/useStoreLibrary";
 import { useGameRunning } from "@/hooks/useGameRunning";
 import { storeGameKey, storeNames } from "@/lib/storeLibrary";
 import { cn } from "@/lib/utils";
+import { displayPlayTime, isPlayTimeEdited } from "@/lib/playTime";
 import steamService from "@/services/games/gameInfoService";
 import GameHero from "./GameHero";
+import EditPlayTimeDialog from "./EditPlayTimeDialog";
 import GameOverviewTab from "./GameOverviewTab";
 
 // Store details by game, kept for the session so reopening is instant
@@ -95,10 +97,12 @@ export default function StoreGameScreen({ game }) {
   const isRunning = useGameRunning(game.game) || Boolean(details?.running);
   // The game passed in navigation state goes stale once it's played, so read
   // playtime from the live account state
-  const playTime =
+  const played =
     storeLibrary.accounts
       .find(account => account.store === game.store)
-      ?.games.find(item => item.id === game.id)?.playTime ?? game.playTime;
+      ?.games.find(item => item.id === game.id) ?? game;
+  const playTime = displayPlayTime(played);
+  const [showEditPlayTime, setShowEditPlayTime] = useState(false);
 
   const formatPlaytime = seconds => {
     if (seconds === undefined) return t("library.neverPlayed2");
@@ -226,6 +230,8 @@ export default function StoreGameScreen({ game }) {
           onToggleLogo={() => setShowLogo(value => !value)}
           executableExists={Boolean(installed)}
           playtime={formatPlaytime(playTime)}
+          playtimeEdited={isPlayTimeEdited(played)}
+          onEditPlaytime={() => setShowEditPlayTime(true)}
         >
           <TooltipProvider>
             <Button
@@ -366,6 +372,21 @@ export default function StoreGameScreen({ game }) {
           />
         </div>
       </div>
+
+      <EditPlayTimeDialog
+        open={showEditPlayTime}
+        onOpenChange={setShowEditPlayTime}
+        game={played}
+        onSave={async adjustment => {
+          const result = await window.electron.storeAccounts.setPlayTimeAdjustment(
+            game.store,
+            game.id,
+            adjustment
+          );
+          if (!result?.success) throw new Error(result?.error);
+          window.dispatchEvent(new Event("store-accounts-updated"));
+        }}
+      />
     </div>
   );
 }

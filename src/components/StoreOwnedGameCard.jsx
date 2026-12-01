@@ -22,6 +22,7 @@ import { useLanguage } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
 import { storeNames } from "@/lib/storeLibrary";
 import FixStoreShortcutDialog from "@/components/FixStoreShortcutDialog";
+import { displayPlayTime } from "@/lib/playTime";
 
 const MENU_WIDTH = 260;
 const MENU_HEIGHT = 310;
@@ -91,7 +92,7 @@ export default function StoreOwnedGameCard({
   const store = storeNames[game.store];
   const installed = Boolean(details?.installed);
   const isRunning = useGameRunning(game.game) || Boolean(details?.running);
-  const playTime = game.playTime;
+  const playTime = displayPlayTime(game);
   const showDetails = () => {
     if (selectionMode) onSelect?.();
     else navigate("/gamescreen", { state: { gameData: game, libraryPage: true } });

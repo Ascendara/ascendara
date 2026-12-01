@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect } from "react";
 import { Grid } from "lucide-react";
+import { displayPlayTime } from "@/lib/playTime";
 
 // Library card component
 const GameCard = ({ game, index, isSelected, onClick, isGridMode, t }) => {
   const [imageSrc, setImageSrc] = useState(null);
+  const playTime = displayPlayTime(game) || 0;
   const cardRef = useRef(null);
 
   // Determine if it's the "Hero" card
@@ -124,11 +126,11 @@ const GameCard = ({ game, index, isSelected, onClick, isGridMode, t }) => {
                 {t("bigPicture.lastPlayed")}
               </span>
               <span className="text-sm font-medium text-primary drop-shadow-md">
-                {game.playTime && game.playTime >= 60
-                  ? game.playTime >= 3600
-                    ? `${Math.floor(game.playTime / 3600)}h ${t("bigPicture.played")}`
-                    : `${Math.floor(game.playTime / 60)}m ${t("bigPicture.played")}`
-                  : game.playTime > 0
+                {playTime >= 60
+                  ? playTime >= 3600
+                    ? `${Math.floor(playTime / 3600)}h ${t("bigPicture.played")}`
+                    : `${Math.floor(playTime / 60)}m ${t("bigPicture.played")}`
+                  : playTime > 0
                     ? `< 1m ${t("bigPicture.played")}`
                     : `0h ${t("bigPicture.played")}`}
               </span>

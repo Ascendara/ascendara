@@ -1,4 +1,5 @@
 import recentGamesService from "@/services/library/recentGamesService";
+import { displayPlayTime } from "@/lib/playTime";
 
 export function getLibraryGameName(game) {
   return game?.game || game?.name || "";
@@ -76,7 +77,7 @@ export function buildSmartCollections(games, recentGames) {
         id: "neverPlayed",
         games: games.filter(
           game =>
-            normalizePlayTime(game.playTime) <= 0 &&
+            normalizePlayTime(displayPlayTime(game)) <= 0 &&
             !recentByName.has(getLibraryGameName(game))
         ),
       },
@@ -84,7 +85,7 @@ export function buildSmartCollections(games, recentGames) {
         id: "played",
         games: games.filter(
           game =>
-            normalizePlayTime(game.playTime) > 0 ||
+            normalizePlayTime(displayPlayTime(game)) > 0 ||
             recentByName.has(getLibraryGameName(game))
         ),
       },

@@ -31,6 +31,7 @@ import {
   formatShortDate,
 } from "./surfaceNavigation";
 import { useHomeArtwork } from "./useHomeArtwork";
+import { displayPlayTime } from "@/lib/playTime";
 
 // Portrait box art needs more columns than the landscape grids elsewhere.
 const libraryColumns = width =>
@@ -125,7 +126,7 @@ export function LibrarySurface({
   const spotlight =
     displayed.find(({ key }) => key === spotlightKey)?.game || displayed[0]?.game;
   const artwork = useHomeArtwork(spotlight);
-  const spotlightPlaytime = spotlight && formatPlaytime(spotlight.playTime);
+  const spotlightPlaytime = spotlight && formatPlaytime(displayPlayTime(spotlight));
   const spotlightDate = spotlight && formatShortDate(spotlight.lastPlayed);
   // The existing virtual keyboard owns input while visible.
   if (keyboard) navigation.current = () => {};
@@ -256,7 +257,7 @@ export function LibrarySurface({
             subtitle={
               game._hasMultipleInstalls
                 ? `${game.isCustom ? "Custom / imported" : "Installed"} · ${game.executable || game._sourceDir || "Unknown location"}`
-                : formatPlaytime(game.playTime) || "Ready to play"
+                : formatPlaytime(displayPlayTime(game)) || "Ready to play"
             }
           />
         ))}

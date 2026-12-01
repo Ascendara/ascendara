@@ -8,6 +8,7 @@ import { CrossfadeImage } from "./CrossfadeImage";
 import { loadFolders } from "@/lib/folderManager";
 import recentGamesService from "@/services/library/recentGamesService";
 import { scrollSurfaceFocus } from "./controllerNavigation";
+import { displayPlayTime } from "@/lib/playTime";
 
 export function ClassicHome({
   navigation,
@@ -78,7 +79,9 @@ export function ClassicHome({
             {selected ? gameName(selected.game) : "Your next adventure starts here"}
           </h1>
           {selected && (
-            <p>{(Number(selected.game.playTime || 0) / 3600).toFixed(1)} hours played</p>
+            <p>
+              {((displayPlayTime(selected.game) || 0) / 3600).toFixed(1)} hours played
+            </p>
           )}
         </div>
         {entries.length ? (

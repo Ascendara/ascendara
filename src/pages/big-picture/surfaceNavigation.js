@@ -1,3 +1,4 @@
+import { displayPlayTime } from "@/lib/playTime";
 // Pure navigation keeps ragged rows and refreshed results reachable.
 export function moveFocus(rows, current, direction) {
   const populated = rows.filter(row => row.length);
@@ -53,7 +54,7 @@ export function libraryGames(games, { query = "", favorites, folder, sort = "nam
       (!favorites || favorites.includes(name)) &&
       (!folder || folder.items?.some(item => gameName(item) === name));
   }).sort((a, b) => sort === "playtime"
-    ? (Number(b.playTime) || 0) - (Number(a.playTime) || 0) || gameName(a).localeCompare(gameName(b))
+    ? (displayPlayTime(b) || 0) - (displayPlayTime(a) || 0) || gameName(a).localeCompare(gameName(b))
     : sort === "recent"
       ? (Date.parse(b.lastPlayed) || 0) - (Date.parse(a.lastPlayed) || 0) || gameName(a).localeCompare(gameName(b))
       : gameName(a).localeCompare(gameName(b)));

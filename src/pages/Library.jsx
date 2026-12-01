@@ -85,6 +85,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { displayPlayTime } from "@/lib/playTime";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -742,8 +743,8 @@ const Library = () => {
       }
       // Sort mode
       if (sortMode === "playtime") {
-        const aTime = a.playTime || 0;
-        const bTime = b.playTime || 0;
+        const aTime = displayPlayTime(a) || 0;
+        const bTime = displayPlayTime(b) || 0;
         if (aTime !== bTime) return bTime - aTime;
       }
       if (sortMode === "lastPlayed") {
@@ -3405,6 +3406,7 @@ const Library = () => {
                     ...meta,
                     ...(historyStub && {
                       playTime: historyStub.playTime || meta.playTime || 0,
+                      playTimeAdjustment: historyStub.playTimeAdjustment,
                       lastPlayed: historyStub.lastPlayed || meta.lastPlayed || null,
                       launchCount: historyStub.launchCount || meta.launchCount || 0,
                     }),
@@ -3449,8 +3451,8 @@ const Library = () => {
                     return br !== ar ? br - ar : aName.localeCompare(bName);
                   }
                   case "playtime": {
-                    const at = a.playTime || 0;
-                    const bt = b.playTime || 0;
+                    const at = displayPlayTime(a) || 0;
+                    const bt = displayPlayTime(b) || 0;
                     return bt !== at ? bt - at : aName.localeCompare(bName);
                   }
                   case "recentlyPlayed":
@@ -3848,7 +3850,7 @@ const Library = () => {
       {addGameRestoreEntry &&
         (() => {
           const { gameName, stub } = addGameRestoreEntry;
-          const secs = stub?.playTime || 0;
+          const secs = displayPlayTime(stub) || 0;
           const h = Math.floor(secs / 3600);
           const m = Math.floor((secs % 3600) / 60);
           const playtimeLabel =
@@ -4586,10 +4588,10 @@ const FavoritesGalleryCard = memo(
 
                 {/* Playtime row — shown whenever we have playtime data, even for
                 uninstalled favorites whose stats were preserved via History */}
-                {(!game._isStub || game.playTime > 0) && (
+                {(!game._isStub || displayPlayTime(game) > 0) && (
                   <div className="mb-2 flex items-center gap-1.5 text-xs text-white/70">
                     <Clock className="h-3 w-3 shrink-0" />
-                    <span>{formatPlaytime(game.playTime)}</span>
+                    <span>{formatPlaytime(displayPlayTime(game))}</span>
                   </div>
                 )}
 
@@ -4636,7 +4638,7 @@ const FavoritesGalleryCard = memo(
             )}
             <div className="flex w-full items-center justify-between">
               <p className="text-xs text-muted-foreground">
-                {formatPlaytime(game.playTime)}
+                {formatPlaytime(displayPlayTime(game))}
               </p>
               {rating > 0 ? (
                 <div className="flex items-center gap-0.5">
@@ -5514,7 +5516,7 @@ const InstalledGameCard = memo(
                   <span className="flex items-center gap-1.5 text-xs font-medium tabular-nums text-foreground">
                     <Timer className="h-3.5 w-3.5 text-muted-foreground" />
                     {(() => {
-                      const s = game.playTime;
+                      const s = displayPlayTime(game);
                       if (!s || s < 60) return t("library.view.notPlayed");
                       const h = Math.floor(s / 3600);
                       const m = Math.floor((s % 3600) / 60);
@@ -5761,7 +5763,7 @@ const InstalledGameCard = memo(
               )}
               <p className="text-xs text-muted-foreground">
                 {(() => {
-                  const s = game.playTime;
+                  const s = displayPlayTime(game);
                   if (!s || s < 60) return t("library.neverPlayed");
                   const h = Math.floor(s / 3600);
                   const m = Math.floor((s % 3600) / 60);
@@ -5905,7 +5907,7 @@ const CloudOnlyGameCard = memo(
             </div>
             <div className="flex w-full items-center gap-1.5 text-xs text-muted-foreground">
               <Clock className="h-3 w-3 shrink-0" />
-              <span className="truncate">{formatPlaytime(game.playTime)}</span>
+              <span className="truncate">{formatPlaytime(displayPlayTime(game))}</span>
             </div>
             <Button
               size="sm"
@@ -6259,7 +6261,7 @@ const DeletedGameCard = memo(({ game, onRestore, onRemove, isRestoring }) => {
           </div>
           <div className="flex w-full items-center gap-1.5 text-xs text-muted-foreground">
             <Clock className="h-3 w-3 shrink-0" />
-            <span className="truncate">{formatPlaytime(game.playTime)}</span>
+            <span className="truncate">{formatPlaytime(displayPlayTime(game))}</span>
           </div>
           {game.deletedAt && (
             <div className="flex w-full items-center gap-1.5 text-[11px] text-muted-foreground/70">

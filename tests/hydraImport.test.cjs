@@ -146,7 +146,7 @@ test("Hydra installed games and sources become Ascendara imports", async () => {
       installPath: gameFolder,
       executable,
       executables: [executable],
-      playTime: 7200,
+      playTimeAdjustment: 7200,
       lastPlayed: "2026-01-02T03:04:05.000Z",
       favorite: true,
     },
@@ -170,7 +170,7 @@ test("Hydra installed games and sources become Ascendara imports", async () => {
   ).games;
   assert.equal(saved.length, 1);
   assert.equal(saved[0].launcher, "hydra");
-  assert.equal(saved[0].playTime, 7200);
+  assert.equal(saved[0].playTimeAdjustment, 7200);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(assets, ["Celeste"]);
 

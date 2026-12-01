@@ -29,6 +29,7 @@ import {
 import gameService from "@/services/games/gameService";
 import { restoreCloudSave } from "@/services/cloud/restoreCloudSave";
 import { addGamesToSteam, canAddToSteam } from "@/lib/steamShortcuts";
+import { displayPlayTime } from "@/lib/playTime";
 
 function useInstalledGameDetails({
   game,
@@ -282,8 +283,8 @@ function useInstalledGameDetails({
   // Load play time from game object
   useEffect(() => {
     console.log("[InstalledGameDetailsView] Game playTime:", game.playTime);
-    setPlayTime(game.playTime || 0);
-  }, [game.playTime]);
+    setPlayTime(displayPlayTime(game) || 0);
+  }, [game.playTime, game.playTimeAdjustment]);
 
   // Follow the live launch/close events instead of polling
   useEffect(() => {

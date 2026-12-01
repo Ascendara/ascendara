@@ -19,6 +19,7 @@ import {
   Download,
   Globe,
   Loader,
+  Pencil,
   Puzzle,
   ShieldCheck,
   Tag,
@@ -148,6 +149,8 @@ export default function GameHero({
   onShowUpdate,
   playtime,
   playtimeJustUpdated,
+  playtimeEdited,
+  onEditPlaytime,
   executableExists,
   isUninstalling,
   isAuthenticated,
@@ -330,10 +333,10 @@ export default function GameHero({
 
         {/* Key facts */}
         <dl className="grid grid-cols-2 divide-x divide-border/40 overflow-hidden rounded-b-xl border-t border-border/40 bg-background/30 md:auto-cols-fr md:grid-flow-col md:grid-cols-none">
-          <Stat label={t("library.playTime")}>
+          <Stat label={t("library.playTime")} className="group/playtime">
             <AnimatePresence mode="wait">
               <motion.span
-                key={game.playTime}
+                key={playtime}
                 initial={{ opacity: 0, y: -6, scale: 0.9 }}
                 animate={{
                   opacity: 1,
@@ -347,6 +350,24 @@ export default function GameHero({
                 {playtime}
               </motion.span>
             </AnimatePresence>
+            {playtimeEdited && (
+              <WithTooltip tooltip={t("library.playTimeEdit.edited")}>
+                <span className="shrink-0 cursor-help text-[11px] font-medium text-muted-foreground">
+                  *
+                </span>
+              </WithTooltip>
+            )}
+            {onEditPlaytime && (
+              <button
+                type="button"
+                onClick={onEditPlaytime}
+                aria-label={t("library.playTimeEdit.button")}
+                title={t("library.playTimeEdit.button")}
+                className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/playtime:opacity-100"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+            )}
           </Stat>
           {hasVersion && (
             <Stat label={t("library.version")}>

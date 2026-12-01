@@ -3527,6 +3527,18 @@
       "title": "Play Later"
     },
     "playTime": "Play Time",
+    "playTimeEdit": {
+      "button": "Edit playtime",
+      "description": "Set the playtime shown for this game, like hours you played before Ascendara. It stays on this PC and doesn't count toward Ascend or the leaderboard.",
+      "edited": "Edited on this PC. Ascend only counts tracked time.",
+      "error": "Couldn't save the playtime",
+      "hours": "Hours",
+      "minutes": "Minutes",
+      "reset": "Reset to tracked",
+      "saved": "Playtime updated",
+      "title": "Edit playtime",
+      "tracked": "Tracked by Ascendara: {{time}}"
+    },
     "rateGame": {
       "anonymousDescription": "Hide your Ascend username and profile picture from this review.",
       "anonymousGuestDescription": "Reviews without an Ascend account are always shared anonymously.",

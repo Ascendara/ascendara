@@ -16,7 +16,8 @@ function createAccountManager({ vault, makeSession, authenticate, openExternal, 
         games: (record?.games || []).map(({ id, name }) => {
           const played = playtime?.get(`${store}:${id}`);
           return { id, name, store, ...(played && { playTime: played.playTime,
-            launchCount: played.launchCount, lastPlayed: played.lastPlayed }) };
+            launchCount: played.launchCount, lastPlayed: played.lastPlayed,
+            ...(played.playTimeAdjustment && { playTimeAdjustment: played.playTimeAdjustment }) }) };
         }),
         ...(store === "steam" && { wishlist: (record?.wishlist || []).map(({ id, name, addedAt }) => ({ id, name, addedAt })) }) };
     }) };
@@ -198,6 +199,14 @@ function registerStoreAccountHandlers() {
   handle("store-accounts-open-game", storeGames.open);
   handle("store-game-open-directory", storeGames.openDirectory);
   handle("store-game-details", storeGames.details);
+  // Local playtime edit, shown on top of the tracked time
+  handle("store-game-set-playtime-adjustment", (store, id, seconds) => {
+    assertStore(store);
+    if (typeof id !== "string" || !id) throw new Error("Unknown game.");
+    const adjustment = Math.round(Number(seconds) || 0);
+    playtime.update(`${store}:${id}`, ({ playTimeAdjustment, ...entry }) =>
+      adjustment ? { ...entry, playTimeAdjustment: adjustment } : entry);
+  });
   handle("store-game-artwork", storeGames.artwork);
   handle("store-game-set-cover", storeGames.setCover);
   app.on("before-quit", manager.shutdown);

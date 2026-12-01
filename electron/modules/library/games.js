@@ -1346,6 +1346,9 @@ function registerGameHandlers() {
         game: gameName,
         _isDeleted: true,
         playTime: gameInfo?.playTime || 0,
+        ...(gameInfo?.playTimeAdjustment && {
+          playTimeAdjustment: gameInfo.playTimeAdjustment,
+        }),
         launchCount: gameInfo?.launchCount || 0,
         lastPlayed: gameInfo?.lastPlayed || null,
         favorite: gameInfo?.favorite || false,
@@ -1401,6 +1404,8 @@ function registerGameHandlers() {
             try {
               const gameData = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
               gameData.playTime = Math.max(gameData.playTime || 0, stub.playTime || 0);
+              if (stub.playTimeAdjustment && !gameData.playTimeAdjustment)
+                gameData.playTimeAdjustment = stub.playTimeAdjustment;
               gameData.launchCount = Math.max(
                 gameData.launchCount || 0,
                 stub.launchCount || 0
@@ -1431,6 +1436,7 @@ function registerGameHandlers() {
           gamesData.games[customIdx] = {
             ...entry,
             playTime: Math.max(entry.playTime || 0, stub.playTime || 0),
+            playTimeAdjustment: entry.playTimeAdjustment || stub.playTimeAdjustment,
             launchCount: Math.max(entry.launchCount || 0, stub.launchCount || 0),
             lastPlayed: stub.lastPlayed || entry.lastPlayed || null,
             favorite: entry.favorite || stub.favorite || false,

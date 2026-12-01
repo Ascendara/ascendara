@@ -2257,6 +2257,54 @@ function registerMiscHandlers() {
     }
   });
 
+  // Local playtime edit: kept apart from the tracked playTime, which is what
+  // syncs to Ascend, so an edit only changes what this PC shows. Only this
+  // field is written, so a running game's playtime updates aren't lost.
+  ipcMain.handle("set-play-time-adjustment", (_, game, seconds, isCustom) => {
+    const settings = settingsManager.getSettings();
+    try {
+      if (!settings.downloadDirectory)
+        return { success: false, error: "Download directory not set" };
+      const adjustment = Math.round(Number(seconds) || 0);
+      const apply = entry => {
+        if (adjustment) entry.playTimeAdjustment = adjustment;
+        else delete entry.playTimeAdjustment;
+      };
+
+      if (isCustom) {
+        const gamesFilePath = path.join(settings.downloadDirectory, "games.json");
+        if (!fs.existsSync(gamesFilePath))
+          return { success: false, error: "games.json not found" };
+        const gamesData = JSON.parse(fs.readFileSync(gamesFilePath, "utf8"));
+        const entry = gamesData.games.find(g => g.game === game && !g._isDeleted);
+        if (!entry) return { success: false, error: "Game not found in games.json" };
+        apply(entry);
+        fs.writeFileSync(gamesFilePath, JSON.stringify(gamesData, null, 2));
+        return { success: true };
+      }
+
+      const allDirectories = [
+        settings.downloadDirectory,
+        ...(settings.additionalDirectories || []),
+      ];
+
+      for (const directory of allDirectories) {
+        const gameInfoPath = path.join(directory, game, `${game}.ascendara.json`);
+        if (fs.existsSync(gameInfoPath)) {
+          const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
+          apply(gameInfo);
+          fs.writeFileSync(gameInfoPath, JSON.stringify(gameInfo, null, 2));
+          return { success: true };
+        }
+      }
+
+      return { success: false, error: "Game entry file not found" };
+    } catch (error) {
+      console.error("Error setting playtime adjustment:", error);
+      return { success: false, error: error.message };
+    }
+  });
+
   // Local crack directory handlers
   ipcMain.handle("get-local-crack-directory", () => {
     const possiblePaths = [

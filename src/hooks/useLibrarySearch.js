@@ -35,6 +35,7 @@ export const useLibrarySearch = () => {
             isVr: game.isVr,
             executable: game.executable,
             playTime: game.playTime,
+            playTimeAdjustment: game.playTimeAdjustment,
             isCustom: true,
             custom: true,
           })),
