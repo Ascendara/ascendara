@@ -2734,6 +2734,7 @@
     "otherPlatformLabel": "Info from LaunchBox · {{platform}}",
     "otherPlatformsHelp": "For games that aren't on Steam, like console exclusives, ports and recompilations. Info comes from the LaunchBox games database.",
     "otherPlatformsNoResults": "No games found. Try a shorter or different title.",
+    "otherPlatformsSearchFailed": "Search isn't available right now. Try again in a moment.",
     "oldVersions": "Old Versions",
     "openSteamStore": "Open Steam Store",
     "overview": "Overview",

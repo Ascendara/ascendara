@@ -1103,6 +1103,7 @@ const EditGameInfoDialog = ({
   const [manualAppId, setManualAppId] = useState(currentAppId || "");
   // Games Steam does not list, from the LaunchBox games database
   const [otherResults, setOtherResults] = useState(null);
+  const [otherSearchFailed, setOtherSearchFailed] = useState(false);
   const [selectedOther, setSelectedOther] = useState(null);
   const [activeTab, setActiveTab] = useState("search"); // "search", "other" or "manual"
 
@@ -1114,6 +1115,7 @@ const EditGameInfoDialog = ({
       setSelectedGame(null);
       setManualAppId(currentAppId || "");
       setOtherResults(null);
+      setOtherSearchFailed(false);
       setSelectedOther(null);
       setActiveTab(currentMetadataId ? "other" : "search");
     }
@@ -1123,7 +1125,14 @@ const EditGameInfoDialog = ({
     if (!searchQuery.trim()) return;
     setIsSearching(true);
     setSelectedOther(null);
-    setOtherResults(await steamService.searchOtherPlatforms(searchQuery));
+    setOtherSearchFailed(false);
+    try {
+      setOtherResults(await steamService.searchOtherPlatforms(searchQuery));
+    } catch (error) {
+      console.warn("Other platforms search failed:", error);
+      setOtherResults(null);
+      setOtherSearchFailed(true);
+    }
     setIsSearching(false);
   };
 
@@ -1308,6 +1317,11 @@ const EditGameInfoDialog = ({
               </div>
 
               <div className="max-h-64 space-y-2 overflow-y-auto">
+                {otherSearchFailed && (
+                  <p className="py-4 text-center text-sm text-muted-foreground">
+                    {t("gameScreen.otherPlatformsSearchFailed")}
+                  </p>
+                )}
                 {otherResults?.length === 0 && (
                   <p className="py-4 text-center text-sm text-muted-foreground">
                     {t("gameScreen.otherPlatformsNoResults")}

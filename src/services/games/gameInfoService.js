@@ -828,21 +828,17 @@ const formatOtherPlatformData = entry => {
  * Search games on every platform, for library games that are not on Steam
  * @param {string} query - Title to search for
  * @returns {Promise<Array>} Matches, each with `match`: exact, prefix or contains
+ * @throws {Error} When the search could not be reached, which is not "no matches"
  */
 const searchOtherPlatforms = async query => {
   if (!query?.trim()) return [];
-  try {
-    const response = await fetch(
-      `${OTHER_PLATFORMS_SEARCH_URL}?q=${encodeURIComponent(query.trim())}`,
-      { signal: AbortSignal.timeout(STEAM_FETCH_TIMEOUT_MS) }
-    );
-    if (!response.ok) return [];
-    const data = await response.json();
-    return Array.isArray(data?.games) ? data.games : [];
-  } catch (error) {
-    console.warn("Other platforms search failed:", error);
-    return [];
-  }
+  const response = await fetch(
+    `${OTHER_PLATFORMS_SEARCH_URL}?q=${encodeURIComponent(query.trim())}`,
+    { signal: AbortSignal.timeout(STEAM_FETCH_TIMEOUT_MS) }
+  );
+  if (!response.ok) throw new Error(`Other platforms search: ${response.status}`);
+  const data = await response.json();
+  return Array.isArray(data?.games) ? data.games : [];
 };
 
 /**
@@ -871,9 +867,13 @@ const getOtherPlatformGame = async metadataId => {
 const findOtherPlatformGame = async gameName => {
   const cached = gameApiCache.getCachedGame(gameName, "launchbox");
   if (cached) return cached;
-  const exact = (await searchOtherPlatforms(gameName)).find(
-    entry => entry.match === "exact"
-  );
+  let matches = [];
+  try {
+    matches = await searchOtherPlatforms(gameName);
+  } catch (error) {
+    console.warn("Other platforms search failed:", error);
+  }
+  const exact = matches.find(entry => entry.match === "exact");
   const formatted = formatOtherPlatformData(exact);
   if (formatted) gameApiCache.cacheGame(gameName, formatted, "launchbox");
   return formatted;
