@@ -9,7 +9,7 @@ import { pullCloudGameDataBeforeLaunch } from "@/services/cloud/gameLaunchCloudS
 import recentGamesService from "@/services/library/recentGamesService";
 import {
   loadFolders,
-  saveFolders,
+  forgetGameInFolders,
   addGameToFolder,
   removeGameFromFolder,
 } from "@/lib/folderManager";
@@ -570,32 +570,9 @@ function useInstalledGameDetails({
       setIsUninstalling(true);
       const gameId = game.game || game.name;
 
-      // Remove the game from all folders
-      const folders = loadFolders();
-      const updatedFolders = folders.map(folder => ({
-        ...folder,
-        items: (folder.items || []).filter(item => (item.game || item.name) !== gameId),
-      }));
-      saveFolders(updatedFolders);
-
-      // Clean up folder-specific favorites
-      try {
-        const favoritesObj = JSON.parse(localStorage.getItem("folder-favorites") || "{}");
-        let favoritesUpdated = false;
-
-        Object.keys(favoritesObj).forEach(folderKey => {
-          if (favoritesObj[folderKey].includes(gameId)) {
-            favoritesObj[folderKey] = favoritesObj[folderKey].filter(id => id !== gameId);
-            favoritesUpdated = true;
-          }
-        });
-
-        if (favoritesUpdated) {
-          localStorage.setItem("folder-favorites", JSON.stringify(favoritesObj));
-        }
-      } catch (error) {
-        console.error("Error updating folder favorites:", error);
-      }
+      // A removed custom game leaves its folders; an uninstalled game keeps its
+      // place in them for when it's installed again
+      if (game.isCustom) forgetGameInFolders(gameId);
 
       // Delete the game from the main library
       if (game.isCustom) {

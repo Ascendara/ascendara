@@ -53,7 +53,7 @@ import { Switch } from "@/components/ui/switch";
 import gameUpdateService from "@/services/library/gameUpdateService";
 import { SEAMLESS_PROVIDERS } from "@/config/providers";
 import DownloadButton, { useCountdown } from "@/components/download/DownloadButton";
-import { loadFolders, saveFolders } from "@/lib/folderManager";
+import { forgetGameInFolders, loadFolders, saveFolders } from "@/lib/folderManager";
 import { cn, sanitizeText } from "@/lib/utils";
 import { useSettings } from "@/context/SettingsContext";
 import { blockGamePageNavigation } from "@/lib/gamePageAccess";
@@ -2857,32 +2857,9 @@ function InstalledGameScreen() {
         await window.electron.saveDeletedGameData(gameId, game);
       }
 
-      // Remove the game from all folders
-      const folders = loadFolders();
-      const updatedFolders = folders.map(folder => ({
-        ...folder,
-        items: (folder.items || []).filter(item => (item.game || item.name) !== gameId),
-      }));
-      saveFolders(updatedFolders);
-
-      // Clean up folder-specific favorites
-      try {
-        const favoritesObj = JSON.parse(localStorage.getItem("folder-favorites") || "{}");
-        let favoritesUpdated = false;
-
-        Object.keys(favoritesObj).forEach(folderKey => {
-          if (favoritesObj[folderKey].includes(gameId)) {
-            favoritesObj[folderKey] = favoritesObj[folderKey].filter(id => id !== gameId);
-            favoritesUpdated = true;
-          }
-        });
-
-        if (favoritesUpdated) {
-          localStorage.setItem("folder-favorites", JSON.stringify(favoritesObj));
-        }
-      } catch (error) {
-        console.error("Error updating folder favorites:", error);
-      }
+      // A removed custom game leaves its folders; an uninstalled game keeps its
+      // place in them for when it's installed again
+      if (game.isCustom) forgetGameInFolders(gameId);
 
       // Delete the game from the main library
       if (game.isCustom) {

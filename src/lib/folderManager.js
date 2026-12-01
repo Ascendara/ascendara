@@ -119,12 +119,41 @@ export const isGameInFolder = game => {
 };
 
 /**
- * Get all games that are in folders
- * @returns {Array} Array of game objects that are in folders
+ * Get every game that belongs to a folder, installed or not
+ * @returns {Array} Array of game objects, with the ones not installed marked _missing
  */
-export const getGamesInFolders = () => {
+export const getFolderMembers = () => {
   const folders = loadFolders();
   return folders.flatMap(folder => folder.items || []);
+};
+
+/**
+ * Get all installed games that are in folders
+ * @returns {Array} Array of game objects that are in folders
+ */
+export const getGamesInFolders = () => getFolderMembers().filter(game => !game._missing);
+
+/**
+ * Forget a game the user took out of their library: its folders and its place
+ * among their favorites. Uninstalling keeps both, so a reinstall goes back in.
+ * @param {string} gameId - ID of the game to forget (game.game or game.name)
+ */
+export const forgetGameInFolders = gameId => {
+  saveFolders(
+    loadFolders().map(folder => ({
+      ...folder,
+      items: (folder.items || []).filter(item => (item.game || item.name) !== gameId),
+    }))
+  );
+  try {
+    const favorites = JSON.parse(localStorage.getItem("folder-favorites") || "{}");
+    for (const key of Object.keys(favorites)) {
+      favorites[key] = favorites[key].filter(id => id !== gameId);
+    }
+    localStorage.setItem("folder-favorites", JSON.stringify(favorites));
+  } catch (error) {
+    console.error("Error updating folder favorites:", error);
+  }
 };
 
 /**
@@ -133,7 +162,7 @@ export const getGamesInFolders = () => {
  * @returns {Array} Array of games that are not in any folder
  */
 export const filterGamesNotInFolders = games => {
-  const gamesInFolders = getGamesInFolders();
+  const gamesInFolders = getFolderMembers();
 
   return games.filter(
     game =>

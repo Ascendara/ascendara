@@ -43,7 +43,7 @@ const FolderCard = ({
   const navigate = useNavigate();
   const [isHovered, setIsHovered] = useState(false);
   const folder = suppliedFolder || getFolderByName(name);
-  const folderGames = folder?.items || [];
+  const folderGames = (folder?.items || []).filter(game => !game._missing);
   const previewKey = JSON.stringify(
     folderGames.slice(0, 4).map(game => game.game || game.name)
   );

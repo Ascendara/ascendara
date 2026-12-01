@@ -173,6 +173,9 @@ const GameCard = React.memo(
   }
 );
 
+// Games the folder remembers but that aren't installed stay out of sight
+const installedItems = items => (items || []).filter(game => !game._missing);
+
 // Cheap equality check over what the grid renders, to skip no-op re-renders
 const sameFolderGames = (a, b) =>
   a.length === b.length &&
@@ -197,7 +200,7 @@ const FolderView = () => {
   const location = useLocation();
   const { t } = useLanguage();
   const [folderGames, setFolderGames] = useState(
-    () => getFolderByName(decodeURIComponent(folderName))?.items || []
+    () => installedItems(getFolderByName(decodeURIComponent(folderName))?.items)
   );
   const [favorites, setFavorites] = useState([]);
   const lastFolderNameRef = useRef(folderName);
@@ -292,7 +295,7 @@ const FolderView = () => {
     if (folder && folder.items) {
       // Keep previous games visible until new ones are ready
       // Only update if the games actually changed
-      const newGames = folder.items;
+      const newGames = installedItems(folder.items);
       const isSame =
         folderGames.length === newGames.length &&
         folderGames.every(
@@ -346,7 +349,9 @@ const FolderView = () => {
         const visible = resolveLibraryConflicts(records, readLibraryChoices()).games;
         libraryRecordsRef.current = records;
         const folder = getFolderByName(decodeURIComponent(folderName));
-        const next = reconcileFolderItems(folder?.items || [], visible);
+        const next = installedItems(
+          reconcileFolderItems(folder?.items || [], visible)
+        );
         // Only re-render the grid when something visible actually changed
         setFolderGames(prev => (sameFolderGames(prev, next) ? prev : next));
       } catch (error) {

@@ -40,7 +40,21 @@ export function libraryInstallKey(game) {
   ]);
 }
 
+// What a folder remembers about a game that isn't installed: which game it is, never
+// the paths or flags of an install that is gone.
+export function toFolderMember(game) {
+  return {
+    game: game.game || game.name,
+    name: game.name || game.game,
+    ...(game.gameID && { gameID: game.gameID }),
+    ...(game.imgID && { imgID: game.imgID }),
+    _missing: true,
+  };
+}
+
 // Folder membership is title-based; hydrate its snapshots with the user's visible installs.
+// A game that can't be found keeps its place, marked missing, so an uninstall or an
+// unplugged drive doesn't undo the user's sorting.
 export function reconcileFolderItems(items, visibleGames) {
   const seen = new Set();
   return items.flatMap(item => {
@@ -50,7 +64,7 @@ export function reconcileFolderItems(items, visibleGames) {
     const matches = visibleGames.filter(game => getLibraryIdentityKey(game) === identity);
     // Snapshots only record membership. Never resurrect removed installs or
     // carry custom paths/flags into the currently selected managed install.
-    return matches.map(game => ({ ...game }));
+    return matches.length ? matches.map(game => ({ ...game })) : [toFolderMember(item)];
   });
 }
 

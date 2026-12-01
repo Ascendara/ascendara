@@ -704,6 +704,8 @@ const Library = () => {
       );
     }
   };
+  // Games a folder remembers but that aren't installed stay out of sight
+  const folderItems = folder => (folder.items || []).filter(item => !item._missing);
   const gamesWithQueued = [...games, ...queuedStubs, ...ownedStoreGames];
 
   // Filter games based on search query
@@ -1019,7 +1021,7 @@ const Library = () => {
   const updateCheckKey = useMemo(
     () =>
       games
-        .flatMap(g => (g.isFolder ? g.items || [] : [g]))
+        .flatMap(g => (g.isFolder ? (g.items || []).filter(item => !item._missing) : [g]))
         .filter(g => !g.isCustom && g.gameID)
         .map(g => `${g.gameID}|${g.version || ""}`)
         .sort()
@@ -1459,7 +1461,9 @@ const Library = () => {
         const currentFolders = loadFolders().map(folder => ({
           ...folder,
           isFolder: true,
+          items: reconcileFolderItems(folder.items || [], []),
         }));
+        saveFolders(currentFolders);
         libraryGamesCache = currentFolders;
         setGames(currentFolders);
         setFolders(currentFolders);
@@ -3191,13 +3195,13 @@ const Library = () => {
                       }
                     >
                       <FolderCard
-                        key={game.game + "-" + (game.items ? game.items.length : 0)}
+                        key={game.game + "-" + folderItems(game).length}
                         name={game.game || game.name}
-                        folder={game}
-                        refreshKey={game.items ? game.items.length : 0}
+                        folder={{ ...game, items: folderItems(game) }}
+                        refreshKey={folderItems(game).length}
                         variant={viewMode}
                         updateCount={
-                          (game.items || []).filter(
+                          folderItems(game).filter(
                             item => item.gameID && gameUpdates[item.gameID]
                           ).length
                         }
