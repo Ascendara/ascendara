@@ -8,7 +8,7 @@ const path = require("path");
 const os = require("os");
 const axios = require("axios");
 const { spawn, execSync } = require("child_process");
-const { ipcMain, shell, dialog, BrowserWindow } = require("electron");
+const { app, ipcMain, shell, dialog, BrowserWindow } = require("electron");
 const { isDev, isWindows, isLinux, appDirectory } = require("../core/config");
 const {
   sanitizeGameName,
