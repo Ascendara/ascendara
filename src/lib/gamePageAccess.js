@@ -1,7 +1,11 @@
 import { toast } from "sonner";
 
+export function gamePagesDisabled(settings) {
+  return Boolean(settings?.disableGameDownloadPages || settings?.compatMode);
+}
+
 export function blockGamePageNavigation(settings, t) {
-  if (!settings?.disableGameDownloadPages && !settings?.compatMode) return false;
+  if (!gamePagesDisabled(settings)) return false;
 
   toast.info(
     settings.compatMode

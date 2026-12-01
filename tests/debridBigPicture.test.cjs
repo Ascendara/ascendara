@@ -58,8 +58,8 @@ test("Big Picture respects host priority and starts debrid and torrent downloads
     custom: ["https://files.test/file"],
     gofile: ["https://gofile.io/d/file"],
   };
-  // expected: the URL handed to the downloader, "cloud", or "handoff" (exit dialog)
-  for (const [name, extraSettings, preferredHost, links, expected] of [
+  // expected: the URL handed to the downloader, "cloud", "handoff" (exit dialog) or "blocked"
+  for (const [name, extraSettings, preferredHost, links, expected, isUpdating] of [
     ["normal seamless priority", {}, null, hosted, "https://gofile.io/d/file"],
     [
       "debrid priority",
@@ -84,12 +84,31 @@ test("Big Picture respects host priority and starts debrid and torrent downloads
       { other: ["https://other.test/file"] },
       "handoff",
     ],
+    ["pages disabled", { disableGameDownloadPages: true }, null, hosted, "blocked"],
+    ["compact mode", { compatMode: true }, null, hosted, "blocked"],
+    [
+      "update while pages are disabled",
+      { disableGameDownloadPages: true },
+      null,
+      hosted,
+      "https://gofile.io/d/file",
+      true,
+    ],
   ]) {
     await t.test(name, async () => {
       const downloads = [];
       let exited = false;
+      let notices = 0;
       const context = vm.createContext({
         settings: { debridEnabled: true, thirdKey: "key", ...extraSettings },
+        restricted: Boolean(extraSettings.disableGameDownloadPages),
+        blockGamePageNavigation: settings => {
+          const blocked = Boolean(
+            settings.disableGameDownloadPages || settings.compatMode
+          );
+          if (blocked) notices += 1;
+          return blocked;
+        },
         debrid,
         canDownloadTorrentLinks,
         isMagnetLink,
@@ -133,9 +152,10 @@ test("Big Picture respects host priority and starts debrid and torrent downloads
         context
       );
       const start = vm.runInContext(`(${extracted.handleStartDownload})`, context);
-      await start({ game: "Example", download_links: links }, preferredHost);
+      await start({ game: "Example", download_links: links, isUpdating }, preferredHost);
+      assert.equal(notices, expected === "blocked" ? 1 : 0);
       assert.equal(exited, expected === "handoff");
-      const startsHere = !["cloud", "handoff"].includes(expected);
+      const startsHere = !["cloud", "handoff", "blocked"].includes(expected);
       assert.equal(downloads.length, startsHere ? 1 : 0);
       if (startsHere) assert.equal(downloads[0][0], expected);
     });

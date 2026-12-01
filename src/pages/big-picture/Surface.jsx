@@ -1,9 +1,10 @@
 import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PageNavigationContext, pageFocusIds } from "./PageHeader";
+import { PageNavigationContext, availablePageFocusIds, pageFocusIds } from "./PageHeader";
 import { Database, Gamepad2, Globe } from "lucide-react";
 import { useImageLoader } from "@/hooks/useImageLoader";
 import { useLanguage } from "@/context/LanguageContext";
 import { useSettings } from "@/context/SettingsContext";
+import { gamePagesDisabled } from "@/lib/gamePageAccess";
 import { gameSource } from "@/lib/combinedSources";
 import { moveFocus, gameName } from "./surfaceNavigation";
 import { scrollSurfaceFocus, cancelSurfaceScroll } from "./controllerNavigation";
@@ -17,7 +18,9 @@ export function useSurface(
   initialFocus = null,
 ) {
   const pageNavigation = useContext(PageNavigationContext);
-  if (pageNavigation && initialFocus !== "hero") rows = [pageFocusIds, ...rows];
+  const { settings } = useSettings();
+  if (pageNavigation && initialFocus !== "hero")
+    rows = [availablePageFocusIds(gamePagesDisabled(settings)), ...rows];
   const firstSurfaceFocus = rows
     .flat()
     .find((id) => id && !pageFocusIds.includes(id));

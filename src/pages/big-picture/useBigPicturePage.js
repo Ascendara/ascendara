@@ -1,6 +1,7 @@
 import { useLibraryConflicts } from "@/hooks/useLibraryConflicts";
 import { useLanguage } from "@/context/LanguageContext";
 import { useSettings } from "@/context/SettingsContext";
+import { blockGamePageNavigation, gamePagesDisabled } from "@/lib/gamePageAccess";
 import { filterMatureGames } from "@/lib/matureContent";
 import { useAuth } from "@/context/AuthContext";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
@@ -40,12 +41,13 @@ import {
   setBigPictureSoundsVolume,
 } from "./bigPictureSounds";
 import { sidebarItems } from "./SidebarMenu";
-import { pageLinks } from "./PageHeader";
+import { availablePageLinks, restrictedViews } from "./PageHeader";
 
 function useBigPicturePage() {
   useHideCursorOnGamepad();
   const { t } = useLanguage();
   const { settings, updateSetting } = useSettings();
+  const restricted = gamePagesDisabled(settings);
   const { isAuthenticated, user } = useAuth();
   const surfaceNavigation = useRef(null);
   const surfaceInputLock = useRef(false);
@@ -369,6 +371,8 @@ function useBigPicturePage() {
     preferredProvider = null,
     forceStart = false
   ) => {
+    // Updates to installed games stay available, as on the desktop game screen
+    if (!game.isUpdating && blockGamePageNavigation(settings, t)) return;
     const seamlessProviders = SEAMLESS_PROVIDERS;
     let links = game.download_links || {};
     if (!Object.keys(links).length && game.gameID) {
@@ -689,6 +693,7 @@ function useBigPicturePage() {
   };
 
   const launchDownload = async data => {
+    if (!data.updateFlow && blockGamePageNavigation(settings, t)) return;
     try {
       let url = data.url;
       // Queued with its host link, then started right away from the queue prompt
@@ -726,7 +731,7 @@ function useBigPicturePage() {
         );
       }
       toast.success(t("bigPicture.downloadStarted"));
-      changeView("downloads");
+      if (!restricted) changeView("downloads");
     } catch (error) {
       console.error("Error starting download:", error);
       toast.error(error.message || t("bigPicture.downloadError"));
@@ -866,6 +871,8 @@ function useBigPicturePage() {
   // Start a failed download over with the details it was started with
   const handleRetryDownload = async game => {
     const cached = getCachedDownloadData(game.game);
+    // Checked before the failed download's files are deleted
+    if (!cached?.isUpdating && blockGamePageNavigation(settings, t)) return;
     await window.electron.deleteGameDirectory(game.game);
     setDownloadingGames(prev => prev.filter(g => g.game !== game.game));
     if (!cached) {
@@ -1091,6 +1098,7 @@ function useBigPicturePage() {
   const changeView = useCallback(
     newView => {
       if (newView === view || isTransitioning) return;
+      if (restrictedViews.has(newView) && blockGamePageNavigation(settings, t)) return;
 
       setPreviousView(view);
       // Top-level surfaces have no exit animation. Commit immediately so rapid
@@ -1103,7 +1111,7 @@ function useBigPicturePage() {
       setView(newView);
       setDisplayedCount(30);
     },
-    [view, isTransitioning]
+    [view, isTransitioning, settings, t]
   );
 
   useEffect(() => {
@@ -1286,22 +1294,33 @@ function useBigPicturePage() {
     }
   }, [isMenuOpen, view]);
 
-  const handleSelectSuggestion = useCallback(game => {
-    setIsKeyboardOpen(false);
-    setSelectedStoreGame(game);
-    setView("details");
-  }, []);
+  const openSearch = useCallback(() => {
+    if (blockGamePageNavigation(settings, t)) return;
+    setIsKeyboardOpen(true);
+  }, [settings, t]);
+
+  const handleSelectSuggestion = useCallback(
+    game => {
+      setIsKeyboardOpen(false);
+      if (blockGamePageNavigation(settings, t)) return;
+      setSelectedStoreGame(game);
+      setView("details");
+    },
+    [settings, t]
+  );
 
   const handleConfirmSearch = useCallback(() => {
     setIsKeyboardOpen(false);
+    if (blockGamePageNavigation(settings, t)) return;
     setView("store");
     setIsSearchBarSelected(false);
     if (filteredStoreGames.length > 0) setStoreIndex(0);
-  }, [filteredStoreGames.length]);
+  }, [filteredStoreGames.length, settings, t]);
 
   const handleSelectStoreGame = useCallback(
     (game, index) => {
       if (isTransitioning) return;
+      if (blockGamePageNavigation(settings, t)) return;
 
       setIsTransitioning(true);
 
@@ -1316,7 +1335,7 @@ function useBigPicturePage() {
         }, 50);
       }, 140);
     },
-    [isTransitioning]
+    [isTransitioning, settings, t]
   );
 
   const handleMenuAction = useCallback(
@@ -1393,6 +1412,7 @@ function useBigPicturePage() {
         ].includes(view)
       ) {
         if (action === "PREVIOUS_PAGE" || action === "NEXT_PAGE") {
+          const pageLinks = availablePageLinks(restricted);
           const index = pageLinks.findIndex(([id]) => id === view);
           const step = action === "NEXT_PAGE" ? 1 : -1;
           const next =
@@ -1406,7 +1426,7 @@ function useBigPicturePage() {
           return;
         }
         if (action === "MENU") setIsMenuOpen(true);
-        else if (action === "SEARCH") setIsKeyboardOpen(true);
+        else if (action === "SEARCH") openSearch();
         else surfaceNavigation.current?.(action);
         return;
       }
@@ -1592,6 +1612,8 @@ function useBigPicturePage() {
       carouselGames,
       carouselIndex,
       changeView,
+      openSearch,
+      restricted,
       navigate,
       handleSelectStoreGame,
       handleShowInstalledGameDetails,
@@ -1697,6 +1719,8 @@ function useBigPicturePage() {
     storeSearchQuery,
     setStoreSearchQuery,
     setIsKeyboardOpen,
+    openSearch,
+    restricted,
     handleConfirmSearch,
     searchSuggestions,
     handleSelectSuggestion,

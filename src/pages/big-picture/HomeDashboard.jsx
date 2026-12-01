@@ -1,5 +1,5 @@
 import { BigPictureShell } from "./BigPictureShell";
-import { pageFocusIds } from "./PageHeader";
+import { availablePageFocusIds } from "./PageHeader";
 import { useMemo } from "react";
 import {
   Play,
@@ -24,7 +24,8 @@ export function HomeDashboard({
   games,
   downloads,
   queue,
-  discover,
+  discover: catalog,
+  restricted = false,
   openGame,
   playGame,
   openStore,
@@ -36,6 +37,8 @@ export function HomeDashboard({
   stopping,
   resuming,
 }) {
+  // Nothing that opens a game page is offered while game pages are disabled
+  const discover = restricted ? [] : catalog;
   const visible = useMemo(
     () =>
       libraryGames(games, {
@@ -52,7 +55,7 @@ export function HomeDashboard({
   const recent = history
     .map(item => visible.find(game => gameName(game) === item.game))
     .filter(Boolean);
-  const saved = readStoredList("play-later-games").slice(0, 12);
+  const saved = restricted ? [] : readStoredList("play-later-games").slice(0, 12);
   const hero = recent[0] || visible[0] || discover[0];
   const installed = hero && visible.includes(hero);
   const image = useHomeArtwork(hero);
@@ -89,7 +92,7 @@ export function HomeDashboard({
     !data.verifying &&
     (data.downloading || data.stopped);
   const rows = [
-    pageFocusIds,
+    availablePageFocusIds(restricted),
     ["hero", ...(hero ? ["details"] : [])],
     ...(download || queue.length ? [["downloads", ...(canPause ? ["pause"] : [])]] : []),
     ...sections.flatMap(section => [
@@ -175,11 +178,21 @@ export function HomeDashboard({
               className="bp-home-play"
               {...focus("hero")}
               onClick={() =>
-                installed ? playGame(hero) : hero ? openStore(hero) : changeView("store")
+                installed
+                  ? playGame(hero)
+                  : hero
+                    ? openStore(hero)
+                    : changeView(restricted ? "library" : "store")
               }
             >
               <Play size={20} fill="currentColor" />
-              {installed ? "Play" : hero ? "View game" : "Browse games"}
+              {installed
+                ? "Play"
+                : hero
+                  ? "View game"
+                  : restricted
+                    ? "Open library"
+                    : "Browse games"}
             </SurfaceButton>
             {hero && (
               <SurfaceButton

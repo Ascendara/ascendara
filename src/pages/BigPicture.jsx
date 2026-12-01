@@ -84,6 +84,8 @@ function BigPicture() {
     storeSearchQuery,
     setStoreSearchQuery,
     setIsKeyboardOpen,
+    openSearch,
+    restricted,
     handleConfirmSearch,
     searchSuggestions,
     handleSelectSuggestion,
@@ -312,7 +314,7 @@ function BigPicture() {
             view,
             changeView,
             pageFocusRequest,
-            search: () => setIsKeyboardOpen(true),
+            search: openSearch,
             downloadCount: downloadingGames.length + queuedDownloads.length,
             buttons,
             hideChrome: installedGameView,
@@ -331,7 +333,7 @@ function BigPicture() {
                 navigation={surfaceNavigation}
                 onBack={() => {
                   refreshStore();
-                  changeView("store");
+                  changeView(restricted ? "carousel" : "store");
                 }}
                 t={t}
                 controllerType={controllerType}
@@ -357,7 +359,7 @@ function BigPicture() {
                   !isKeyboardOpen &&
                   !showExitBigPictureDialog
                 }
-                search={() => setIsKeyboardOpen(true)}
+                search={openSearch}
                 openMenu={() => setIsMenuOpen(true)}
                 pause={handlePauseDownload}
                 resume={handleResumeDownload}
@@ -368,6 +370,7 @@ function BigPicture() {
                 downloads={downloadingGames}
                 queue={queuedDownloads}
                 discover={filteredStoreGames}
+                restricted={restricted}
                 openGame={handleShowInstalledGameDetails}
                 openStore={game => handleSelectStoreGame(game, 0)}
                 changeView={changeView}

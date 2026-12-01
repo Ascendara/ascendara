@@ -11,6 +11,8 @@ import {
   Cloud,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { useSettings } from "@/context/SettingsContext";
+import { gamePagesDisabled } from "@/lib/gamePageAccess";
 
 export const PageNavigationContext = createContext(null);
 export const pageLinks = [
@@ -28,15 +30,26 @@ export const pageFocusIds = [
   "page-preferences",
 ];
 
+// Browse, Downloads and game search go away while game pages are disabled. Home
+// stays, since it is where Big Picture opens and the way to the library.
+export const restrictedViews = new Set(["store", "downloads", "details"]);
+const restrictedFocusIds = new Set(["page-store", "page-downloads", "page-search"]);
+export const availablePageLinks = restricted =>
+  restricted ? pageLinks.filter(([id]) => !restrictedViews.has(id)) : pageLinks;
+export const availablePageFocusIds = restricted =>
+  restricted ? pageFocusIds.filter(id => !restrictedFocusIds.has(id)) : pageFocusIds;
+
 export function PageNavigation({ focus = () => ({}), fallback }) {
   const context = useContext(PageNavigationContext);
   const navigation = context || fallback;
   const { user, userData } = useAuth();
+  const { settings } = useSettings();
+  const restricted = gamePagesDisabled(settings);
   if (!navigation || navigation.hideChrome) return null;
   return (
     <nav className="bp-navigation" aria-label="Big Picture pages">
       <div className="bp-navigation-tabs">
-        {pageLinks.map(([id, label, Icon]) => (
+        {availablePageLinks(restricted).map(([id, label, Icon]) => (
           <button
             type="button"
             key={id}
@@ -54,15 +67,17 @@ export function PageNavigation({ focus = () => ({}), fallback }) {
         ))}
       </div>
       <div className="bp-navigation-tools">
-        <button
-          type="button"
-          {...focus("page-search")}
-          className="bp-action"
-          aria-label="Search games"
-          onClick={navigation.search}
-        >
-          <Search />
-        </button>
+        {!restricted && (
+          <button
+            type="button"
+            {...focus("page-search")}
+            className="bp-action"
+            aria-label="Search games"
+            onClick={navigation.search}
+          >
+            <Search />
+          </button>
+        )}
         <button
           type="button"
           {...focus("page-profile")}
@@ -92,6 +107,7 @@ export function PageNavigation({ focus = () => ({}), fallback }) {
 export function PageFooter({ fallback }) {
   const context = useContext(PageNavigationContext);
   const navigation = context || fallback;
+  const { settings } = useSettings();
   const buttons = navigation?.buttons;
   if (!buttons || navigation.hideChrome) return null;
   return (
@@ -105,9 +121,11 @@ export function PageFooter({ fallback }) {
       <span>
         <kbd>{buttons.cancel}</kbd>Back
       </span>
-      <span>
-        <kbd>{buttons.space}</kbd>Search
-      </span>
+      {!gamePagesDisabled(settings) && (
+        <span>
+          <kbd>{buttons.space}</kbd>Search
+        </span>
+      )}
       <span>
         <kbd>{buttons.menu}</kbd>Menu
       </span>
