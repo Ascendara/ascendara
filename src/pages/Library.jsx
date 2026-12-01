@@ -110,7 +110,7 @@ import { toast } from "sonner";
 import { useLocation, useNavigate } from "react-router-dom";
 import steamService from "@/services/games/gameInfoService";
 import { useSettings } from "@/context/SettingsContext";
-import { blockGamePageNavigation } from "@/lib/gamePageAccess";
+import { blockGamePageNavigation, gamePagesDisabled } from "@/lib/gamePageAccess";
 import { visibleCategories } from "@/lib/matureContent";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -137,6 +137,7 @@ import DeferredLibraryCard from "@/components/DeferredLibraryCard";
 import { useStoreLibrary } from "@/hooks/useStoreLibrary";
 import { storeGameKey, storeLibraryEntries, storeNames } from "@/lib/storeLibrary";
 import LibraryBackupsDialog from "@/components/LibraryBackupsDialog";
+import AddDownloadDialog from "@/components/AddDownloadDialog";
 import NewFolderDialog from "@/components/NewFolderDialog";
 import LibraryPagesDialog from "@/components/LibraryPagesDialog";
 import MoveToFolderDialog from "@/components/MoveToFolderDialog";
@@ -330,6 +331,7 @@ const Library = () => {
     };
   }, []);
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
+  const [isAddDownloadOpen, setIsAddDownloadOpen] = useState(false);
   const [isLibraryPagesOpen, setIsLibraryPagesOpen] = useState(false);
   const [gameToMove, setGameToMove] = useState(null);
   const [error, setError] = useState(null);
@@ -2069,6 +2071,24 @@ const Library = () => {
                   </span>
                 </span>
               </DropdownMenuItem>
+              {!gamePagesDisabled(settings) && (
+                <DropdownMenuItem
+                  className="gap-3 rounded-md px-2 py-2"
+                  onSelect={() => setIsAddDownloadOpen(true)}
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                    <Download className="h-4 w-4" />
+                  </span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-sm font-medium">
+                      {t("library.addDownload.title")}
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {t("library.addDownload.menuItemDesc")}
+                    </span>
+                  </span>
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 className="gap-3 rounded-md px-2 py-2"
                 onSelect={() => setIsNewFolderOpen(true)}
@@ -2384,6 +2404,7 @@ const Library = () => {
           onOpenChange={setIsNewFolderOpen}
           onCreate={handleCreateFolder}
         />
+        <AddDownloadDialog open={isAddDownloadOpen} onOpenChange={setIsAddDownloadOpen} />
         <LibraryPagesDialog
           open={isLibraryPagesOpen}
           onOpenChange={setIsLibraryPagesOpen}

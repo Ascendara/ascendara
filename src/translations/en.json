@@ -2898,6 +2898,17 @@
     "zoomOut": "Zoom out"
   },
   "library": {
+    "addDownload": {
+      "continue": "Continue",
+      "description": "Paste a magnet, torrent or download link for a game that isn't in your sources. Links straight to a file start downloading right away.",
+      "invalidLink": "Enter a magnet, torrent or web link.",
+      "linkPlaceholder": "Magnet or download link",
+      "menuItemDesc": "From a magnet or link",
+      "namePlaceholder": "Game name",
+      "nameRequired": "Enter the game's name.",
+      "source": "Added link",
+      "title": "Add download"
+    },
     "addFavorite": "Add to Favorites",
     "addGame": {
       "compactTitle": "Add Game",
