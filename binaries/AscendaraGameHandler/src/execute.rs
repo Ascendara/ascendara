@@ -159,6 +159,8 @@ fn spawn_windows(exe_path: &str, launch_cmd: Option<&str>) -> std::io::Result<Ga
     use std::os::windows::process::CommandExt;
     let lower = exe_path.to_lowercase();
     let is_script = lower.ends_with(".bat") || lower.ends_with(".cmd");
+    // Inheriting the handler's stdout/stderr would hand the game Ascendara's
+    // pipe, so a game logging on shutdown can block and hang while closing
     let child = if launch_cmd.is_some() || is_script {
         // Same command line Python's subprocess builds for shell=True
         let line = launch_cmd.unwrap_or(exe_path);
@@ -169,9 +171,11 @@ fn spawn_windows(exe_path: &str, launch_cmd: Option<&str>) -> std::io::Result<Ga
             .raw_arg(format!("/c \"{line}\""))
             .creation_flags(win::CREATE_NO_WINDOW)
             .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()?
     } else {
-        Command::new(exe_path).stdin(Stdio::null()).spawn()?
+        Command::new(exe_path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?
     };
     Ok(GameProcess::Child(child))
 }
@@ -284,7 +288,7 @@ fn launch_trainer(trainer_path: &str, trainer_dir: &str, runner: Option<&RunnerC
             }
         }
     } else {
-        match Command::new(trainer_path).stdin(Stdio::null()).spawn() {
+        match Command::new(trainer_path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
             Ok(child) => Some(GameProcess::Child(child)),
             #[cfg(windows)]
             Err(e) if e.raw_os_error() == Some(win::ERROR_ELEVATION_REQUIRED) => {
