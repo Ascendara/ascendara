@@ -82,8 +82,7 @@ function publishActivity(force = false) {
       const session = [...playingSessions.values()].at(-1);
       const activity = session
         ? {
-            details: "Playing a Game",
-            state: session.name,
+            details: session.name,
             startTimestamp: session.startedAt,
             largeImageKey: "ascendara",
             largeImageText: "Ascendara",
@@ -103,11 +102,29 @@ function publishActivity(force = false) {
       if (!forced && key === lastSentKey) return;
       lastSentKey = key;
       lastSentAt = Date.now();
-      return client.setActivity(activity);
+      return session ? sendPlayingActivity(client, activity) : client.setActivity(activity);
     })
     .catch(error => {
       console.warn("Failed to update Discord RPC activity:", error);
     });
+}
+
+// discord-rpc drops fields it doesn't know, so this is sent raw to add
+// status_display_type 2, which shows the game (details) in "Playing ..."
+// instead of the app name.
+function sendPlayingActivity(client, activity) {
+  return client.request("SET_ACTIVITY", {
+    pid: process.pid,
+    activity: {
+      details: activity.details,
+      state: activity.state,
+      timestamps: { start: activity.startTimestamp.getTime() },
+      assets: { large_image: activity.largeImageKey, large_text: activity.largeImageText },
+      buttons: activity.buttons,
+      status_display_type: 2,
+      instance: false,
+    },
+  });
 }
 
 /**
