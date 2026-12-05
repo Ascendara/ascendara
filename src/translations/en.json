@@ -6123,8 +6123,18 @@
         "windowsGamesReady": "Ready"
       },
       "migrate": {
+        "checkAgain": "Check again",
+        "checking": "Looking on this PC...",
+        "found": "Found on this PC",
+        "foundBadge": "Found",
+        "laterHint": "You can import from these launchers anytime in Settings.",
+        "moved": "Moved over to Ascendara",
+        "movedBadge": "Done",
+        "notFound": "Not found on this PC",
+        "nothingToImport": "Installed, but nothing to bring over",
+        "running": "Close {{name}} to bring your stuff over",
         "skip": "Skip, I'm not moving anything over",
-        "subtitle": "We found another game launcher on this PC. Bring your games and playtime over so you can pick up where you left off.",
+        "subtitle": "Bring your games, playtime and sources over from the launcher you used before, so you can pick up right where you left off.",
         "title": "Coming from another launcher?"
       },
       "personalize": {
