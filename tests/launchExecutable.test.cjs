@@ -139,3 +139,33 @@ test("retries a report the API could not take", async () => {
     undefined
   );
 });
+
+test("goes back to the detected executable when the pick crashed here", async () => {
+  const dir = gameFolder(["BlackOps3.exe", "boiii.exe"]);
+  const { recommendedExecutable } = load({ 7: { executable: "boiii.exe" } });
+  const info = {
+    gameID: "7",
+    executable: path.join(dir, "boiii.exe"),
+    detectedExecutable: path.join(dir, "BlackOps3.exe"),
+    launchOutcomes: { "boiii.exe": "fail" },
+  };
+  assert.deepEqual(await recommendedExecutable(info, dir), {
+    executable: path.join(dir, "BlackOps3.exe"),
+    source: "detected",
+  });
+  // Once back, the failed pick is not used again
+  info.executable = path.join(dir, "BlackOps3.exe");
+  assert.equal(await recommendedExecutable(info, dir), null);
+});
+
+test("stays put when both the pick and the detected executable crashed", async () => {
+  const dir = gameFolder(["BlackOps3.exe", "boiii.exe"]);
+  const { recommendedExecutable } = load({ 7: { executable: "boiii.exe" } });
+  const info = {
+    gameID: "7",
+    executable: path.join(dir, "boiii.exe"),
+    detectedExecutable: path.join(dir, "BlackOps3.exe"),
+    launchOutcomes: { "boiii.exe": "fail", "blackops3.exe": "fail" },
+  };
+  assert.equal(await recommendedExecutable(info, dir), null);
+});

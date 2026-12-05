@@ -52,14 +52,26 @@ async function loadRecommendations() {
   return pending;
 }
 
+async function isFileIn(gameDirectory, file) {
+  if (!relativeExecutable(gameDirectory, file)) return false;
+  try {
+    return (await fs.promises.stat(file)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The recommended launch file for an installed catalog game, as
- * { executable (absolute), source }, or null to keep the current one.
+ * The launch file an installed catalog game should use instead of its current
+ * one, as { executable (absolute), source }, or null to keep the current one.
+ * A recommendation that closed within seconds on this PC is never used again,
+ * and the executable detected at install is restored in its place.
  */
 async function recommendedExecutable(gameInfo, gameDirectory) {
   if (!gameInfo?.gameID || gameInfo.executableUserSet) return null;
   const current = relativeExecutable(gameDirectory, gameInfo.executable);
-  if (current && gameInfo.launchOutcomes?.[current.toLowerCase()] === "ok") return null;
+  const outcomes = gameInfo.launchOutcomes || {};
+  if (current && outcomes[current.toLowerCase()] === "ok") return null;
 
   let picks;
   try {
@@ -71,15 +83,23 @@ async function recommendedExecutable(gameInfo, gameDirectory) {
   const pick = picks?.[String(gameInfo.gameID)];
   if (!pick || typeof pick.executable !== "string" || !LAUNCH_FILE.test(pick.executable))
     return null;
-  if (current && current.toLowerCase() === pick.executable.toLowerCase()) return null;
+  const pickKey = pick.executable.toLowerCase();
+
+  if (outcomes[pickKey] === "fail") {
+    // Back to the detected executable, unless that one failed here too
+    if (current?.toLowerCase() !== pickKey) return null;
+    const detected = gameInfo.detectedExecutable;
+    const detectedPath = detected && path.resolve(gameDirectory, detected);
+    const detectedKey = relativeExecutable(gameDirectory, detectedPath)?.toLowerCase();
+    if (!detectedKey || detectedKey === pickKey || outcomes[detectedKey] === "fail")
+      return null;
+    if (!(await isFileIn(gameDirectory, detectedPath))) return null;
+    return { executable: detectedPath, source: "detected" };
+  }
+  if (current?.toLowerCase() === pickKey) return null;
 
   const candidate = path.resolve(gameDirectory, ...pick.executable.split("/"));
-  if (!relativeExecutable(gameDirectory, candidate)) return null;
-  try {
-    if (!(await fs.promises.stat(candidate)).isFile()) return null;
-  } catch {
-    return null; // Not in this release
-  }
+  if (!(await isFileIn(gameDirectory, candidate))) return null; // Not in this release
   return { executable: candidate, source: pick.source };
 }
 

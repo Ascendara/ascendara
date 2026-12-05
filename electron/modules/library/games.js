@@ -647,6 +647,10 @@ function registerGameHandlers() {
               console.log(
                 `[Games] Using ${recommended.source} executable for ${game}: ${recommended.executable}`
               );
+              // Kept to fall back on if the recommendation fails on this PC
+              if (!gameInfo.detectedExecutable && recommended.source !== "detected") {
+                gameInfo.detectedExecutable = gameInfo.executable;
+              }
               gameInfo.executable = recommended.executable;
               gameInfo.executableSource = recommended.source;
               try {
