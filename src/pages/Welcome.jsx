@@ -84,6 +84,7 @@ import { useHydraImport } from "@/hooks/useHydraImport";
 import HydraImportPanel from "@/components/HydraImportPanel";
 import { usePlayniteImport } from "@/hooks/usePlayniteImport";
 import PlayniteImportPanel from "@/components/PlayniteImportPanel";
+import LauncherLogo from "@/components/LauncherLogo";
 import {
   DownloadFolderCheckProgress,
   DownloadFolderCheckResult,
@@ -532,22 +533,27 @@ const Welcome = ({ welcomeData, onComplete }) => {
   const storeLibrary = useStoreLibrary();
   const hydra = useHydraImport();
   const playnite = usePlayniteImport();
-  // Launchers found on this PC with something to bring over
-  const migrationSources = [
+  // Launchers Ascendara can import from; Playnite only runs on Windows
+  const launcherSources = [
     {
       id: "hydra",
       state: hydra,
       panel: <HydraImportPanel hydra={hydra} />,
     },
-    {
-      id: "playnite",
-      state: playnite,
-      panel: <PlayniteImportPanel playnite={playnite} />,
-    },
-  ].filter(source => source.state.hasData || source.state.data?.running);
-  // Once asked, the step stays put even if a recheck comes back empty
-  const [showMigrateStep, setShowMigrateStep] = useState(false);
-  if (!showMigrateStep && migrationSources.length > 0) setShowMigrateStep(true);
+    ...(isOnWindows
+      ? [
+          {
+            id: "playnite",
+            state: playnite,
+            panel: <PlayniteImportPanel playnite={playnite} />,
+          },
+        ]
+      : []),
+  ];
+  // The ones found on this PC with something to bring over
+  const migrationSources = launcherSources.filter(
+    source => source.state.hasData || source.state.data?.running
+  );
   const migrating = migrationSources.some(source => source.state.importing);
   const migrationPending = migrationSources.some(
     source => source.state.canImport && !source.state.result
@@ -590,13 +596,12 @@ const Welcome = ({ welcomeData, onComplete }) => {
       ...(isOnWindows
         ? ["protectDirectories", "verifyDirectory", "dependencies"]
         : ["linuxDeps"]),
-      // Only asked when another launcher has something to bring over
-      ...(showMigrateStep ? ["migrate"] : []),
+      "migrate",
       "personalize",
       "extras",
       "finish",
     ],
-    [isOnWindows, showMigrateStep]
+    [isOnWindows]
   );
   const setupIndex = setupSteps.indexOf(step);
   const compatibilityReady =
@@ -2145,15 +2150,23 @@ const Welcome = ({ welcomeData, onComplete }) => {
                   title={t("welcome.setup.migrate.title")}
                   subtitle={t("welcome.setup.migrate.subtitle")}
                   footer={
-                    migrated ? (
-                      <Button
-                        size="lg"
-                        onClick={handleNext}
-                        className={primaryButtonClass}
-                      >
-                        {t("welcome.continue")}
-                        <ArrowRight className="ml-2 h-5 w-5" />
-                      </Button>
+                    migrated || migrationSources.length === 0 ? (
+                      <>
+                        <Button
+                          size="lg"
+                          onClick={handleNext}
+                          disabled={migrating}
+                          className={primaryButtonClass}
+                        >
+                          {t("welcome.continue")}
+                          <ArrowRight className="ml-2 h-5 w-5" />
+                        </Button>
+                        {!migrated && (
+                          <p className="text-xs text-muted-foreground">
+                            {t("welcome.setup.migrate.laterHint")}
+                          </p>
+                        )}
+                      </>
                     ) : (
                       <>
                         {(migrationPending || migrating) && (
@@ -2185,15 +2198,75 @@ const Welcome = ({ welcomeData, onComplete }) => {
                     )
                   }
                 >
-                  <div className="space-y-5">
-                    {migrationSources.map(source => (
-                      <div key={source.id} className="space-y-2">
-                        <p className="text-left text-sm font-semibold text-muted-foreground">
-                          {t(`library.launcherImport.launchers.${source.id}`)}
-                        </p>
-                        {source.panel}
-                      </div>
-                    ))}
+                  <div className="max-h-[52vh] space-y-3 overflow-y-auto px-0.5 py-0.5">
+                    {launcherSources.map(({ id, state, panel }) => {
+                      const { data, checking, hasData, result, importing, detect } =
+                        state;
+                      const name = t(`library.launcherImport.launchers.${id}`);
+                      const found = hasData || data?.running;
+                      const status =
+                        !data || (checking && !found)
+                          ? t("welcome.setup.migrate.checking")
+                          : result
+                            ? t("welcome.setup.migrate.moved")
+                            : data.running
+                              ? t("welcome.setup.migrate.running", { name })
+                              : hasData
+                                ? t("welcome.setup.migrate.found")
+                                : data.found
+                                  ? t("welcome.setup.migrate.nothingToImport")
+                                  : t("welcome.setup.migrate.notFound");
+                      return (
+                        <div
+                          key={id}
+                          className={`rounded-2xl border p-4 text-left transition-colors ${
+                            found
+                              ? "border-primary/30 bg-card/50"
+                              : "border-border/60 bg-card/20"
+                          }`}
+                        >
+                          <div className="flex items-center gap-4">
+                            <LauncherLogo
+                              launcher={id}
+                              className={`h-12 w-12 shrink-0 rounded-xl object-contain transition ${
+                                found ? "" : "opacity-50 grayscale"
+                              }`}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold">{name}</p>
+                              <p className="text-sm text-muted-foreground">{status}</p>
+                            </div>
+                            {result ? (
+                              <span className="flex items-center gap-1.5 rounded-full bg-green-500/10 px-3 py-1 text-xs font-semibold text-green-600 dark:text-green-400">
+                                <CircleCheck className="h-3.5 w-3.5" />
+                                {t("welcome.setup.migrate.movedBadge")}
+                              </span>
+                            ) : hasData && !data?.running ? (
+                              <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
+                                {t("welcome.setup.migrate.foundBadge")}
+                              </span>
+                            ) : (
+                              data &&
+                              !found && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={detect}
+                                  disabled={checking || importing}
+                                  className="shrink-0 text-muted-foreground hover:text-primary"
+                                >
+                                  <RefreshCw
+                                    className={`mr-2 h-4 w-4 ${checking ? "animate-spin" : ""}`}
+                                  />
+                                  {t("welcome.setup.migrate.checkAgain")}
+                                </Button>
+                              )
+                            )}
+                          </div>
+                          {found && <div className="mt-4">{panel}</div>}
+                        </div>
+                      );
+                    })}
                   </div>
                 </SetupStep>
               )}
