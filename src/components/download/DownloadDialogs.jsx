@@ -309,6 +309,7 @@ export function QueueDialog({
   open,
   onOpenChange,
   isAuthenticated,
+  behindPaused = false,
   onCancel,
   onAddToQueue,
   onStartNow,
@@ -319,10 +320,14 @@ export function QueueDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle className="text-2xl font-bold text-foreground">
-            {t("download.queue.title", "Download in Progress")}
+            {behindPaused
+              ? t("download.queue.pausedTitle")
+              : t("download.queue.title", "Download in Progress")}
           </AlertDialogTitle>
           <AlertDialogDescription className="space-y-4 text-muted-foreground">
-            {isAuthenticated
+            {behindPaused
+              ? t("download.queue.pausedDescription")
+              : isAuthenticated
               ? t(
                   "download.queue.description",
                   "Another download is currently in progress. Would you like to add this game to the queue or start it now?"
@@ -340,7 +345,7 @@ export function QueueDialog({
           <Button variant="outline" className="text-primary" onClick={onAddToQueue}>
             {t("download.queue.addToQueue", "Add to Queue")}
           </Button>
-          {isAuthenticated && (
+          {(isAuthenticated || behindPaused) && (
             <Button className="text-secondary" onClick={onStartNow}>
               {t("download.queue.startNow", "Start Now")}
             </Button>

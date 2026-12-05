@@ -50,6 +50,7 @@ import { cacheDownloadData } from "@/services/downloads/retryGameDownloadService
 import {
   addToQueue,
   hasActiveDownloads,
+  hasPausedDownloads,
   getDownloadQueue,
 } from "@/services/downloads/downloadQueueService";
 import pendingLibrarySwapService from "@/services/downloads/pendingLibrarySwapService";
@@ -406,6 +407,8 @@ function PublicDownloadPage() {
   const [lastProcessedUrl, setLastProcessedUrl] = useState(null);
   const [showUpdatePrompt, setShowUpdatePrompt] = useState(false);
   const [showQueuePrompt, setShowQueuePrompt] = useState(false);
+  // The prompt is for a paused download, which doesn't block starting now
+  const [queueBehindPaused, setQueueBehindPaused] = useState(false);
   const [pendingDownloadData, setPendingDownloadData] = useState(null);
   const [steamData, setSteamData] = useState(initialPrepared?.steamData ?? null);
   // Apple Silicon: how this game runs through Highball, and whether to warn first
@@ -1101,12 +1104,23 @@ function PublicDownloadPage() {
     // Check if there's an active download
     const hasActive = await hasActiveDownloads();
     console.log("[DL] hasActive:", hasActive, "isAuthenticated:", isAuthenticated);
+    // With only a paused download, offer to queue behind it while there's room
+    const behindPaused =
+      !hasActive &&
+      !forceStart &&
+      (isAuthenticated || getDownloadQueue().length < 1) &&
+      (await hasPausedDownloads());
 
     const cloudTorrentRequest =
       shouldUseCloudTorrent && isMagnetLink(resolvedTorrentLink);
     const cloudHostRequest =
       routeThroughDebrid && downloadDebridProvider.hostDownloadMode === "cloud";
-    if (hasActive && !forceStart && !isTorrentRequest && !cloudHostRequest) {
+    if (
+      (hasActive || behindPaused) &&
+      !forceStart &&
+      !isTorrentRequest &&
+      !cloudHostRequest
+    ) {
       const isVrGame = gameData.category?.includes("Virtual Reality");
       // Queue the host's page link rather than a file link, which can expire
       // while it waits. The downloader opens the page when its turn comes.
@@ -1141,6 +1155,7 @@ function PublicDownloadPage() {
         dir: dir,
       };
 
+      setQueueBehindPaused(behindPaused);
       // Non-Ascend users can queue 1 download max
       if (!isAuthenticated) {
         const currentQueue = getDownloadQueue();
@@ -1194,7 +1209,10 @@ function PublicDownloadPage() {
     };
 
     const queueLocalTorrentIfBusy = async torrentLink => {
-      if (forceStart || !(await hasActiveDownloads())) return false;
+      if (forceStart) return false;
+      const busy = await hasActiveDownloads();
+      if (!busy && !behindPaused) return false;
+      setQueueBehindPaused(!busy);
 
       const downloadData = createLocalTorrentQueueData({
         torrentLink,
@@ -2439,6 +2457,7 @@ function PublicDownloadPage() {
         open={showQueuePrompt}
         onOpenChange={setShowQueuePrompt}
         isAuthenticated={isAuthenticated}
+        behindPaused={queueBehindPaused}
         onCancel={() => {
           setShowQueuePrompt(false);
           setPendingDownloadData(null);

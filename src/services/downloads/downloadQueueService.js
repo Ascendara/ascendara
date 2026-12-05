@@ -109,6 +109,56 @@ export const hasActiveDownloads = async () => {
   }
 };
 
+// Paused downloads don't hold the download slot, but a new download should
+// still offer to wait behind them
+export const hasPausedDownloads = async () => {
+  try {
+    const games = await window.electron.getGames();
+    return games.some(
+      ({ downloadingData }) => downloadingData?.stopped && !downloadingData.error
+    );
+  } catch (error) {
+    console.error("Error checking paused downloads:", error);
+    return false;
+  }
+};
+
+// A paused download waiting in the queue: it resumes when its turn comes
+export const queueResume = game =>
+  addToQueue({
+    resume: true,
+    gameName: game.game,
+    imgID: game.imgID || null,
+    size: game.size || "",
+    version: game.version || "",
+  });
+
+// Drop a game's queued resume, once it was resumed or removed some other way
+export const removeQueuedResume = gameName => {
+  const queue = getDownloadQueue();
+  const kept = queue.filter(item => !(item.resume && item.gameName === gameName));
+  if (kept.length !== queue.length) saveDownloadQueue(kept);
+  return kept;
+};
+
+// Wait for a started download to show up in the games list before dropping it
+// from the queue, so the Downloads page doesn't flash empty
+const waitForDownloadToAppear = async (gameName, id, maxAttempts = 10) => {
+  for (let i = 0; i < maxAttempts; i++) {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const games = await window.electron.getGames();
+    const found = games.some(
+      g =>
+        g.game === gameName &&
+        g.downloadingData &&
+        !g.downloadingData.stopped &&
+        (g.downloadingData.downloading || g.downloadingData.extracting)
+    );
+    if (found) break;
+  }
+  removeFromQueue(id);
+};
+
 // Lock to prevent concurrent processNextInQueue calls from starting the same download twice
 let _processingQueue = false;
 
@@ -136,6 +186,26 @@ const _processNextInQueueInternal = async () => {
   const hasActive = await hasActiveDownloads();
   if (hasActive) {
     return null; // Wait for current download to finish
+  }
+
+  if (nextItem.resume) {
+    try {
+      const games = await window.electron.getGames();
+      const paused = games.find(game => game.game === nextItem.gameName);
+      // Resumed by hand or removed since it was queued
+      if (!paused?.downloadingData?.stopped) {
+        removeFromQueue(nextItem.id);
+        return null;
+      }
+      const result = await window.electron.resumeDownload(nextItem.gameName);
+      if (!result?.success) throw new Error(result?.error || "Could not resume");
+      await waitForDownloadToAppear(nextItem.gameName, nextItem.id);
+      return nextItem;
+    } catch (error) {
+      console.error("Error resuming queued download:", error);
+      removeFromQueue(nextItem.id);
+      return null;
+    }
   }
 
   // Start the download
@@ -202,30 +272,9 @@ const _processNextInQueueInternal = async () => {
       }
     }
 
-    // Wait for the download to appear in the games list before removing from queue
-    // This prevents the empty page flash
-    const waitForDownloadToAppear = async (maxAttempts = 10) => {
-      for (let i = 0; i < maxAttempts; i++) {
-        await new Promise(resolve => setTimeout(resolve, 500));
-        const games = await window.electron.getGames();
-        const found = games.some(
-          g =>
-            g.game === (result?.game || nextItem.gameName) &&
-            g.downloadingData &&
-            (g.downloadingData.downloading || g.downloadingData.extracting)
-        );
-        if (found) {
-          removeFromQueue(nextItem.id);
-          return;
-        }
-      }
-      // Fallback: remove anyway after max attempts
-      removeFromQueue(nextItem.id);
-    };
-
     // Hold the queue lock until then, so a poll in the meantime cannot start
     // the same item a second time.
-    await waitForDownloadToAppear();
+    await waitForDownloadToAppear(result?.game || nextItem.gameName, nextItem.id);
 
     return nextItem;
   } catch (error) {

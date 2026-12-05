@@ -1988,6 +1988,8 @@
       "addToQueue": "Add to Queue",
       "description": "Another download is currently in progress. Would you like to add this game to the queue or start it now?",
       "descriptionFree": "Another download is currently in progress. You can queue 1 download to start automatically when the current one finishes.",
+      "pausedDescription": "You have a paused download. Add this game to the queue to start it after your other downloads finish, or start it now.",
+      "pausedTitle": "Download Paused",
       "startNow": "Start Now",
       "title": "Download in Progress",
       "downloadInProgress": "Download in progress",
@@ -2218,6 +2220,7 @@
     }
   },
   "downloads": {
+    "addToQueue": "Add to queue",
     "actionRequired": "Action Required",
     "actions": {
       "deleteFilesOption": "Delete downloaded files",
@@ -2412,6 +2415,7 @@
     "resumeError": "Failed to Resume Download",
     "resumeErrorDescription": "Could not resume the download. The download link may have expired or the cached data is missing.",
     "resumeSuccess": "Download Resumed",
+    "resumesInQueue": "Paused, resumes in turn",
     "resuming": "Resuming Download",
     "resumingDescription": "Restarting the download process...",
     "retryDataNotAvailable": "Retry data not available. The download will be deleted and you will have to manually restart the download.",

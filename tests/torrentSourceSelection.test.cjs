@@ -189,7 +189,7 @@ test("Download auto-selection and cloud UI use link-level torrent capability", (
   );
   assert.match(
     downloadPage,
-    /if \(hasActive && !forceStart && !isTorrentRequest && !cloudHostRequest\)/,
+    /if \(\s*\(hasActive \|\| behindPaused\) &&\s*!forceStart &&\s*!isTorrentRequest &&\s*!cloudHostRequest\s*\)/,
     "torrent requests must bypass the generic queue branch and enter torrent lifecycle policy"
   );
   assert.match(

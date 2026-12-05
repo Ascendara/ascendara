@@ -64,13 +64,16 @@ import {
   HardDrive,
   FileDown,
   Gamepad2,
+  ListPlus,
 } from "lucide-react";
 import { useSettings } from "@/context/SettingsContext";
 import {
   processNextInQueue,
   getDownloadQueue,
   getQueueBlockReason,
+  queueResume,
   removeFromQueue,
+  removeQueuedResume,
   reorderQueue,
 } from "@/services/downloads/downloadQueueService";
 import { TORRENT_DISABLED_CODE } from "@/services/downloads/torrentLink";
@@ -1058,6 +1061,7 @@ const Downloads = () => {
   const executeKillDownload = async (game, deleteFiles = true) => {
     console.log("Executing kill download for:", game, "deleteFiles:", deleteFiles);
     setStoppingDownloads(prev => new Set([...prev, game.game]));
+    setQueuedDownloads(removeQueuedResume(game.game));
     try {
       const result = await window.electron.stopDownload(game.game, deleteFiles, true);
       console.log("Kill download result:", result);
@@ -1118,7 +1122,19 @@ const Downloads = () => {
     await executeResumeDownload(game);
   };
 
+  // A paused download waits in the queue instead of running alongside the others
+  const handleQueueResume = game => {
+    if (!isAuthenticated && getDownloadQueue().length >= 1) {
+      toast.error(t("download.toast.downloadQueueLimit"));
+      return;
+    }
+    queueResume(game);
+    setQueuedDownloads(getDownloadQueue());
+    toast.success(t("download.toast.downloadQueued"));
+  };
+
   const executeResumeDownload = async game => {
+    setQueuedDownloads(removeQueuedResume(game.game));
     setResumingDownloads(prev => new Set([...prev, game.game]));
     try {
       const result = await window.electron.resumeDownload(game.game);
@@ -1209,6 +1225,21 @@ const Downloads = () => {
   const shownSpeed = formatSpeed(currentSpeed);
   const shownPeak = formatSpeed(peakSpeed);
   const queueStartsNext = downloadingGames.length === 0;
+  // Paused games can join the queue while another download is busy
+  const queuedResumes = new Set(
+    queuedDownloads.filter(item => item.resume).map(item => item.gameName)
+  );
+  const isBusy = ({ downloadingData: data }) =>
+    Boolean(
+      data &&
+        (data.downloading || data.extracting || data.updating || data.verifying) &&
+        !isDownloadHalted(data)
+    );
+  const canQueueResume = game =>
+    Boolean(game.downloadingData?.stopped) &&
+    !game.downloadingData.error &&
+    !queuedResumes.has(game.game) &&
+    downloadingGames.some(other => other.game !== game.game && isBusy(other));
 
   // When the last download is gone the panel animates out before the idle screen.
   const nothingLeft = downloadingGames.length === 0 && queuedDownloads.length === 0;
@@ -1444,6 +1475,9 @@ const Downloads = () => {
                     onPause={() => handlePauseDownload(game)}
                     onKill={deleteFiles => executeKillDownload(game, deleteFiles)}
                     onResume={() => handleResumeDownload(game)}
+                    onQueue={
+                      canQueueResume(game) ? () => handleQueueResume(game) : undefined
+                    }
                     onRetry={() => handleRetryDownload(game)}
                     onOpenFolder={() => handleOpenFolder(game)}
                     isStopping={stoppingDownloads.has(game.game)}
@@ -1527,7 +1561,9 @@ const Downloads = () => {
                             ? t("download.toast.torrentDisabled")
                             : startsNext
                               ? t("downloads.startingSoon", "Starting soon...")
-                              : t("downloads.waitingInQueue", "Waiting in queue")}
+                              : item.resume
+                                ? t("downloads.resumesInQueue")
+                                : t("downloads.waitingInQueue", "Waiting in queue")}
                         </span>
                         <IconAction
                           label={t("downloads.removeFromQueue", "Remove from queue")}
@@ -1558,6 +1594,7 @@ const DownloadCard = ({
   onPause,
   onKill,
   onResume,
+  onQueue,
   onRetry,
   onOpenFolder,
   isStopping,
@@ -2220,6 +2257,14 @@ const DownloadCard = ({
                   icon={RefreshCcw}
                   onClick={handleRetryExtraction}
                   disabled={isSubmittingRecovery}
+                />
+              )}
+              {isStopped && onQueue && (
+                <IconAction
+                  label={t("downloads.addToQueue")}
+                  icon={ListPlus}
+                  onClick={onQueue}
+                  disabled={isResuming || isStopping}
                 />
               )}
               {isStopped ? (
