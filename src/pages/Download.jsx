@@ -687,6 +687,7 @@ function PublicDownloadPage() {
   // Keep the whereToDownload ref in sync with the latest function
   useEffect(() => {
     whereToDownloadRef.current = whereToDownload;
+    shownGameRef.current = downloadGameData;
   });
 
   // Track if autoStart has been processed
@@ -816,6 +817,12 @@ function PublicDownloadPage() {
 
   // Keep browser handoffs connected to the latest download options.
   const whereToDownloadRef = useRef(whereToDownload);
+  // The game on screen, and the game a Magic Link page was opened for: the file
+  // link comes back later, possibly after another game was opened
+  const shownGameRef = useRef(null);
+  const magicLinkGameRef = useRef(null);
+  const pendingHandoff = useRef(null);
+  const [handoffUrl, setHandoffUrl] = useState(null);
   const seamlessProviders = SEAMLESS_PROVIDERS;
   const VERIFIED_PROVIDERS = CENTRAL_VERIFIED_PROVIDERS;
 
@@ -1596,6 +1603,14 @@ function PublicDownloadPage() {
         const provider = VERIFIED_PROVIDERS.find(p =>
           matchesProvider(cleanUrl, p, providerPatterns)
         );
+        // Another game was opened meanwhile: go back to the one this link is for
+        const requested = magicLinkGameRef.current;
+        magicLinkGameRef.current = null;
+        if (requested && requested.game !== shownGameRef.current?.game) {
+          pendingHandoff.current = { game: requested, url: cleanUrl, provider };
+          navigate("/download", { state: { gameData: requested } });
+          return;
+        }
         if (provider) setSelectedProvider(provider);
         setInputLink(cleanUrl);
         setIsValidLink(true);
@@ -1792,6 +1807,7 @@ function PublicDownloadPage() {
     if (autoDownload) {
       // The page is handled in a hidden window; only shown if it needs the user
       setLinkStage("opening");
+      magicLinkGameRef.current = downloadGameData;
       let intercepted = false;
       try {
         const result = await window.electron.openURL(link, {
@@ -1804,7 +1820,10 @@ function PublicDownloadPage() {
         }
       } finally {
         // An intercepted link moves on to "starting", cleared once it's handed off
-        if (!intercepted) setLinkStage(null);
+        if (!intercepted) {
+          setLinkStage(null);
+          magicLinkGameRef.current = null;
+        }
       }
       return;
     }
@@ -1946,6 +1965,25 @@ function PublicDownloadPage() {
       setSelectedProvider("");
     }
   }, [downloadGameData, settings, debridHosts]);
+
+  // A Magic Link file link for a game opened again after the user moved on: once
+  // that game is back on screen, select the link's host over the default one...
+  useEffect(() => {
+    const handoff = pendingHandoff.current;
+    if (!handoff || downloadGameData?.game !== handoff.game.game) return;
+    pendingHandoff.current = null;
+    if (handoff.provider) setSelectedProvider(handoff.provider);
+    setInputLink(handoff.url);
+    setIsValidLink(true);
+    setHandoffUrl(handoff.url);
+  }, [downloadGameData]);
+
+  // ...then start it on the next render, which sees that host and link
+  useEffect(() => {
+    if (!handoffUrl) return;
+    setHandoffUrl(null);
+    void whereToDownloadRef.current(handoffUrl);
+  }, [handoffUrl]);
 
   // The hero follows the selected source for its version, badges and stats
   // while the Steam description, reviews, views and artwork stay official.
