@@ -35,7 +35,7 @@ const RecentGameCard = ({ game, onPlay }) => {
 
     const loadGameImage = async () => {
       try {
-        const imageBase64 = await window.electron.getGameImage(gameId);
+        const imageBase64 = await window.electron.getGameImage(gameId, "grid");
         if (imageBase64 && isMounted) {
           setImageData(imageDataUrlFromBase64(imageBase64));
         }

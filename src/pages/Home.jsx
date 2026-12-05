@@ -316,7 +316,7 @@ const MiniRecentCard = memo(({ game, onPlay }) => {
       // No localStorage caching - data URLs blow out the per-origin localStorage
       // quota; IPC reads from disk are fast and React state holds the result.
       try {
-        const imageBase64 = await window.electron.getGameImage(gameId);
+        const imageBase64 = await window.electron.getGameImage(gameId, "grid");
         if (imageBase64 && isMounted) {
           const dataUrl = imageDataUrlFromBase64(imageBase64);
           recentCardImageCache.set(gameId, dataUrl);
