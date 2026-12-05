@@ -120,11 +120,8 @@ const REFERRAL_SOURCES = [
   "fmhy",
   "ai",
   "other",
-  "notsay",
 ];
-const REFERRAL_LINK_SOURCES = REFERRAL_SOURCES.filter(
-  source => !["friend", "notsay"].includes(source)
-);
+const REFERRAL_LINK_SOURCES = REFERRAL_SOURCES.filter(source => source !== "friend");
 
 const LOW_SPACE_BYTES = 40 * 1024 * 1024 * 1024;
 const formatGigabytes = bytes => `${Math.floor(bytes / (1024 * 1024 * 1024))} GB`;
