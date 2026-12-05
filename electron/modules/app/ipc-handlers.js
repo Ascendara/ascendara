@@ -2169,6 +2169,8 @@ function registerMiscHandlers() {
         if (fs.existsSync(gameInfoPath)) {
           const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
           gameInfo.executable = executable;
+          // A recommended executable never replaces one the player chose
+          gameInfo.executableUserSet = true;
           fs.writeFileSync(gameInfoPath, JSON.stringify(gameInfo, null, 2));
           return true;
         }

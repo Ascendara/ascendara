@@ -27,6 +27,7 @@ const { hideWindow, showWindow } = require("../app/window");
 
 const { createGameExitMonitor } = require("./gameExitMonitor");
 const { ensureInstallSize } = require("./installSize");
+const { recommendedExecutable, reportLaunchOutcome } = require("./launchExecutable");
 const dllGuard = require("./dllGuard");
 
 const steamgrid = require("./steamgrid");
@@ -610,6 +611,8 @@ function registerGameHandlers() {
             throw new Error("Selected game directory is no longer configured");
         }
         let launchCommands = null;
+        // Where a catalog game's session outcome is recorded (see launchExecutable)
+        let launchReport = null;
         // Per-game macOS compatibility overrides (runner and Highball renderer)
         let macCompat = {};
 
@@ -636,6 +639,27 @@ function registerGameHandlers() {
           }
 
           const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
+
+          // Use the executable other players got running, if there is one
+          if (!specificExecutable) {
+            const recommended = await recommendedExecutable(gameInfo, gameDirectory);
+            if (recommended) {
+              console.log(
+                `[Games] Using ${recommended.source} executable for ${game}: ${recommended.executable}`
+              );
+              gameInfo.executable = recommended.executable;
+              gameInfo.executableSource = recommended.source;
+              try {
+                fs.writeFileSync(gameInfoPath, JSON.stringify(gameInfo, null, 2));
+              } catch (updateError) {
+                console.warn(
+                  `[Games] Could not save recommended executable:`,
+                  updateError
+                );
+              }
+            }
+          }
+          launchReport = { gameInfoPath, gameDirectory };
 
           if (!gameInfo.executable) {
             throw new Error("Executable path not found in game info");
@@ -1160,6 +1184,11 @@ function registerGameHandlers() {
             showWindow();
           }
           updateDiscordRPCToLibrary(`pc:${game}`);
+          const exit = exitMonitor.result({
+            stopped: runGame.killed || runGame.stopRequested,
+            failed: launchFailed,
+          });
+          if (launchReport) reportLaunchOutcome({ ...launchReport, executable, ...exit });
           event.sender.send("game-closed", {
             game,
             isCustom,
@@ -1168,10 +1197,7 @@ function registerGameHandlers() {
               ...(!isCustom ? { _sourceDir: path.dirname(gameDirectory) } : {}),
               executable,
             },
-            ...exitMonitor.result({
-              stopped: runGame.killed || runGame.stopRequested,
-              failed: launchFailed,
-            }),
+            ...exit,
           });
         });
 
@@ -2191,6 +2217,8 @@ function registerGameHandlers() {
           const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
           gameInfo.executable = executables[0];
           gameInfo.executables = executables;
+          // A recommended executable never replaces one the player chose
+          gameInfo.executableUserSet = true;
           fs.writeFileSync(gameInfoPath, JSON.stringify(gameInfo, null, 2));
           return true;
         }
