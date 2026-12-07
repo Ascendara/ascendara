@@ -2259,6 +2259,62 @@ function Settings() {
                     />
                   </div>
 
+                  <div id="discord-rpc-mature" className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="space-y-0.5">
+                        <Label>{t("settings.discordRPCHideMature")}</Label>
+                        <p className="text-sm text-muted-foreground">
+                          {t("settings.discordRPCHideMatureDescription")}
+                        </p>
+                      </div>
+                      <Switch
+                        checked={settings.rpcHideMature !== false}
+                        disabled={!settings.rpcEnabled}
+                        onCheckedChange={checked =>
+                          handleSettingChange("rpcHideMature", checked)
+                        }
+                      />
+                    </div>
+                    {Object.entries(settings.rpcGameVisibility || {}).some(
+                      ([, choice]) => choice
+                    ) && (
+                      <div className="space-y-1 rounded-md border border-border p-2">
+                        <p className="px-1 text-xs font-medium text-muted-foreground">
+                          {t("settings.discordRPCGameChoices")}
+                        </p>
+                        {Object.entries(settings.rpcGameVisibility)
+                          .filter(([, choice]) => choice)
+                          .sort(([a], [b]) => a.localeCompare(b))
+                          .map(([name, choice]) => (
+                            <div
+                              key={name}
+                              className="flex items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
+                            >
+                              <span className="min-w-0 flex-1 truncate">{name}</span>
+                              <span className="text-xs text-muted-foreground">
+                                {choice === "show"
+                                  ? t("settings.discordRPCShown")
+                                  : t("settings.discordRPCHidden")}
+                              </span>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6"
+                                title={t("settings.discordRPCResetGame")}
+                                onClick={() => {
+                                  const choices = { ...settings.rpcGameVisibility };
+                                  delete choices[name];
+                                  handleSettingChange("rpcGameVisibility", choices);
+                                }}
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+
                   <div id="live-ping" className="flex items-center justify-between">
                     <div className="space-y-0.5">
                       <Label>{t("settings.livePing")}</Label>

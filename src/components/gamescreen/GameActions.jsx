@@ -22,6 +22,8 @@ import {
   AlertTriangle,
   Bolt,
   ChevronDown,
+  Eye,
+  EyeOff,
   FileCheck2,
   FileSearch,
   FolderOpen,
@@ -68,6 +70,9 @@ export default function GameActions({
   onToggleTrainer,
   isFavorite,
   onToggleFavorite,
+  rpcEnabled,
+  shownOnDiscord,
+  onToggleShownOnDiscord,
   onOpenDirectory,
   onRename,
   backupEnabled,
@@ -220,6 +225,29 @@ export default function GameActions({
               <Bolt className="h-4 w-4" />
               {t("gameScreen.launchOptions")}
             </DropdownMenuItem>
+            {rpcEnabled && onToggleShownOnDiscord && (
+              <DropdownMenuItem
+                className="gap-2"
+                // Stays open so the switch visibly flips
+                onSelect={event => {
+                  event.preventDefault();
+                  onToggleShownOnDiscord();
+                }}
+              >
+                {shownOnDiscord ? (
+                  <Eye className="h-4 w-4" />
+                ) : (
+                  <EyeOff className="h-4 w-4" />
+                )}
+                {t("gameScreen.showOnDiscord")}
+                <Switch
+                  checked={shownOnDiscord}
+                  className="pointer-events-none ml-auto scale-75"
+                  tabIndex={-1}
+                  aria-hidden
+                />
+              </DropdownMenuItem>
+            )}
             {isRunning && (
               <>
                 <div className="flex items-center gap-2 px-2 py-1.5 text-sm">

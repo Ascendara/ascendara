@@ -57,6 +57,7 @@ import { forgetGameInFolders, loadFolders, saveFolders } from "@/lib/folderManag
 import { cn, sanitizeText } from "@/lib/utils";
 import { useSettings } from "@/context/SettingsContext";
 import { blockGamePageNavigation } from "@/lib/gamePageAccess";
+import { isMatureGame } from "@/lib/matureContent";
 import {
   useAudioPlayer,
   killAudioAndMiniplayer,
@@ -1504,7 +1505,7 @@ function InstalledGameScreen() {
   const navigate = useNavigate();
   const location = useLocation();
   const { gameData, libraryPage, returnToFolder } = location.state || {};
-  const { settings } = useSettings();
+  const { settings, updateSetting } = useSettings();
   const [isRepairingDlls, setIsRepairingDlls] = useState(false);
   const { isAuthenticated, user } = useAuth();
   const [game, setGame] = useState(gameData || null);
@@ -2691,6 +2692,20 @@ function InstalledGameScreen() {
     }
   };
 
+  // Discord status: a per-game choice wins over the mature-content default
+  const discordName = game?.game || game?.name;
+  const discordDefaultShown = !(settings.rpcHideMature !== false && isMatureGame(game));
+  const discordChoice = settings.rpcGameVisibility?.[discordName];
+  const shownOnDiscord = discordChoice ? discordChoice === "show" : discordDefaultShown;
+  const toggleShownOnDiscord = () => {
+    const choices = { ...settings.rpcGameVisibility };
+    delete choices[discordName];
+    const next = !shownOnDiscord;
+    // Store only choices that differ from the default, so the default can still apply
+    if (next !== discordDefaultShown) choices[discordName] = next ? "show" : "hide";
+    updateSetting("rpcGameVisibility", choices);
+  };
+
   // Format playtime
   const formatPlaytime = playTime => {
     if (playTime === undefined) return t("library.neverPlayed2");
@@ -3199,6 +3214,9 @@ function InstalledGameScreen() {
             }}
             isFavorite={isFavorite}
             onToggleFavorite={toggleFavorite}
+            rpcEnabled={settings.rpcEnabled !== false}
+            shownOnDiscord={shownOnDiscord}
+            onToggleShownOnDiscord={toggleShownOnDiscord}
             onOpenDirectory={handleOpenDirectory}
             onRename={() => setShowRenameGame(true)}
             backupEnabled={settings.ludusavi.enabled}
