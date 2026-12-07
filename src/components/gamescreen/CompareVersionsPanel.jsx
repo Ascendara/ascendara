@@ -90,7 +90,7 @@ export default function CompareVersionsPanel({ game }) {
       <div>
         <div className="flex items-center gap-2">
           <GitCompare className="h-4 w-4 text-primary" />
-          <h2 className="text-sm font-medium">{t("gameScreen.compareVersions.title")}</h2>
+          <h2 className="mb-0 text-sm font-medium">{t("gameScreen.compareVersions.title")}</h2>
         </div>
         <p className="mt-0.5 text-xs text-muted-foreground">
           {t("gameScreen.compareVersions.description")}
