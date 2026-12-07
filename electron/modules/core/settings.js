@@ -113,8 +113,6 @@ class SettingsManager {
       rpcHideMature: true,
       // Per-game Discord choice by game name: "show" or "hide"
       rpcGameVisibility: {},
-      // Clear Ascendara's own status while it sits in the tray
-      rpcHideInTray: true,
       // Live count opt-in: null until the user has been asked
       livePing: null,
       gameSource: "steamrip",
@@ -660,7 +658,7 @@ function registerSettingsHandlers() {
           destroyDiscordRPC();
         }
       }
-      if (["rpcHideMature", "rpcGameVisibility", "rpcHideInTray"].includes(key)) {
+      if (key === "rpcHideMature" || key === "rpcGameVisibility") {
         require("../app/discord-rpc").refreshDiscordRPC();
       }
       // Handle startup toggle immediately

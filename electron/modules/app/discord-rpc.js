@@ -83,8 +83,9 @@ function publishActivity(force = false) {
     .then(() => {
       if (client !== rpc || !rpcIsConnected) return;
       const session = [...playingSessions.values()].filter(isSessionShown).at(-1);
-      // In the tray with no game to show, step aside for other apps' presence
-      if (!session && appHidden && hideStatusInTray()) {
+      // Hidden to the tray counts as closed: with no game to show, clear the
+      // status so other apps' presence can show
+      if (!session && appHidden) {
         if (!forced && lastSentKey === CLEARED_KEY) return;
         lastSentKey = CLEARED_KEY;
         lastSentAt = Date.now();
@@ -117,11 +118,6 @@ function publishActivity(force = false) {
     .catch(error => {
       console.warn("Failed to update Discord RPC activity:", error);
     });
-}
-
-function hideStatusInTray() {
-  const { getSettingsManager } = require("../core/settings");
-  return getSettingsManager().getSettings().rpcHideInTray !== false;
 }
 
 // A game hidden from Discord shows the app's normal status instead. A per-game
