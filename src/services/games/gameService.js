@@ -924,21 +924,24 @@ const gameService = {
    * can switch between them. Empty unless more than one source/version carries it.
    */
   async findSourceEntries(name) {
+    const entries = await this.findListings(name);
+    return entries.length > 1 ? entries : [];
+  },
+
+  /** Every listing of this game across the sources in use, even a single one. */
+  async findListings(name) {
     const target = this.normalizeForMatch(name);
     if (!target) return [];
     const { games } = await this.getCachedData();
     if (!Array.isArray(games)) return [];
 
     const grouped = sourceEntryGroups.get(target);
-    if (grouped) return grouped.length > 1 ? grouped : [];
+    if (grouped) return grouped;
     for (const [key, entries] of sourceEntryGroups) {
-      if (titlesMatchNormalized(key, target)) {
-        return entries.length > 1 ? entries : [];
-      }
+      if (titlesMatchNormalized(key, target)) return entries;
     }
 
-    const entries = games.filter(game => titlesMatch(game.game || game.name || "", name));
-    return entries.length > 1 ? entries : [];
+    return games.filter(game => titlesMatch(game.game || game.name || "", name));
   },
 
   async getGamesByCategory(category) {
