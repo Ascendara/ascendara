@@ -1239,7 +1239,8 @@ impl Job {
             log::warn!("Could not record the installed size: {error:#}");
         }
         if !installer_pending {
-            system::run_post_download_behavior(&self.settings);
+            // Read the settings again: the person often picks this while the download runs.
+            system::run_post_download_behavior(&Settings::load());
         }
         Ok(())
     }
