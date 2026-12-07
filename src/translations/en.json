@@ -4976,6 +4976,8 @@
     "discordRPCDescription": "Show what game your playing with Ascendara in Discord.",
     "discordRPCGameChoices": "Games you chose to show or hide",
     "discordRPCHidden": "Hidden",
+    "discordRPCHideInTray": "Hide Status in System Tray",
+    "discordRPCHideInTrayDescription": "When Ascendara is closed to the system tray, clear its browsing and idle status so other apps can show theirs. Games you're playing still show.",
     "discordRPCHideMature": "Hide Mature Games on Discord",
     "discordRPCHideMatureDescription": "Games with mature or adult content won't appear in your Discord status. You can still show or hide any game from its Manage menu.",
     "discordRPCResetGame": "Use the default for this game",

@@ -25,6 +25,9 @@ let pendingPublish = null;
 let pendingForce = false;
 let lastSentKey = null;
 let lastSentAt = 0;
+// The main window is hidden to the tray
+let appHidden = false;
+const CLEARED_KEY = "cleared";
 
 const PLAYING_REFRESH_MS = 20000;
 const MIN_PUBLISH_INTERVAL_MS = 4000;
@@ -80,6 +83,13 @@ function publishActivity(force = false) {
     .then(() => {
       if (client !== rpc || !rpcIsConnected) return;
       const session = [...playingSessions.values()].filter(isSessionShown).at(-1);
+      // In the tray with no game to show, step aside for other apps' presence
+      if (!session && appHidden && hideStatusInTray()) {
+        if (!forced && lastSentKey === CLEARED_KEY) return;
+        lastSentKey = CLEARED_KEY;
+        lastSentAt = Date.now();
+        return client.clearActivity();
+      }
       const activity = session
         ? {
             details: session.name,
@@ -107,6 +117,11 @@ function publishActivity(force = false) {
     .catch(error => {
       console.warn("Failed to update Discord RPC activity:", error);
     });
+}
+
+function hideStatusInTray() {
+  const { getSettingsManager } = require("../core/settings");
+  return getSettingsManager().getSettings().rpcHideInTray !== false;
 }
 
 // A game hidden from Discord shows the app's normal status instead. A per-game
@@ -314,6 +329,16 @@ function refreshDiscordRPC() {
 }
 
 /**
+ * Track whether the main window is hidden to the tray
+ * @param {boolean} hidden
+ */
+function setAppHidden(hidden) {
+  if (appHidden === hidden) return;
+  appHidden = hidden;
+  publishActivity();
+}
+
+/**
  * Get the RPC instance
  */
 function getRPC() {
@@ -334,6 +359,7 @@ module.exports = {
   setPlayingActivity,
   setRPCState,
   refreshDiscordRPC,
+  setAppHidden,
   getRPC,
   isRPCConnected,
 };

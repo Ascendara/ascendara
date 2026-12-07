@@ -191,6 +191,7 @@ function createWindow() {
 
     if (shouldStartHidden) {
       mainWindowHidden = true;
+      require("./discord-rpc").setAppHidden(true);
       mainWindow.webContents.setBackgroundThrottling(true);
       console.log("Window kept hidden due to --hidden flag");
     } else {
@@ -338,6 +339,7 @@ function createWindow() {
     console.log("Window hidden event fired");
     // Notify renderer to set status to invisible when hiding to tray
     mainWindow.webContents.send("app-hidden");
+    require("./discord-rpc").setAppHidden(true);
     setIdle(true);
   });
 
@@ -347,6 +349,7 @@ function createWindow() {
     console.log("Window shown event fired");
     // Notify renderer to restore status when showing from tray
     mainWindow.webContents.send("app-shown");
+    require("./discord-rpc").setAppHidden(false);
   });
 
   mainWindow.on("close", () => {

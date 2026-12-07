@@ -2315,6 +2315,25 @@ function Settings() {
                     )}
                   </div>
 
+                  <div
+                    id="discord-rpc-tray"
+                    className="flex items-center justify-between"
+                  >
+                    <div className="space-y-0.5">
+                      <Label>{t("settings.discordRPCHideInTray")}</Label>
+                      <p className="text-sm text-muted-foreground">
+                        {t("settings.discordRPCHideInTrayDescription")}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={settings.rpcHideInTray !== false}
+                      disabled={!settings.rpcEnabled}
+                      onCheckedChange={checked =>
+                        handleSettingChange("rpcHideInTray", checked)
+                      }
+                    />
+                  </div>
+
                   <div id="live-ping" className="flex items-center justify-between">
                     <div className="space-y-0.5">
                       <Label>{t("settings.livePing")}</Label>
