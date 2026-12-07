@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useLanguage } from "@/context/LanguageContext";
 import HighballGameOptions from "@/components/gamescreen/HighballGameOptions";
+import CompareVersionsPanel from "@/components/gamescreen/CompareVersionsPanel";
 import {
   CloudOff,
   Edit3,
@@ -194,6 +195,8 @@ export default function GameOverviewTab({
             </DetailGroup>
           )}
         </section>
+
+        <CompareVersionsPanel game={game} />
 
         {isOnMac && /\.(exe|msi|bat)$/i.test(game?.executable || "") && (
           <HighballGameOptions
