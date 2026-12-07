@@ -268,20 +268,35 @@ impl Drop for AwakeGuard {
 pub fn run_post_download_behavior(settings: &Settings) {
     let behavior = settings.behavior_after_download();
     log::info!("Post-download behavior: {behavior}");
-    let command: Option<(&str, Vec<&str>)> = match (behavior.as_str(), cfg!(windows), cfg!(target_os = "macos")) {
-        ("lock", true, _) => Some(("rundll32.exe", vec!["user32.dll,LockWorkStation"])),
-        ("sleep", true, _) => Some(("rundll32.exe", vec!["powrprof.dll,SetSuspendState", "0,1,0"])),
-        ("shutdown", true, _) => Some((
-            "shutdown",
-            vec!["/s", "/t", "60", "/c", "Ascendara download complete - shutting down in 60 seconds"],
-        )),
-        ("lock", _, true) => Some(("pmset", vec!["displaysleepnow"])),
-        ("sleep", _, true) => Some(("pmset", vec!["sleepnow"])),
-        ("shutdown", _, true) => Some(("osascript", vec!["-e", "tell app \"System Events\" to shut down"])),
+    let Some((program, args)) = post_download_command(&behavior) else { return };
+    spawn_hidden(Command::new(program).args(args));
+}
+
+fn post_download_command(behavior: &str) -> Option<(&'static str, Vec<&'static str>)> {
+    if cfg!(windows) {
+        return match behavior {
+            "lock" => Some(("rundll32.exe", vec!["user32.dll,LockWorkStation"])),
+            "sleep" => Some(("rundll32.exe", vec!["powrprof.dll,SetSuspendState", "0,1,0"])),
+            "shutdown" => Some((
+                "shutdown.exe",
+                vec!["/s", "/t", "60", "/c", "Ascendara download complete - shutting down in 60 seconds"],
+            )),
+            _ => None,
+        };
+    }
+    if cfg!(target_os = "macos") {
+        return match behavior {
+            "lock" => Some(("pmset", vec!["displaysleepnow"])),
+            "sleep" => Some(("pmset", vec!["sleepnow"])),
+            "shutdown" => Some(("osascript", vec!["-e", "tell app \"System Events\" to shut down"])),
+            _ => None,
+        };
+    }
+    match behavior {
+        "lock" => Some(("loginctl", vec!["lock-session"])),
+        "sleep" => Some(("systemctl", vec!["suspend"])),
+        "shutdown" => Some(("systemctl", vec!["poweroff"])),
         _ => None,
-    };
-    if let Some((program, args)) = command {
-        spawn_hidden(Command::new(program).args(args));
     }
 }
 
