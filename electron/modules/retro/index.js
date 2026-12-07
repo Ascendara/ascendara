@@ -10,6 +10,7 @@ const { scan, mergeScan, emptyScanHint, normalizeTitle, pathKey } = require("./s
 const saves = require("./saves");
 const { identifyEmulator, detectFolders } = require("./detect");
 const { setPlayingActivity, updateDiscordRPCToLibrary } = require("../app/discord-rpc");
+const { isMatureGame } = require("../core/mature-content");
 const { API_URL } = require("../core/config");
 
 // Covers and game info come from LaunchBox's database, kept on the Ascendara API.
@@ -300,7 +301,7 @@ function registerRetroHandlers() {
         child.once("spawn", () => {
           started = true;
           running.set(id, { platform: game.platform, executable: profile.executable, accountedAt: Date.now() });
-          setPlayingActivity(game.title, `retro:${id}`);
+          setPlayingActivity(game.title, `retro:${id}`, { mature: isMatureGame(game) });
           game.lastPlayed = new Date().toISOString(); game.launchCount = (game.launchCount || 0) + 1;
           try { persist(); } catch (error) { emit({ error: `Game started, but session could not be saved: ${error.message}` }); }
           emit(); resolve();

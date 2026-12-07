@@ -23,6 +23,7 @@ const {
   getManagedGameDirectory,
 } = require("./gameDirectories");
 const { setPlayingActivity, updateDiscordRPCToLibrary } = require("../app/discord-rpc");
+const { isMatureGame } = require("../core/mature-content");
 const { hideWindow, showWindow } = require("../app/window");
 
 const { createGameExitMonitor } = require("./gameExitMonitor");
@@ -615,6 +616,8 @@ function registerGameHandlers() {
         let launchReport = null;
         // Per-game macOS compatibility overrides (runner and Highball renderer)
         let macCompat = {};
+        // Mature games can stay off Discord (see discord-rpc)
+        let mature = isMatureGame(installation);
 
         if (!isCustom) {
           const sanitizedGame = sanitizeGameName(game);
@@ -679,6 +682,7 @@ function registerGameHandlers() {
             renderer: gameInfo.highballRenderer,
             steamAppId: gameInfo.steamAppId,
           };
+          mature = mature || isMatureGame(gameInfo);
 
           const executableToUse = specificExecutable || gameInfo.executable;
 
@@ -1158,7 +1162,7 @@ function registerGameHandlers() {
         require("../app/protocol").markGamePlaying(game, true);
 
         runGame.once("spawn", () => {
-          setPlayingActivity(game, `pc:${game}`);
+          setPlayingActivity(game, `pc:${game}`, { mature });
           require("../app/livePing").refreshLivePing();
         });
 
@@ -2434,7 +2438,7 @@ function registerGameHandlers() {
       let hasError = false;
 
       gameProcess.once("spawn", () => {
-        setPlayingActivity(game, `pc:${game}`);
+        setPlayingActivity(game, `pc:${game}`, { mature: isMatureGame(gameData) });
       });
 
       gameProcess.on("error", async error => {

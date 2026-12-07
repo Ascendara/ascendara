@@ -109,6 +109,10 @@ class SettingsManager {
       useTorboxForTorrents: true,
       fallbackToQbittorrentOnTorboxFailure: false,
       rpcEnabled: true,
+      // Keep games with mature genres off Discord unless shown one by one
+      rpcHideMature: true,
+      // Per-game Discord choice by game name: "show" or "hide"
+      rpcGameVisibility: {},
       // Live count opt-in: null until the user has been asked
       livePing: null,
       gameSource: "steamrip",
@@ -654,6 +658,9 @@ function registerSettingsHandlers() {
           destroyDiscordRPC();
         }
       }
+      if (key === "rpcHideMature" || key === "rpcGameVisibility") {
+        require("../app/discord-rpc").refreshDiscordRPC();
+      }
       // Handle startup toggle immediately
       if (key === "openOnStartup" || key === "startMinimized") {
         applyLoginItemSettings();
@@ -669,6 +676,7 @@ function registerSettingsHandlers() {
     const success = manager.updateNestedSetting(key, field, value);
     if (success) {
       event.sender.send("settings-updated", manager.getSettings());
+      if (key === "rpcGameVisibility") require("../app/discord-rpc").refreshDiscordRPC();
     }
     return success;
   });

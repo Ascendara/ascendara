@@ -79,7 +79,7 @@ function publishActivity(force = false) {
     .catch(() => {})
     .then(() => {
       if (client !== rpc || !rpcIsConnected) return;
-      const session = [...playingSessions.values()].at(-1);
+      const session = [...playingSessions.values()].filter(isSessionShown).at(-1);
       const activity = session
         ? {
             details: session.name,
@@ -107,6 +107,17 @@ function publishActivity(force = false) {
     .catch(error => {
       console.warn("Failed to update Discord RPC activity:", error);
     });
+}
+
+// A game hidden from Discord shows the app's normal status instead. A per-game
+// choice wins over the mature-content default either way.
+function isSessionShown(session) {
+  const { getSettingsManager } = require("../core/settings");
+  const settings = getSettingsManager().getSettings();
+  const choice = settings.rpcGameVisibility?.[session.name];
+  if (choice === "show") return true;
+  if (choice === "hide") return false;
+  return !(session.mature && settings.rpcHideMature !== false);
 }
 
 // discord-rpc drops fields it doesn't know, so this is sent raw to add
@@ -268,10 +279,12 @@ function updateDiscordRPCToLibrary(sessionId = "pc") {
 /**
  * Set Discord RPC activity for playing a game
  * @param {string} gameName - Name of the game being played
+ * @param {string} sessionId - Session key, so separate launches don't clear each other
+ * @param {{ mature?: boolean }} options - mature: the game has mature/adult genres
  */
-function setPlayingActivity(gameName, sessionId = "pc") {
+function setPlayingActivity(gameName, sessionId = "pc", { mature = false } = {}) {
   playingSessions.delete(sessionId);
-  playingSessions.set(sessionId, { name: gameName, startedAt: new Date() });
+  playingSessions.set(sessionId, { name: gameName, startedAt: new Date(), mature });
   syncPlayingRefresh();
   if (!rpc && !connecting) initializeDiscordRPC();
   publishPlayingActivity();
@@ -290,6 +303,14 @@ function setRPCState(state) {
   if (!["default", "downloading", "idle"].includes(state)) return;
   desiredState = state;
   if (!playingSessions.size) publishActivity();
+}
+
+/**
+ * Re-publish after a visibility setting changes, so a game hidden or shown
+ * mid-session updates at once.
+ */
+function refreshDiscordRPC() {
+  publishActivity();
 }
 
 /**
@@ -312,6 +333,7 @@ module.exports = {
   updateDiscordRPCToLibrary,
   setPlayingActivity,
   setRPCState,
+  refreshDiscordRPC,
   getRPC,
   isRPCConnected,
 };
