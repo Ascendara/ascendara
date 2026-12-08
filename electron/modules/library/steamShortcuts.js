@@ -583,4 +583,5 @@ module.exports = {
   parseBinaryVdf,
   writeBinaryVdf,
   shortcutAppId,
+  launchTarget,
 };

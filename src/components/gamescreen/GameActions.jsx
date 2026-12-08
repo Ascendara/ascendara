@@ -384,7 +384,9 @@ export default function GameActions({
               <LayoutGrid className="h-4 w-4" />
               {isOnMac
                 ? t("library.addToApplications")
-                : t("library.createStartMenuShortcut")}
+                : isOnLinux
+                  ? t("library.addToApplicationsMenu")
+                  : t("library.createStartMenuShortcut")}
             </DropdownMenuItem>
             {onAddToSteam && (
               <DropdownMenuItem

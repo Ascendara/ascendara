@@ -42,6 +42,7 @@ const {
 const proton = isLinux ? require("../compat/proton") : null;
 const highball = require("../compat/highball");
 const { createMacShortcut } = require("./macShortcuts");
+const linuxShortcuts = require("./linuxShortcuts");
 
 const runGameProcesses = new Map();
 // Games whose compatibility layer is still being prepared before launch
@@ -266,6 +267,31 @@ async function createMacGameShortcut(game, targetDirectory) {
 }
 
 /**
+ * On Linux a shortcut is a .desktop entry that starts the game through
+ * Ascendara: on the desktop, or in the applications menu
+ */
+async function createLinuxGameShortcut(game, targetDirectory) {
+  try {
+    const name = game.game || game.name;
+    const { launchTarget } = require("./steamShortcuts");
+    await linuxShortcuts.createLinuxShortcut(
+      {
+        game: name,
+        directory: game.custom
+          ? null
+          : findInstalledGameDirectory(name, getSettingsManager().getSettings()),
+      },
+      targetDirectory,
+      launchTarget()
+    );
+    return true;
+  } catch (error) {
+    console.error("Error creating Linux shortcut:", error);
+    return false;
+  }
+}
+
+/**
  * Create game shortcut on desktop
  */
 async function createGameShortcut(game) {
@@ -318,6 +344,12 @@ function getStartMenuProgramsDirectory() {
 function deleteGameShortcut(gameName) {
   try {
     if (!gameName) return false;
+    if (isLinux) {
+      return linuxShortcuts.deleteLinuxShortcut(
+        gameName,
+        linuxShortcuts.desktopDirectory()
+      );
+    }
     const shortcutPath = path.join(os.homedir(), "Desktop", `${gameName}.lnk`);
     if (fs.existsSync(shortcutPath)) {
       fs.unlinkSync(shortcutPath);
@@ -337,6 +369,12 @@ function deleteGameShortcut(gameName) {
 function deleteStartMenuShortcut(gameName) {
   try {
     if (!gameName) return false;
+    if (isLinux) {
+      return linuxShortcuts.deleteLinuxShortcut(
+        gameName,
+        linuxShortcuts.applicationsDirectory()
+      );
+    }
     const shortcutPath = path.join(getStartMenuProgramsDirectory(), `${gameName}.lnk`);
     if (fs.existsSync(shortcutPath)) {
       fs.unlinkSync(shortcutPath);
@@ -1596,7 +1634,7 @@ function registerGameHandlers() {
         );
         if (!fs.existsSync(metadata)) continue;
         fs.rmSync(gameDirectory, { recursive: true, force: true });
-        if (isWindows) {
+        if (isWindows || isLinux) {
           deleteGameShortcut(game);
           deleteStartMenuShortcut(game);
         }
@@ -1625,7 +1663,7 @@ function registerGameHandlers() {
       gamesData.games = gamesData.games.filter(entry => !matches(entry));
       fs.writeFileSync(gamesFilePath, JSON.stringify(gamesData, null, 2));
       if (!gamesData.games.some(entry => entry.game === game)) {
-        if (isWindows) {
+        if (isWindows || isLinux) {
           deleteGameShortcut(game);
           deleteStartMenuShortcut(game);
         }
@@ -1718,7 +1756,7 @@ function registerGameHandlers() {
         }
       }
       if (!titleStillUsed) {
-        if (isWindows) {
+        if (isWindows || isLinux) {
           deleteGameShortcut(game);
           deleteStartMenuShortcut(game);
         }
@@ -2134,6 +2172,9 @@ function registerGameHandlers() {
     if (process.platform === "darwin") {
       return createMacGameShortcut(game, path.join(os.homedir(), "Desktop"));
     }
+    if (isLinux) {
+      return createLinuxGameShortcut(game, linuxShortcuts.desktopDirectory());
+    }
     return false;
   });
 
@@ -2147,6 +2188,9 @@ function registerGameHandlers() {
         game,
         path.join(os.homedir(), "Applications", "Ascendara")
       );
+    }
+    if (isLinux) {
+      return createLinuxGameShortcut(game, linuxShortcuts.applicationsDirectory());
     }
     return false;
   });

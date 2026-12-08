@@ -2369,7 +2369,7 @@ function Settings() {
                     />
                   </div>
 
-                  {isOnWindows && (
+                  {(isOnWindows || isOnLinux) && (
                     <div
                       id="auto-create-shortcuts"
                       className="flex items-center justify-between"
