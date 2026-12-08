@@ -115,6 +115,16 @@ function ensureLinuxDirectories() {
  * Scan for installed Proton versions in Steam directories and custom runners.
  * Returns array of { name, path, version, source }
  */
+/**
+ * The version numbers in a Proton folder name, or null for unnumbered builds:
+ * "Proton 10.0" -> [10, 0], "GE-Proton10-25" -> [10, 25],
+ * "Proton - Experimental" -> null
+ */
+function protonVersionNumbers(name) {
+  const match = String(name).match(/proton[^0-9]*(\d+)(?:[.-](\d+))?(?:[.-](\d+))?/i);
+  return match ? match.slice(1).filter(Boolean).map(Number) : null;
+}
+
 async function detectInstalledProtons() {
   if (!isLinux) return [];
 
@@ -195,13 +205,24 @@ async function detectInstalledProtons() {
 
   protons = dedupedProtons;
 
-  // Sort: Cachy Proton first, then by version desc
+  // Sort: Cachy Proton first, then numbered releases newest first, then
+  // unnumbered builds (Experimental, Hotfix), which auto should only fall back to
   protons.sort((a, b) => {
     const aIsCachy = a.name.toLowerCase().includes("cachyos");
     const bIsCachy = b.name.toLowerCase().includes("cachyos");
     if (aIsCachy && !bIsCachy) return -1;
     if (!aIsCachy && bIsCachy) return 1;
-    return b.version.localeCompare(a.version, undefined, { numeric: true });
+    const aVersion = protonVersionNumbers(a.name);
+    const bVersion = protonVersionNumbers(b.name);
+    if (aVersion && !bVersion) return -1;
+    if (!aVersion && bVersion) return 1;
+    if (aVersion && bVersion) {
+      for (let i = 0; i < Math.max(aVersion.length, bVersion.length); i++) {
+        const diff = (bVersion[i] || 0) - (aVersion[i] || 0);
+        if (diff) return diff;
+      }
+    }
+    return a.name.localeCompare(b.name);
   });
 
   return protons;
