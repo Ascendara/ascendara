@@ -27,6 +27,11 @@ const DECK_STYLE = {
   unsupported: { Icon: XCircle, className: "text-muted-foreground" },
 };
 
+const CONTROLLER_STYLE = {
+  full: { Icon: CheckCircle2, className: "text-green-500" },
+  partial: { Icon: Info, className: "text-amber-500 dark:text-amber-400" },
+};
+
 function TierBadge({ tier, t }) {
   return (
     <span
@@ -40,7 +45,7 @@ function TierBadge({ tier, t }) {
   );
 }
 
-export default function ProtonDbCard({ steamAppId }) {
+export default function ProtonDbCard({ steamAppId, controllerSupport }) {
   const { t } = useLanguage();
   const [rating, setRating] = useState(null);
 
@@ -59,9 +64,10 @@ export default function ProtonDbCard({ steamAppId }) {
     };
   }, [steamAppId]);
 
-  if (!rating) return null;
-  const { protondb, deck } = rating;
+  if (!rating && !controllerSupport) return null;
+  const { protondb, deck } = rating || {};
   const deckStyle = DECK_STYLE[deck] || { Icon: HelpCircle, className: "" };
+  const controllerStyle = CONTROLLER_STYLE[controllerSupport];
 
   return (
     <section className="rounded-xl bg-card p-5 shadow">
@@ -75,7 +81,7 @@ export default function ProtonDbCard({ steamAppId }) {
           size="sm"
           className="h-8 shrink-0 gap-1.5 rounded-lg bg-primary/10 px-3 text-xs font-medium text-primary hover:bg-primary/20 hover:text-primary"
           onClick={() =>
-            window.electron.openURL(`https://www.protondb.com/app/${rating.appId}`)
+            window.electron.openURL(`https://www.protondb.com/app/${steamAppId}`)
           }
         >
           {t("download.protondb.viewOnProtonDb")}
@@ -84,7 +90,7 @@ export default function ProtonDbCard({ steamAppId }) {
       </div>
       <dl className="divide-y divide-border/40 text-sm">
         {protondb && (
-          <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-4 py-2.5 first:pt-0 last:pb-0">
+          <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-baseline gap-x-4 py-2.5 first:pt-0 last:pb-0">
             <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
               {t("download.protondb.proton")}
             </dt>
@@ -107,18 +113,31 @@ export default function ProtonDbCard({ steamAppId }) {
           </div>
         )}
         {deck && (
-          <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-4 py-2.5 first:pt-0 last:pb-0">
+          <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-baseline gap-x-4 py-2.5 first:pt-0 last:pb-0">
             <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
               {t("download.protondb.deck")}
             </dt>
             <dd
-              className={cn(
-                "flex items-center gap-1.5 font-medium",
-                deckStyle.className
-              )}
+              className={cn("flex items-center gap-1.5 font-medium", deckStyle.className)}
             >
               <deckStyle.Icon className="h-4 w-4 shrink-0" />
               {t(`download.protondb.deckStatus.${deck}`)}
+            </dd>
+          </div>
+        )}
+        {controllerSupport && (
+          <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-baseline gap-x-4 py-2.5 first:pt-0 last:pb-0">
+            <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              {t("download.protondb.controller")}
+            </dt>
+            <dd
+              className={cn(
+                "flex items-center gap-1.5 font-medium",
+                controllerStyle.className
+              )}
+            >
+              <controllerStyle.Icon className="h-4 w-4 shrink-0" />
+              {t(`download.protondb.controllerSupport.${controllerSupport}`)}
             </dd>
           </div>
         )}

@@ -1472,12 +1472,21 @@
     "controllerAndKeyboard": "Controller & keyboard",
     "controllerDetected": "Controller Detected",
     "controllerDetectedMessage": "Ascendara detected a controller connected to your device. Would you like to switch to Big Picture mode for a better controller experience?",
+    "controllerSupport": {
+      "full": "Full controller support",
+      "partial": "Partial controller support"
+    },
     "controllerType": "Controller Type",
     "controllerTypeGeneric": "Generic",
     "controllerTypePlayStation": "PlayStation",
     "controllerTypeXbox": "Xbox",
     "debridPreparing": "{{provider}} is preparing the file. The download starts here once it is ready.",
     "debridTimedOut": "The debrid service did not finish preparing the file. Try again later.",
+    "deckStatus": {
+      "playable": "Steam Deck Playable",
+      "unsupported": "Steam Deck Unsupported",
+      "verified": "Steam Deck Verified"
+    },
     "del": "Del",
     "deleting": "Deleting...",
     "download": "DOWNLOAD",
@@ -2074,6 +2083,11 @@
       "unlike": "Unlike this review"
     },
     "protondb": {
+      "controller": "Controller",
+      "controllerSupport": {
+        "full": "Full support",
+        "partial": "Partial support"
+      },
       "deck": "Deck",
       "deckStatus": {
         "playable": "Playable",

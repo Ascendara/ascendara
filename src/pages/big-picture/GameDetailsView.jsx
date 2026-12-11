@@ -31,6 +31,9 @@ import {
   Image as ImageIcon,
   Database,
   Globe,
+  Gamepad2,
+  CircleCheck,
+  CircleX,
 } from "lucide-react";
 import { checkSeamlessAvailable, getInAppProviders } from "./utils";
 import { getControllerButtons, getButtonBadgeClass } from "./controller";
@@ -68,6 +71,8 @@ const GameDetailsView = ({
   // loading | ready | missing (not on Steam) | failed (Steam not reached)
   const [infoState, setInfoState] = useState("loading");
   const [infoAttempt, setInfoAttempt] = useState(0);
+  // verified | playable | unsupported, from Valve's Steam Deck testing
+  const [deckStatus, setDeckStatus] = useState(null);
   const buttons = getControllerButtons(controllerType);
   const { settings } = useSettings();
   const source = gameSource(game, settings);
@@ -240,6 +245,22 @@ const GameDetailsView = ({
     prepared?.cachedImage ||
     game.cover ||
     game.image;
+
+  useEffect(() => {
+    setDeckStatus(null);
+    const appId = steamData?.appid;
+    if (!appId) return;
+    let live = true;
+    window.electron
+      .getProtonDbRating(appId)
+      .then(rating => {
+        if (live) setDeckStatus(rating?.deck || null);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [steamData?.appid]);
 
   // Fetch game info the same way the desktop game page does
   useEffect(() => {
@@ -702,6 +723,32 @@ const GameDetailsView = ({
                   <div className="flex items-center gap-2 rounded-lg border border-green-500/30 bg-green-500/20 px-4 py-2 text-sm font-medium text-green-300 backdrop-blur-sm">
                     <Wifi className="h-4 w-4" />
                     <span>{t("bigPicture.onlineFix")}</span>
+                  </div>
+                )}
+                {steamData?.controller_support && (
+                  <div className="flex items-center gap-2 rounded-lg border border-sky-500/30 bg-sky-500/20 px-4 py-2 text-sm font-medium text-sky-300 backdrop-blur-sm">
+                    <Gamepad2 className="h-4 w-4" />
+                    <span>
+                      {t(`bigPicture.controllerSupport.${steamData.controller_support}`)}
+                    </span>
+                  </div>
+                )}
+                {deckStatus === "verified" && (
+                  <div className="flex items-center gap-2 rounded-lg border border-green-500/30 bg-green-500/20 px-4 py-2 text-sm font-medium text-green-300 backdrop-blur-sm">
+                    <CircleCheck className="h-4 w-4" />
+                    <span>{t("bigPicture.deckStatus.verified")}</span>
+                  </div>
+                )}
+                {deckStatus === "playable" && (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/20 px-4 py-2 text-sm font-medium text-amber-300 backdrop-blur-sm">
+                    <Info className="h-4 w-4" />
+                    <span>{t("bigPicture.deckStatus.playable")}</span>
+                  </div>
+                )}
+                {deckStatus === "unsupported" && (
+                  <div className="flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-sm font-medium text-white/70 backdrop-blur-sm">
+                    <CircleX className="h-4 w-4" />
+                    <span>{t("bigPicture.deckStatus.unsupported")}</span>
                   </div>
                 )}
                 {filesUnavailable ? (

@@ -2293,7 +2293,10 @@ function PublicDownloadPage() {
               downloadSize={parseSize(gameData.size)}
               downloadDirectory={settings.downloadDirectory}
             />
-            <ProtonDbCard steamAppId={steamData?.appid} />
+            <ProtonDbCard
+              steamAppId={steamData?.appid}
+              controllerSupport={steamData?.controller_support}
+            />
             <AscendPerks
               gameName={gameData.game}
               isAuthenticated={isAuthenticated}

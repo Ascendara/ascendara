@@ -679,6 +679,15 @@ const formatSteamData = steamData => {
   const developers = steamData.developers || [];
   const publishers = steamData.publishers || [];
 
+  // Controller support, from the store field or its category (28 full, 18 partial)
+  const categoryIds = (steamData.categories || []).map(category => category.id);
+  let controllerSupport = null;
+  if (steamData.controller_support === "full" || categoryIds.includes(28)) {
+    controllerSupport = "full";
+  } else if (steamData.controller_support === "partial" || categoryIds.includes(18)) {
+    controllerSupport = "partial";
+  }
+
   // Format the data for the application
   return {
     id: steamData.steam_appid,
@@ -718,6 +727,7 @@ const formatSteamData = steamData => {
     developers: developers,
     publishers: publishers,
     release_date: releaseDate,
+    controller_support: controllerSupport,
     site_detail_url: `https://store.steampowered.com/app/${steamData.steam_appid}`,
 
     // Structured system requirements
