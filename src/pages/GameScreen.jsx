@@ -78,6 +78,7 @@ import {
 import VerifyingGameDialog from "@/components/VerifyingGameDialog";
 import RepairAscendaraDialog from "@/components/RepairAscendaraDialog";
 import SteamNotRunningDialog from "@/components/SteamNotRunningDialog";
+import DeleteSavesOption from "@/components/DeleteSavesOption";
 import recentGamesService from "@/services/library/recentGamesService";
 import GamesBackupDialog from "@/components/GamesBackupDialog";
 import imageCacheService from "@/services/images/imageCacheService";
@@ -1539,6 +1540,7 @@ function InstalledGameScreen() {
   const [isVerifyingOpen, setIsVerifyingOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [isSaveDataDialogOpen, setIsSaveDataDialogOpen] = useState(false);
+  const [deleteSaves, setDeleteSaves] = useState(false);
   const [isRestorePromptOpen, setIsRestorePromptOpen] = useState(false);
   const [pendingRestoreStub, setPendingRestoreStub] = useState(null);
   const [backupDialogOpen, setBackupDialogOpen] = useState(false);
@@ -2856,6 +2858,7 @@ function InstalledGameScreen() {
   const handleDeleteGame = () => {
     setIsDeleteDialogOpen(false);
     if (!game.isCustom) {
+      setDeleteSaves(false);
       setIsSaveDataDialogOpen(true);
     } else {
       performDeleteGame(false);
@@ -2880,7 +2883,7 @@ function InstalledGameScreen() {
       if (game.isCustom) {
         await window.electron.removeCustomGame(gameId, game);
       } else {
-        await window.electron.deleteGame(gameId, game);
+        await window.electron.deleteGame(gameId, game, { deleteSaves });
       }
 
       setIsUninstalling(false);
@@ -3843,6 +3846,11 @@ function InstalledGameScreen() {
               {t("library.saveGameDataDescription", { game: game.game })}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <DeleteSavesOption
+            checked={deleteSaves}
+            onCheckedChange={setDeleteSaves}
+            disabled={isUninstalling}
+          />
           <AlertDialogFooter className="flex gap-2">
             <Button
               variant="outline"

@@ -3017,6 +3017,8 @@
     "addToFavorites": "Add to Favorites",
     "addedToApplications": "Added to Applications in the Ascendara folder",
     "alreadyRunning": "{{game}} is already running",
+    "deleteSaves": "Also delete save data",
+    "deleteSavesDescription": "Saves are kept in the game's compatibility prefix, so they stay for a reinstall unless you check this.",
     "steamShortcuts": {
       "addAllToSteam": "Add All Games to Steam",
       "addToSteam": "Add to Steam",

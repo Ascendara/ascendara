@@ -6,6 +6,7 @@ import {
   toFolderMember,
 } from "@/lib/libraryConflicts";
 import LibraryConflictDialog from "@/components/LibraryConflictDialog";
+import DeleteSavesOption from "@/components/DeleteSavesOption";
 import {
   normalizeGameName,
   getGameDisplayName,
@@ -4174,6 +4175,7 @@ const FavoritesGalleryCard = memo(
     const [contextMenuPosition, setContextMenuPosition] = useState({ x: 0, y: 0 });
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isSaveDataDialogOpen, setIsSaveDataDialogOpen] = useState(false);
+    const [deleteSaves, setDeleteSaves] = useState(false);
     const [isUninstalling, setIsUninstalling] = useState(false);
     const [showEditCoverDialog, setShowEditCoverDialog] = useState(false);
     const [isRemoving, setIsRemoving] = useState(false);
@@ -4195,6 +4197,7 @@ const FavoritesGalleryCard = memo(
     const confirmDelete = () => {
       setIsDeleteDialogOpen(false);
       if (!game.isCustom) {
+        setDeleteSaves(false);
         setIsSaveDataDialogOpen(true);
       } else {
         performDelete(false);
@@ -4211,7 +4214,7 @@ const FavoritesGalleryCard = memo(
         if (game.isCustom) {
           await window.electron.removeCustomGame(gameId, game);
         } else {
-          await window.electron.deleteGame(gameId, game);
+          await window.electron.deleteGame(gameId, game, { deleteSaves });
         }
         setIsUninstalling(false);
         setIsSaveDataDialogOpen(false);
@@ -4398,6 +4401,11 @@ const FavoritesGalleryCard = memo(
                 {t("library.saveGameDataDescription", { game: game.game || game.name })}
               </AlertDialogDescription>
             </AlertDialogHeader>
+            <DeleteSavesOption
+              checked={deleteSaves}
+              onCheckedChange={setDeleteSaves}
+              disabled={isUninstalling}
+            />
             <AlertDialogFooter className="flex gap-2">
               <Button
                 variant="outline"
@@ -4834,6 +4842,7 @@ const InstalledGameCard = memo(
     );
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isSaveDataDialogOpen, setIsSaveDataDialogOpen] = useState(false);
+    const [deleteSaves, setDeleteSaves] = useState(false);
     const [isUninstalling, setIsUninstalling] = useState(false);
     const [isReportOpen, setIsReportOpen] = useState(false);
     const [isRemoving, setIsRemoving] = useState(false);
@@ -5041,6 +5050,7 @@ const InstalledGameCard = memo(
     const confirmDeleteGame = () => {
       setIsDeleteDialogOpen(false);
       if (!game.isCustom) {
+        setDeleteSaves(false);
         setIsSaveDataDialogOpen(true);
       } else {
         performDelete(false);
@@ -5059,7 +5069,7 @@ const InstalledGameCard = memo(
         if (game.isCustom) {
           await window.electron.removeCustomGame(gameId, game);
         } else {
-          await window.electron.deleteGame(gameId, game);
+          await window.electron.deleteGame(gameId, game, { deleteSaves });
         }
 
         setIsUninstalling(false);
@@ -5445,6 +5455,11 @@ const InstalledGameCard = memo(
                 {t("library.saveGameDataDescription", { game: game.game || game.name })}
               </AlertDialogDescription>
             </AlertDialogHeader>
+            <DeleteSavesOption
+              checked={deleteSaves}
+              onCheckedChange={setDeleteSaves}
+              disabled={isUninstalling}
+            />
             <AlertDialogFooter className="flex gap-2">
               <Button
                 variant="outline"

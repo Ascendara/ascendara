@@ -370,8 +370,8 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.invoke("remove-game", game, installation),
   renameCustomGame: (game, newName, installation) =>
     ipcRenderer.invoke("rename-custom-game", game, newName, installation),
-  deleteGame: (game, installation) =>
-    ipcRenderer.invoke("delete-game", game, installation),
+  deleteGame: (game, installation, options) =>
+    ipcRenderer.invoke("delete-game", game, installation, options),
   saveDeletedGameData: (game, installation) =>
     ipcRenderer.invoke("save-deleted-game-data", game, installation),
   restoreDeletedGameData: game => ipcRenderer.invoke("restore-deleted-game-data", game),

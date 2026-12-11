@@ -1619,7 +1619,7 @@ function registerGameHandlers() {
   );
 
   // Mutations use the selected record's source, never another install with the same title.
-  ipcMain.handle("delete-game", async (_, game, installation) => {
+  ipcMain.handle("delete-game", async (_, game, installation, options = {}) => {
     try {
       if (game === "local") {
         resetOnboarding();
@@ -1638,8 +1638,11 @@ function registerGameHandlers() {
           deleteGameShortcut(game);
           deleteStartMenuShortcut(game);
         }
-        if (isLinux && proton) await proton.deleteGamePrefix(game);
-        if (highball.isSupported()) await highball.resetBottle(game);
+        // Saves live in the prefix or bottle, so they outlive the game unless asked
+        if (options.deleteSaves) {
+          if (isLinux && proton) await proton.deleteGamePrefix(game);
+          if (highball.isSupported()) await highball.resetBottle(game);
+        }
         return true;
       }
       throw new Error(`Game directory not found for ${game}`);
