@@ -10,9 +10,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useLanguage } from "@/context/LanguageContext";
+import { checkInstallSpace } from "@/lib/installSpace";
 import { cn } from "@/lib/utils";
+import { formatBytes } from "@/services/app/systemHealthService";
 import {
   Check,
+  ChevronRight,
   FolderIcon,
   FolderSync,
   Library,
@@ -361,54 +364,130 @@ export function SelectPathDialog({
   onOpenChange,
   defaultDirectory,
   additionalDirectories,
+  game,
   onSelect,
 }) {
   const { t } = useLanguage();
+  const [space, setSpace] = useState({});
+
+  useEffect(() => {
+    if (!open || !defaultDirectory) return;
+    let active = true;
+    window.electron
+      .getDriveSpace(defaultDirectory)
+      .then(result => {
+        if (!active) return;
+        const byPath = {};
+        for (const entry of result?.directories || []) {
+          if (!entry.error && entry.totalSpace > 0) byPath[entry.path] = entry;
+        }
+        setSpace(byPath);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open, defaultDirectory, additionalDirectories]);
+
+  const directories = [
+    defaultDirectory || t("download.selectPath.defaultDirectory"),
+    ...(additionalDirectories || []),
+  ];
+
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="sm:max-w-[425px]">
+      <AlertDialogContent className="sm:max-w-[480px]">
         <AlertDialogHeader>
-          <AlertDialogTitle>{t("download.selectPath.title")}</AlertDialogTitle>
-          <AlertDialogDescription>
+          <AlertDialogTitle className="text-2xl font-bold text-foreground">
+            {t("download.selectPath.title")}
+          </AlertDialogTitle>
+          <AlertDialogDescription className="text-muted-foreground">
             {t("download.selectPath.description")}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <div className="flex flex-col gap-2 py-2 text-foreground">
-          <Button
-            variant="outline"
-            className="w-full justify-start"
-            onClick={() => onSelect(0)}
-          >
-            <FolderIcon className="mr-2 h-4 w-4 shrink-0" />
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="truncate">
-                {defaultDirectory || t("download.selectPath.defaultDirectory")}
-              </span>
-              <span className="shrink-0 rounded-full bg-primary/20 px-2 py-0.5 text-xs font-medium text-primary">
-                {t("download.selectPath.default")}
-              </span>
-            </div>
-          </Button>
-          {additionalDirectories?.map((dir, index) => (
-            <Button
-              key={index}
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => onSelect(index + 1)}
-            >
-              <FolderIcon className="mr-2 h-4 w-4 shrink-0" />
-              <span className="truncate">{dir}</span>
-            </Button>
-          ))}
+        <div className="-mx-1 flex max-h-[50vh] flex-col gap-2 overflow-y-auto px-1 py-1 text-foreground">
+          {directories.map((dir, index) => {
+            const info = space[dir];
+            const fit = info ? checkInstallSpace(game, info.freeSpace) : { status: "ok" };
+            const usedPercent = info
+              ? Math.min(100, ((info.totalSpace - info.freeSpace) / info.totalSpace) * 100)
+              : 0;
+            const drive = dir.match(/^[a-zA-Z]:/)?.[0];
+            return (
+              <button
+                key={`${index}-${dir}`}
+                type="button"
+                onClick={() => onSelect(index)}
+                className="group flex w-full items-center gap-3 rounded-xl border border-border bg-card/50 p-3 text-left transition-all hover:border-primary/60 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground transition-colors group-hover:bg-primary/15 group-hover:text-primary">
+                  {drive ? (
+                    <span className="text-sm font-semibold">{drive}</span>
+                  ) : (
+                    <FolderIcon className="h-5 w-5" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-medium" title={dir}>
+                      {dir}
+                    </span>
+                    {index === 0 && (
+                      <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary">
+                        {t("download.selectPath.default")}
+                      </span>
+                    )}
+                  </div>
+                  {info ? (
+                    <>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className={cn(
+                            "h-full rounded-full transition-all",
+                            fit.status === "blocked"
+                              ? "bg-red-500"
+                              : fit.status === "low"
+                                ? "bg-amber-500"
+                                : "bg-primary"
+                          )}
+                          style={{ width: `${usedPercent}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-muted-foreground">
+                          {t("download.selectPath.freeOf", {
+                            free: formatBytes(info.freeSpace),
+                            total: formatBytes(info.totalSpace),
+                          })}
+                        </span>
+                        {fit.status !== "ok" && (
+                          <span
+                            className={cn(
+                              "flex shrink-0 items-center gap-1 font-medium",
+                              fit.status === "blocked"
+                                ? "text-red-500 dark:text-red-400"
+                                : "text-amber-500 dark:text-amber-400"
+                            )}
+                          >
+                            <TriangleAlert className="h-3 w-3" />
+                            {fit.status === "blocked"
+                              ? t("download.selectPath.notEnoughSpace")
+                              : t("download.selectPath.lowSpace")}
+                          </span>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="h-1.5 w-full animate-pulse rounded-full bg-muted" />
+                  )}
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+              </button>
+            );
+          })}
         </div>
         <AlertDialogFooter>
-          <Button
-            variant="outline"
-            className="text-primary"
-            onClick={() => onOpenChange(false)}
-          >
-            {t("common.cancel")}
-          </Button>
+          <AlertDialogCancel className="text-primary">{t("common.cancel")}</AlertDialogCancel>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

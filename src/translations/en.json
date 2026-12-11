@@ -2077,7 +2077,10 @@
     "selectPath": {
       "default": "Default Path",
       "defaultDirectory": "Default Directory",
-      "description": "You have additional directories set in your preferences, choose from one below to download this game.",
+      "description": "Pick one of the game directories from your settings for this download.",
+      "freeOf": "{{free}} free of {{total}}",
+      "lowSpace": "May be tight",
+      "notEnoughSpace": "Not enough space",
       "title": "Where do you want to download this game?"
     },
     "sendingTorrent": "Sending Torrent...",

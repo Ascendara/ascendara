@@ -2433,6 +2433,7 @@ function PublicDownloadPage() {
         onOpenChange={setShowSelectPath}
         defaultDirectory={settings.downloadDirectory}
         additionalDirectories={settings.additionalDirectories}
+        game={gameData}
         onSelect={dirIndex => {
           handleDownload(pendingDirectUrl.current, dirIndex);
           setShowSelectPath(false);
