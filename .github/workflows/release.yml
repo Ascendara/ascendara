@@ -74,7 +74,7 @@ jobs:
             runner: ubuntu-22.04
             script: dist-linux
           - target: mac-arm64
-            runner: macos-15
+            runner: macos-14
             script: dist-mac-arm64
           - target: mac-x64
             runner: macos-15-intel
