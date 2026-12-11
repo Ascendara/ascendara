@@ -837,6 +837,7 @@ contextBridge.exposeInMainWorld("electron", {
   getSteamGridGameArtwork: gameId =>
     ipcRenderer.invoke("steamgrid-get-game-artwork", gameId),
   getHltbGameTimes: gameName => ipcRenderer.invoke("hltb-get-game-times", gameName),
+  getProtonDbRating: appId => ipcRenderer.invoke("protondb-get-rating", appId),
 
   // Service status checks use the restricted request handler.
   requestAscendaraService: (url, options) =>

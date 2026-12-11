@@ -22,6 +22,7 @@ import ArtworkCorrectionDialog, {
   hasCorrectedArtwork,
 } from "@/components/download/ArtworkCorrectionDialog";
 import SystemRequirements from "@/components/download/SystemRequirements";
+import ProtonDbCard from "@/components/download/ProtonDbCard";
 import SourceSwitcher from "@/components/download/SourceSwitcher";
 import TorznabResults, {
   formatSize,
@@ -2292,6 +2293,7 @@ function PublicDownloadPage() {
               downloadSize={parseSize(gameData.size)}
               downloadDirectory={settings.downloadDirectory}
             />
+            <ProtonDbCard steamAppId={steamData?.appid} />
             <AscendPerks
               gameName={gameData.game}
               isAuthenticated={isAuthenticated}

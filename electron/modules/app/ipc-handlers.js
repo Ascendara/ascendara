@@ -2554,6 +2554,9 @@ function registerMiscHandlers() {
   // HowLongToBeat completion times handler
   require("../library/hltb").registerHltbHandlers();
 
+  // ProtonDB and Steam Deck ratings handler
+  require("../compat/protondb").registerProtonDbHandlers();
+
   // Download finished handler
   ipcMain.handle("download-finished", async (_, game) => {
     console.log(`Download finished for game: ${game}`);

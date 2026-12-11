@@ -2073,6 +2073,28 @@
       "title": "Community reviews",
       "unlike": "Unlike this review"
     },
+    "protondb": {
+      "deck": "Deck",
+      "deckStatus": {
+        "playable": "Playable",
+        "unsupported": "Unsupported",
+        "verified": "Verified"
+      },
+      "note": "Ratings from ProtonDB community reports and Valve's Steam Deck testing, for the Steam version of the game.",
+      "proton": "Proton",
+      "reports": "{{number}} reports",
+      "tiers": {
+        "borked": "Borked",
+        "bronze": "Bronze",
+        "gold": "Gold",
+        "pending": "Pending",
+        "platinum": "Platinum",
+        "silver": "Silver"
+      },
+      "title": "Linux & Steam Deck",
+      "trending": "Trending {{tier}}",
+      "viewOnProtonDb": "ProtonDB"
+    },
     "screenshots": "Screenshots",
     "selectPath": {
       "default": "Default Path",
