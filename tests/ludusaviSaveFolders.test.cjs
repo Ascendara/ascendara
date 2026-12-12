@@ -10,6 +10,8 @@ function loadLudusavi() {
   Module._load = function (request, ...rest) {
     if (request === "electron") return { app: {}, ipcMain: {}, dialog: {} };
     if (request === "../core/config") return { isWindows: false };
+    // Linux paths, so the test runs on Windows too
+    if (request === "path") return path.posix;
     if (request === "../core/settings") return { getSettingsManager: () => ({}) };
     if (request === "../core/utils") return { sanitizeGameName: name => name };
     return realLoad.call(this, request, ...rest);
