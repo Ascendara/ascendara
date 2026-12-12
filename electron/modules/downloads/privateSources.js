@@ -5,6 +5,7 @@ const crypto = require("node:crypto");
 const os = require("node:os");
 const core = require("./privateSourceCore");
 const { getSettingsManager } = require("../core/settings");
+const { rememberPasswordStore } = require("../core/password-store");
 const { sanitizeGameName } = require("../core/utils");
 const active = new Map();
 let chain = Promise.resolve();
@@ -289,6 +290,7 @@ function registerPrivateSourceHandlers() {
         throw core.fail("secureStorageUnavailable");
       if (input.token.length > 4096 || /[\r\n]/.test(input.token)) throw core.fail("invalidToken");
       s.secret = safeStorage.encryptString(input.token).toString("base64");
+      rememberPasswordStore({ app, safeStorage });
     }
     if (input.clearToken) delete s.secret;
     const sharedPulled = await refreshAndSync(s);

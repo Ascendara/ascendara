@@ -514,3 +514,92 @@ test("on SteamOS saved keys leave the keyring so Game Mode can open them", async
     { safeStorage, steamOS: true }
   );
 });
+
+// Opening the keyring can show a KWallet prompt on KDE, so a launch with no real secret
+// must never ask for it.
+const keyringSpy = () => {
+  const spy = fakeSafeStorage({
+    isEncryptionAvailable() {
+      spy.asked += 1;
+      return true;
+    },
+  });
+  spy.asked = 0;
+  return spy;
+};
+
+test("a launch with only default settings never opens the keyring", async () => {
+  const safeStorage = keyringSpy();
+  await withSettings(
+    async ({ boot, file }) => {
+      const manager = boot();
+      assert.equal(manager.migrateSecretStorage(), false);
+      manager.retirePreMigrationBackup();
+      assert.equal(manager.getSettings().torrentPassword, "adminadmin");
+      manager.saveSettings(manager.getSettings());
+      assert.equal(readDisk(file).torrentPassword, "adminadmin");
+      assert.equal(safeStorage.asked, 0);
+      assert.equal(safeStorage.decrypts, 0);
+    },
+    { safeStorage }
+  );
+});
+
+test("a sealed default password goes back to plain, so later launches skip the keyring", async () => {
+  await withSettings(
+    async ({ boot, file }) => {
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ torrentPassword: sealedForm("adminadmin") })
+      );
+      assert.equal(boot().migrateSecretStorage(), true);
+      assert.equal(readDisk(file).torrentPassword, "adminadmin");
+    },
+    { safeStorage: fakeSafeStorage() }
+  );
+  const safeStorage = keyringSpy();
+  await withSettings(
+    async ({ boot, file }) => {
+      fs.writeFileSync(file, JSON.stringify({ torrentPassword: "adminadmin" }));
+      boot().migrateSecretStorage();
+      assert.equal(safeStorage.asked, 0);
+    },
+    { safeStorage }
+  );
+});
+
+test("a changed password is still sealed, and the default stays plain", async () => {
+  await withSettings(
+    async ({ boot, file }) => {
+      const manager = boot();
+      assert.equal(manager.updateSetting("torrentPassword", "hunter2"), true);
+      assert.equal(readDisk(file).torrentPassword, sealedForm("hunter2"));
+      assert.equal(manager.updateSetting("torrentPassword", "adminadmin"), true);
+      assert.equal(readDisk(file).torrentPassword, "adminadmin");
+      assert.equal(manager.getSetting("torrentPassword"), "adminadmin");
+    },
+    { safeStorage: fakeSafeStorage() }
+  );
+});
+
+test("a real secret still opens the keyring, and its choice is remembered then", async () => {
+  const safeStorage = keyringSpy();
+  const calls = [];
+  const realRemember = passwordStore.rememberPasswordStore;
+  passwordStore.rememberPasswordStore = options => calls.push(options);
+  try {
+    await withSettings(
+      async ({ boot, file }) => {
+        fs.writeFileSync(file, JSON.stringify({ torboxApiKey: "plain-key" }));
+        const manager = boot();
+        assert.equal(manager.migrateSecretStorage(), true);
+        assert.equal(readDisk(file).torboxApiKey, sealedForm("plain-key"));
+        assert.equal(safeStorage.asked, 1);
+        assert.equal(calls.length, 1);
+      },
+      { safeStorage }
+    );
+  } finally {
+    passwordStore.rememberPasswordStore = realRemember;
+  }
+});

@@ -8,11 +8,17 @@ function assertStore(store) {
 }
 
 // This vault is deliberately separate from settings, library backups and cloud sync.
-function createVault(directory, safeStorage) {
+// onAvailable runs when the keyring is found working, so its choice can be remembered.
+function createVault(directory, safeStorage, onAvailable) {
   const cache = new Map();
   function available() {
-    return safeStorage.isEncryptionAvailable() &&
+    const ok = safeStorage.isEncryptionAvailable() &&
       safeStorage.getSelectedStorageBackend?.() !== "basic_text";
+    if (ok && onAvailable) {
+      onAvailable();
+      onAvailable = null;
+    }
+    return ok;
   }
   function filename(store) {
     assertStore(store);

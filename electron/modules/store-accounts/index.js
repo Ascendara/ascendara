@@ -141,7 +141,9 @@ function createAuthentication(BrowserWindow) {
 
 function registerStoreAccountHandlers() {
   const { app, ipcMain, session, safeStorage, BrowserWindow, shell } = require("electron");
-  const vault = createVault(path.join(app.getPath("userData"), "store-accounts"), safeStorage);
+  const { rememberPasswordStore } = require("../core/password-store");
+  const vault = createVault(path.join(app.getPath("userData"), "store-accounts"), safeStorage, () =>
+    rememberPasswordStore({ app, safeStorage }));
   const playtime = createPlaytimeStore(path.join(app.getPath("userData"), "store-accounts", "playtime.json"));
   const { setPlayingActivity, updateDiscordRPCToLibrary } = require("../app/discord-rpc");
   const { hideWindow, showWindow } = require("../app/window");

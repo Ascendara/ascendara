@@ -15,7 +15,7 @@ const {
   writeFileAtomic,
 } = require("./secret-store");
 const { mergeNestedSettingValue } = require("./nested-setting");
-const { keyringVariesBySession } = require("./password-store");
+const { keyringVariesBySession, rememberPasswordStore } = require("./password-store");
 
 // The copy made before secrets moved to safeStorage holds every old value, so it only
 // stays as long as it is useful for recovering from a failed move.
@@ -58,6 +58,7 @@ class SettingsManager {
       legacy: { encrypt, decrypt },
       // Debrid keys must open in Steam Deck Game Mode too
       preferLegacy: keyringVariesBySession(),
+      onSafeAvailable: () => rememberPasswordStore({ app, safeStorage }),
     });
     this.defaultSettings = {
       downloadDirectory: "",
@@ -235,6 +236,14 @@ class SettingsManager {
   }
 
   /**
+   * A shipped default, such as qBittorrent's "adminadmin", protects nothing when sealed
+   * and stays plain: sealing it would open the keyring for every user on every launch.
+   */
+  isPublicDefault(key, value) {
+    return value !== "" && value === this.defaultSettings[key];
+  }
+
+  /**
    * Initialize settings file with defaults if it doesn't exist
    */
   initializeSettingsFile() {
@@ -281,15 +290,25 @@ class SettingsManager {
     }
 
     // On SteamOS this moves keyring-sealed values back to the machine key, in a session
-    // where the keyring still opens them.
-    const target = this.secrets.targetKind();
+    // where the keyring still opens them. Asked only when a secret needs it: asking opens
+    // the keyring.
+    let target;
     const changes = {};
     let unreadable = 0;
     for (const key of this.sensitiveKeysIn(raw)) {
       const kind = classifySecret(raw[key]);
+      if (kind === SECRET_KINDS.EMPTY) continue;
       const opened = this.secrets.open(raw[key]);
-      if (!opened.ok) unreadable += 1;
-      if (!opened.ok || kind === SECRET_KINDS.EMPTY || kind === target) continue;
+      if (!opened.ok) {
+        unreadable += 1;
+        continue;
+      }
+      if (this.isPublicDefault(key, opened.value)) {
+        if (kind !== SECRET_KINDS.PLAIN) changes[key] = opened.value;
+        continue;
+      }
+      target ??= this.secrets.targetKind();
+      if (kind === target) continue;
       const sealed = this.secrets.seal(opened.value);
       if (sealed.ok) changes[key] = sealed.value;
     }
@@ -316,8 +335,7 @@ class SettingsManager {
       return false;
     }
     this.settings = { ...this.settings, ...changes };
-    const where = target === SECRET_KINDS.SAFE ? "OS-backed" : "machine-key";
-    console.log(`Moved ${Object.keys(changes).length} saved secrets to ${where} storage`);
+    console.log(`Moved ${Object.keys(changes).length} saved secrets to their current format`);
     return true;
   }
 
@@ -452,20 +470,28 @@ class SettingsManager {
         const value = mergedSettings[key];
         if (value === stored) continue;
         const kind = classifySecret(value);
-        const current = this.secrets.open(stored);
+        // Opened only when needed: a sealed value opens the keyring.
+        const current = () => this.secrets.open(stored);
         if (kind === SECRET_KINDS.EMPTY) {
-          if (stored && !clears.includes(key) && !current.ok)
+          if (stored && !clears.includes(key) && !current().ok)
             mergedSettings[key] = stored;
           else if (stored) changedSecrets.push(key);
           continue;
         }
         if (kind !== SECRET_KINDS.PLAIN) {
           const next = this.secrets.open(value);
-          if (stored && (!current.ok || !next.ok || next.value !== current.value))
+          if (
+            stored &&
+            (!current().ok || !next.ok || next.value !== current().value)
+          )
             changedSecrets.push(key);
           continue;
         }
-        if (stored && current.ok && current.value === value) {
+        if (this.isPublicDefault(key, value)) {
+          if (stored) changedSecrets.push(key);
+          continue;
+        }
+        if (stored && current().ok && current().value === value) {
           mergedSettings[key] = stored;
           continue;
         }
@@ -519,7 +545,10 @@ class SettingsManager {
       // Encrypt value if it's a sensitive key
       let processedValue = value;
       if (this.sensitiveKeys.includes(key)) {
-        const sealed = value ? this.secrets.seal(value) : { ok: true, value: "" };
+        const sealed =
+          value && !this.isPublicDefault(key, value)
+            ? this.secrets.seal(value)
+            : { ok: true, value: value || "" };
         if (!sealed.ok) return false;
         processedValue = sealed.value;
       }

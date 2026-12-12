@@ -47,8 +47,17 @@ const isPlausibleSecret = value =>
  * @param {boolean} [options.preferLegacy] - Seal with the machine key even when
  *   safeStorage works: its keyring is not there in every session. Sealed values
  *   still open while it is, so they can move.
+ * @param {Function} [options.onSafeAvailable] - Called once, the first time safeStorage
+ *   is found working. Asking opens the keyring, which on KDE can mean a wallet prompt,
+ *   so it is only asked when a secret needs it.
  */
-function createSecretStore({ safeStorage, isAppReady, legacy, preferLegacy = false }) {
+function createSecretStore({
+  safeStorage,
+  isAppReady,
+  legacy,
+  preferLegacy = false,
+  onSafeAvailable,
+}) {
   // Fixed for the run once the app is ready. On Linux "basic_text" is a hard-coded
   // password: no real protection.
   let safeAvailable;
@@ -61,6 +70,13 @@ function createSecretStore({ safeStorage, isAppReady, legacy, preferLegacy = fal
           safeStorage.getSelectedStorageBackend?.() !== "basic_text";
       } catch {
         safeAvailable = false;
+      }
+      if (safeAvailable) {
+        try {
+          onSafeAvailable?.();
+        } catch {
+          // Only a convenience for the next launch.
+        }
       }
     }
     return safeAvailable;

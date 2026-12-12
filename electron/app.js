@@ -36,7 +36,6 @@ const {
   Menu,
   nativeImage,
   powerMonitor,
-  safeStorage,
   session,
 } = require("electron");
 const http = require("http");
@@ -67,7 +66,7 @@ if (process.platform === "linux") {
 }
 
 // Same keyring as the launch that sealed the saved logins (must be set before app ready)
-const { pinPasswordStore, rememberPasswordStore } = require("./modules/core/password-store");
+const { pinPasswordStore } = require("./modules/core/password-store");
 pinPasswordStore({ app });
 
 // Import modules
@@ -489,8 +488,8 @@ async function initializeApp() {
     // Reset quitting flag on app start
     app.isQuitting = false;
 
-    // safeStorage only works from here on
-    rememberPasswordStore({ app, safeStorage });
+    // safeStorage only works from here on. The keyring is opened only for secrets that
+    // need it: on KDE opening it can show a KWallet prompt.
     settings.getSettingsManager().migrateSecretStorage();
     settings.getSettingsManager().retirePreMigrationBackup();
 
