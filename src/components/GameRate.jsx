@@ -121,6 +121,8 @@ const GameRate = ({ game, isOpen, onClose, onRated }) => {
       }
 
       await window.electron.gameRated(game.game || game.name, game.isCustom);
+      // Lets the app ask once about showing PC specs on reviews
+      if (user) window.dispatchEvent(new Event("review-posted"));
       onRated?.();
 
       toast.success(t("library.rateGame.success"), {

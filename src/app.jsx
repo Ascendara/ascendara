@@ -27,6 +27,7 @@ import RepairAscendaraDialog from "@/components/RepairAscendaraDialog";
 import ChangelogDialog from "@/components/ChangelogDialog";
 import LivePingDialog from "@/components/LivePingDialog";
 import MissingDllDialog from "@/components/MissingDllDialog";
+import ReviewSpecsDialog from "@/components/ReviewSpecsDialog";
 import { LanguageProvider } from "@/context/LanguageContext";
 import { TourProvider } from "@/context/TourContext";
 import { ThemeProvider, useTheme, isDarkTheme } from "@/context/ThemeContext";
@@ -77,6 +78,7 @@ import {
   WISHLIST_MATCHES_EVENT,
 } from "@/services/ascend/wishlistWatchService";
 import {
+  getReviewSpecs,
   subscribeToUnreadMessages,
   verifyAscendAccess,
 } from "@/services/firebase/firebaseService";
@@ -1678,6 +1680,30 @@ const AppRoutes = () => {
     };
   }, [startupSettled, showWelcome]);
 
+  // Members who have reviewed a game are asked once whether to show their PC
+  // specs on their reviews. Checked again right after they post one.
+  const [askReviewSpecs, setAskReviewSpecs] = useState(false);
+  const [reviewSpecsCheck, setReviewSpecsCheck] = useState(0);
+  useEffect(() => {
+    const recheck = () => setReviewSpecsCheck(count => count + 1);
+    window.addEventListener("review-posted", recheck);
+    return () => window.removeEventListener("review-posted", recheck);
+  }, []);
+  useEffect(() => {
+    setAskReviewSpecs(false);
+    if (!startupSettled || showWelcome !== false || !user?.uid) return;
+    let active = true;
+    getReviewSpecs().then(
+      result =>
+        active &&
+        !result.error &&
+        setAskReviewSpecs(!result.answered && result.hasReviews)
+    );
+    return () => {
+      active = false;
+    };
+  }, [startupSettled, showWelcome, user?.uid, reviewSpecsCheck]);
+
   useEffect(() => {
     if (!firstPageReady || !user?.uid) return;
     if (!user.emailVerified && user.providerData?.[0]?.providerId === "password") return;
@@ -2266,6 +2292,17 @@ const AppRoutes = () => {
         onOpenChange={setShowChangelog}
         currentVersion={changelogPreviewVersion || __APP_VERSION__}
         includeDrafts={!!changelogPreviewVersion}
+      />
+      <ReviewSpecsDialog
+        open={
+          askReviewSpecs &&
+          !startupDialogOpen &&
+          !askLivePing &&
+          !showTestimonial &&
+          location.pathname !== "/welcome"
+        }
+        mode="ask"
+        onOpenChange={open => !open && setAskReviewSpecs(false)}
       />
       <MissingDllDialog
         open={!!missingDllInfo}
