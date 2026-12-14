@@ -31,13 +31,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { EmptyState, Panel, StatStrip } from "@/pages/ascend/primitives";
 
 import { cn as Cn } from "@/lib/utils";
-import { webglGpuName as WebGLGpuName } from "@/lib/reviewSpecs";
+import {
+  useSharedReviewSpecs as UseSharedReviewSpecs,
+  webglGpuName as WebGLGpuName,
+} from "@/lib/reviewSpecs";
 import {
   getUserStatus as GetUserStatus,
   syncProfileToAscend as SyncProfileToAscend,
   getProfileStats as GetProfileStats,
   recomputeProfileStats as RecomputeProfileStats,
-  getReviewSpecs as GetReviewSpecs,
 } from "@/services/firebase/firebaseService";
 import {
   Archive,
@@ -289,7 +291,7 @@ const Profile = () => {
 
   const [UserStatus, SetUserStatus] = UseState("online");
   // The PC specs shown on this member's reviews; null until loaded
-  const [ReviewSpecs, SetReviewSpecs] = UseState(null);
+  const ReviewSpecs = UseSharedReviewSpecs(User?.uid);
   const [ReviewSpecsOpen, SetReviewSpecsOpen] = UseState(false);
 
   const [ActiveEmojiCategoryId, SetActiveEmojiCategoryId] = UseState(
@@ -371,19 +373,6 @@ const Profile = () => {
 
     LoadStatus();
 
-    return () => {
-      DidCancel = true;
-    };
-  }, [User?.uid]);
-
-  UseEffect(() => {
-    SetReviewSpecs(null);
-    if (!User?.uid) return;
-    let DidCancel = false;
-    GetReviewSpecs().then(Result => {
-      if (DidCancel || Result.error) return;
-      SetReviewSpecs({ consented: Result.consented, specs: Result.specs });
-    });
     return () => {
       DidCancel = true;
     };
@@ -1671,9 +1660,6 @@ const Profile = () => {
               mode="edit"
               current={ReviewSpecs?.consented ? ReviewSpecs.specs : null}
               onOpenChange={SetReviewSpecsOpen}
-              onSaved={Result =>
-                SetReviewSpecs({ consented: Result.consented, specs: Result.specs })
-              }
             />
           )}
 

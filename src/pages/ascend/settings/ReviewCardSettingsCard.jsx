@@ -17,6 +17,7 @@ import ImageCropDialog from "@/components/ImageCropDialog";
 import { FocusHero, StatusPill } from "./SettingsLayout";
 import ReviewCard from "@/components/ReviewCard";
 import { cropImage } from "@/lib/cropImage";
+import { useSharedReviewSpecs } from "@/lib/reviewSpecs";
 import {
   deleteReviewCardBackground,
   getReviewCard,
@@ -167,6 +168,8 @@ export default function ReviewCardSettingsCard({ t, user, userData }) {
   const [status, setStatus] = useState(cached ? "ready" : "loading");
   const [busy, setBusy] = useState(false);
   const [previewDate] = useState(() => new Date().toISOString());
+  // The preview shows the PC specs their reviews really carry
+  const reviewSpecs = useSharedReviewSpecs(uid);
   const [cropFile, setCropFile] = useState(null);
   // savedStyle is what everyone sees; style is the draft shown in the preview
   const [savedStyle, setSavedStyle] = useState(cached?.style ?? {});
@@ -470,6 +473,7 @@ export default function ReviewCardSettingsCard({ t, user, userData }) {
                 cardBackground: previewUrl,
                 cardStyle: style,
                 createdAt: previewDate,
+                specs: reviewSpecs?.consented ? reviewSpecs.specs : null,
               }}
               username={name}
               isGuest={false}

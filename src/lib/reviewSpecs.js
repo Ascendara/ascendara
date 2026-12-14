@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { formatGpuRenderer } from "@/lib/gpuRenderer";
+import { getReviewSpecs } from "@/services/firebase/firebaseService";
 
 // The PC specs a member can share with their reviews, in display order
 export const REVIEW_SPEC_FIELDS = ["os", "cpu", "gpu", "ram"];
@@ -62,3 +64,39 @@ export const tidyReviewSpecs = specs =>
 
 export const hasAnyReviewSpec = specs =>
   REVIEW_SPEC_FIELDS.some(field => String(specs?.[field] || "").trim());
+
+// Sent with { consented, specs } whenever the member saves an answer, so every
+// place showing their reviews updates at once
+export const REVIEW_SPECS_UPDATED_EVENT = "review-specs-updated";
+
+export const announceReviewSpecs = result =>
+  window.dispatchEvent(
+    new CustomEvent(REVIEW_SPECS_UPDATED_EVENT, {
+      detail: { consented: result.consented, specs: result.specs },
+    })
+  );
+
+// The signed-in member's review specs as { consented, specs }, null until
+// loaded or when signed out; follows saves made anywhere in the app
+export const useSharedReviewSpecs = uid => {
+  const [state, setState] = useState(null);
+
+  useEffect(() => {
+    setState(null);
+    if (!uid) return;
+    let cancelled = false;
+    getReviewSpecs().then(result => {
+      if (!cancelled && !result.error) {
+        setState({ consented: result.consented, specs: result.specs });
+      }
+    });
+    const onUpdate = event => setState(event.detail);
+    window.addEventListener(REVIEW_SPECS_UPDATED_EVENT, onUpdate);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(REVIEW_SPECS_UPDATED_EVENT, onUpdate);
+    };
+  }, [uid]);
+
+  return state;
+};

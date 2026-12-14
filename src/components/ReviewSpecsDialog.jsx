@@ -17,6 +17,7 @@ import { saveReviewSpecs } from "@/services/firebase/firebaseService";
 import {
   REVIEW_SPEC_FIELDS,
   REVIEW_SPEC_MAX_LENGTH,
+  announceReviewSpecs,
   hasAnyReviewSpec,
   readLocalReviewSpecs,
   tidyReviewSpecs,
@@ -88,6 +89,7 @@ const ReviewSpecsDialog = ({ open, mode = "ask", current, onOpenChange, onSaved 
         t(consent ? "profile.reviewSpecs.saved" : "profile.reviewSpecs.stopped")
       );
     }
+    announceReviewSpecs(result);
     onSaved?.(result);
     onOpenChange(false);
   };
