@@ -118,7 +118,8 @@ function createAuthentication(BrowserWindow) {
         if (store === "steam") {
           const identity = steamIdentity(await session.cookies.get({ url: "https://store.steampowered.com" }));
           if (identity) finish(null, null);
-        } else if (store === "gog" && !url.pathname.includes("login") && !url.hostname.startsWith("auth.")) {
+        } else if (store === "gog" && !/^(?:auth|login)\./.test(url.hostname)) {
+          // GOG's redirect target is /on_login_success, a blank page, so it is the one to check
           const profile = await request(session.fetch.bind(session), "https://embed.gog.com/userData.json", {}, signal);
           if (profile.isLoggedIn && profile.galaxyUserId) finish(null, null);
         } else if (store === "epic" && url.origin === "https://www.epicgames.com" && url.pathname === "/id/api/redirect") {
