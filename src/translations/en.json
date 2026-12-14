@@ -2078,6 +2078,7 @@
       "loading": "Loading reviews…",
       "rating": "{{rating}}/5",
       "retry": "Try again",
+      "showSpecs": "PC specs",
       "specs": "Reviewer's PC specs",
       "stars": "{{rating}} out of 5 stars",
       "title": "Community reviews",

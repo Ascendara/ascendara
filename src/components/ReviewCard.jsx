@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import ProfileImage, { getInitial } from "@/components/ProfileImage";
-import { Heart, HelpCircle, Monitor, Star } from "lucide-react";
+import { ChevronDown, Heart, HelpCircle, Monitor, Star } from "lucide-react";
 import {
   Tooltip,
   TooltipContent,
@@ -40,6 +40,8 @@ const haloColor = textColor => {
 export default function ReviewCard({ review, username, isGuest, liked, onLike }) {
   const { t, language } = useLanguage();
   const [guestInfoOpen, setGuestInfoOpen] = useState(false);
+  const [specsOpen, setSpecsOpen] = useState(false);
+  const specsId = useId();
   const photoURL = !isGuest && review.photoURL;
   const badges = (!isGuest && review.badges) || {};
   // The API only sends this for approved backgrounds of active subscribers
@@ -60,7 +62,8 @@ export default function ReviewCard({ review, username, isGuest, liked, onLike })
   const iconHaloStyle = halo
     ? { filter: `drop-shadow(0 0 1px ${halo}) drop-shadow(0 0 2px ${halo})` }
     : undefined;
-  // PC specs the reviewer chose to share, GPU and CPU first since they matter most
+  // PC specs the reviewer chose to share, GPU and CPU first since they matter
+  // most. Folded behind a toggle so they don't crowd the review.
   const specs = ["gpu", "cpu", "ram", "os"]
     .map(field => ({ field, value: review.specs?.[field] }))
     .filter(spec => typeof spec.value === "string" && spec.value.trim());
@@ -193,26 +196,7 @@ export default function ReviewCard({ review, username, isGuest, liked, onLike })
       <p className="relative whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">
         {review.comments}
       </p>
-      {specs.length > 0 && (
-        <ul
-          className={`relative mt-3 flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] ${metaTextClass}`}
-          aria-label={t("download.reviews.specs")}
-        >
-          <li aria-hidden="true" className="flex items-center" style={iconHaloStyle}>
-            <Monitor className="h-3.5 w-3.5" />
-          </li>
-          {specs.map(spec => (
-            <li
-              key={spec.field}
-              title={`${t(`profile.${spec.field}`)}: ${spec.value}`}
-              className="max-w-full truncate rounded-full border border-border/50 bg-background/40 px-2 py-0.5"
-            >
-              {spec.value}
-            </li>
-          ))}
-        </ul>
-      )}
-      {(formattedDate || onLike) && (
+      {(formattedDate || onLike || specs.length > 0) && (
         <div className="relative mt-3 flex items-center justify-between gap-3">
           {formattedDate ? (
             <time dateTime={date.toISOString()} className={`text-xs ${metaTextClass}`}>
@@ -221,25 +205,62 @@ export default function ReviewCard({ review, username, isGuest, liked, onLike })
           ) : (
             <span />
           )}
-          {onLike && (
-            <button
-              type="button"
-              onClick={onLike}
-              aria-pressed={!!liked}
-              aria-label={t(liked ? "download.reviews.unlike" : "download.reviews.like")}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                liked ? "text-red-500" : metaTextClass
-              }`}
-              style={iconHaloStyle}
-            >
-              <Heart
-                aria-hidden="true"
-                className={`h-3.5 w-3.5 transition-transform ${liked ? "scale-110 fill-red-500" : ""}`}
-              />
-              {Number(review.likeCount) > 0 && <span>{review.likeCount}</span>}
-            </button>
-          )}
+          <div className="flex items-center gap-1">
+            {specs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSpecsOpen(open => !open)}
+                aria-expanded={specsOpen}
+                aria-controls={specsId}
+                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${metaTextClass}`}
+                style={iconHaloStyle}
+              >
+                <Monitor aria-hidden="true" className="h-3.5 w-3.5" />
+                {t("download.reviews.showSpecs")}
+                <ChevronDown
+                  aria-hidden="true"
+                  className={`h-3 w-3 transition-transform ${specsOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+            )}
+            {onLike && (
+              <button
+                type="button"
+                onClick={onLike}
+                aria-pressed={!!liked}
+                aria-label={t(
+                  liked ? "download.reviews.unlike" : "download.reviews.like"
+                )}
+                className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  liked ? "text-red-500" : metaTextClass
+                }`}
+                style={iconHaloStyle}
+              >
+                <Heart
+                  aria-hidden="true"
+                  className={`h-3.5 w-3.5 transition-transform ${liked ? "scale-110 fill-red-500" : ""}`}
+                />
+                {Number(review.likeCount) > 0 && <span>{review.likeCount}</span>}
+              </button>
+            )}
+          </div>
         </div>
+      )}
+      {specs.length > 0 && specsOpen && (
+        <dl
+          id={specsId}
+          aria-label={t("download.reviews.specs")}
+          className="relative mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-md border border-border/50 bg-background/40 px-3 py-2 text-xs"
+        >
+          {specs.map(spec => (
+            <div key={spec.field} className="contents">
+              <dt className={metaTextClass}>{t(`profile.${spec.field}`)}</dt>
+              <dd className="truncate text-foreground/90" title={spec.value}>
+                {spec.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
       )}
     </article>
   );
