@@ -733,6 +733,9 @@ function registerSystemHandlers() {
       ...(Array.isArray(settings.additionalDirectories)
         ? settings.additionalDirectories
         : []),
+      // Ascendara Safekeep's vault only protects the spare DLLs if the user's
+      // antivirus is told to trust it, so it rides along with this exclusion.
+      ...(settings.safekeep ? [require("../downloads/safekeep").vaultRoot(settings)] : []),
     ].filter(Boolean);
     if (directories.length === 0) {
       return fail("noDirectories", "Choose a download folder first.");

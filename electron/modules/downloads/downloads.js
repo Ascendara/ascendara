@@ -1317,6 +1317,40 @@ function registerDownloadHandlers() {
     }
   });
 
+  // Turn Ascendara Safekeep on or off, and optionally move its vault. Only sets
+  // state and creates the folder; the renderer follows with folderExclusion so
+  // Windows Security is asked to trust the vault in the same flow.
+  ipcMain.handle("safekeep-configure", async (_, options = {}) => {
+    try {
+      const enabled = options.enabled !== false;
+      if (
+        options.directory !== undefined &&
+        options.directory !== null &&
+        options.directory !== ""
+      ) {
+        if (typeof options.directory !== "string" || !path.isAbsolute(options.directory))
+          throw new Error("Choose a valid folder for Safekeep.");
+        settingsManager.updateSetting("safekeepDirectory", path.resolve(options.directory));
+      }
+      settingsManager.updateSetting("safekeep", enabled);
+      const vault = safekeep.vaultRoot(settingsManager.getSettings());
+      if (enabled) await fs.ensureDir(vault);
+      return { success: true, enabled, vault };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle("safekeep-status", () => {
+    const settings = settingsManager.getSettings();
+    return {
+      enabled: Boolean(settings.safekeep),
+      excluded: Boolean(settings.excludeFolders),
+      directory: settings.safekeepDirectory || "",
+      vault: safekeep.vaultRoot(settings),
+    };
+  });
+
   // Check an installed game against its filemap. Shared by verify and keep.
   async function checkInstallation(game, libraryDirectory) {
     const target = await dllRepair.resolveTarget(

@@ -387,6 +387,8 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.invoke("keep-unverified-game", game, libraryDirectory),
   repairGameDlls: (game, libraryDirectory) =>
     ipcRenderer.invoke("repair-game-dlls", game, libraryDirectory),
+  safekeepConfigure: options => ipcRenderer.invoke("safekeep-configure", options),
+  safekeepStatus: () => ipcRenderer.invoke("safekeep-status"),
   getLauncherImportState: () => ipcRenderer.invoke("get-launcher-import-state"),
   storeAccounts: {
     state: () => ipcRenderer.invoke("store-accounts-state"),
