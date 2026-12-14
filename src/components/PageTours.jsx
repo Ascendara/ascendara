@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { useGatedPrompt, useHoldPrompts } from "@/lib/promptGate";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDownUp,
@@ -206,6 +207,11 @@ export default function PageTours({ suppressed }) {
   const [promptOpen, setPromptOpen] = useState(false);
   const [running, setRunning] = useState(null);
 
+  // Offers wait for startup dialogs and other prompts; a running tour holds
+  // them off in turn
+  const promptShown = useGatedPrompt("pageTourOffer", promptOpen);
+  useHoldPrompts("pageTour", !!running);
+
   const tour = TOURS[pathname];
   const busy = suppressed || isTourActive || !!running;
 
@@ -236,7 +242,7 @@ export default function PageTours({ suppressed }) {
   }, [tour, busy]);
 
   const answer = accepted => {
-    if (!promptOpen) return;
+    if (!promptShown) return;
     writeStorage(seenKey(offered.id), "1");
     setPromptOpen(false);
     if (accepted) setRunning(offered);
@@ -246,7 +252,7 @@ export default function PageTours({ suppressed }) {
 
   return (
     <>
-      <AlertDialog open={promptOpen} onOpenChange={open => !open && answer(false)}>
+      <AlertDialog open={promptShown} onOpenChange={open => !open && answer(false)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
