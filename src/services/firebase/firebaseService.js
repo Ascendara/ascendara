@@ -3451,9 +3451,10 @@ export const getReviewSpecs = async () => {
  * or stop sharing them (consent false)
  * @param {boolean} consent
  * @param {{os?: string, cpu?: string, gpu?: string, ram?: string}} [specs]
- * @returns {Promise<{consented: boolean, specs: object|null, error: string|null}>}
+ * @param {object} [detected] What this PC reported, so moderators can see edits
+ * @returns {Promise<{consented: boolean, specs: object|null, error: string|null, code?: string}>}
  */
-export const saveReviewSpecs = async (consent, specs) => {
+export const saveReviewSpecs = async (consent, specs, detected) => {
   try {
     const user = auth.currentUser;
     if (!user) {
@@ -3466,13 +3467,13 @@ export const saveReviewSpecs = async (consent, specs) => {
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(consent ? { consent, specs } : { consent }),
+        body: JSON.stringify(consent ? { consent, specs, detected } : { consent }),
       }
     );
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      return { error: data.error || "Failed to save review specs" };
+      return { error: data.error || "Failed to save review specs", code: data.code };
     }
 
     return { consented: data.consented === true, specs: data.specs || null, error: null };

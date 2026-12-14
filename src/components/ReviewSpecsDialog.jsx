@@ -31,18 +31,24 @@ const ReviewSpecsDialog = ({ open, mode = "ask", current, onOpenChange, onSaved 
   const { t } = useTranslation();
   const [specs, setSpecs] = useState(() => tidyReviewSpecs(current));
   const [detecting, setDetecting] = useState(false);
+  // What this PC reports, sent along so moderators can see what was changed
+  const [detected, setDetected] = useState(null);
   const [saving, setSaving] = useState(null);
   const [error, setError] = useState(null);
   const detectRun = useRef(0);
   const asking = mode === "ask";
   const sharing = !!current && hasAnyReviewSpec(current);
 
-  const detect = async () => {
+  // fill puts the result in the fields; otherwise it's only read quietly
+  const detect = async (fill = true) => {
     const run = ++detectRun.current;
-    setDetecting(true);
-    const detected = await readLocalReviewSpecs().catch(() => null);
+    if (fill) setDetecting(true);
+    const result = await readLocalReviewSpecs().catch(() => null);
     if (run !== detectRun.current) return;
-    if (detected) setSpecs(detected);
+    if (result) {
+      setDetected(result);
+      if (fill) setSpecs(result);
+    }
     setDetecting(false);
   };
 
@@ -58,6 +64,7 @@ const ReviewSpecsDialog = ({ open, mode = "ask", current, onOpenChange, onSaved 
     setError(null);
     if (sharing) {
       setSpecs(tidyReviewSpecs(current));
+      detect(false);
     } else {
       detect();
     }
@@ -73,7 +80,11 @@ const ReviewSpecsDialog = ({ open, mode = "ask", current, onOpenChange, onSaved 
     }
     setSaving(consent ? "share" : "stop");
     setError(null);
-    const result = await saveReviewSpecs(consent, consent ? tidy : undefined);
+    const result = await saveReviewSpecs(
+      consent,
+      consent ? tidy : undefined,
+      consent && detected ? tidyReviewSpecs(detected) : undefined
+    );
     setSaving(null);
     if (result.error) {
       // Saying no shouldn't trap anyone in the dialog; it asks again next time
@@ -81,7 +92,13 @@ const ReviewSpecsDialog = ({ open, mode = "ask", current, onOpenChange, onSaved 
         onOpenChange(false);
         return;
       }
-      setError(t("profile.reviewSpecs.error"));
+      setError(
+        t(
+          result.code === "inappropriate_language"
+            ? "profile.reviewSpecs.inappropriate"
+            : "profile.reviewSpecs.error"
+        )
+      );
       return;
     }
     if (!asking) {
@@ -142,7 +159,7 @@ const ReviewSpecsDialog = ({ open, mode = "ask", current, onOpenChange, onSaved 
               variant="ghost"
               size="sm"
               className="h-8 shrink-0 gap-1.5 text-xs"
-              onClick={detect}
+              onClick={() => detect()}
               disabled={busy}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${detecting ? "animate-spin" : ""}`} />

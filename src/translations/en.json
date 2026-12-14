@@ -4351,6 +4351,7 @@
       "editTitle": "Review specs",
       "emptyError": "Fill in at least one spec.",
       "error": "Your specs could not be saved. Try again.",
+      "inappropriate": "Your specs contain language that isn't allowed. Change it and try again.",
       "notDetected": "Not detected",
       "notShared": "Not shown on your reviews",
       "privacy": "Your specs are sent to Ascendara's servers only for your reviews in the official index and aren't used for anything else. They're added to every review you've left and every one you leave from now on. You can change or remove them anytime from your Profile.",
