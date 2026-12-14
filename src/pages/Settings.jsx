@@ -301,6 +301,7 @@ function Settings() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [exclusionLoading, setExclusionLoading] = useState(false);
   const [safekeepLoading, setSafekeepLoading] = useState(false);
+  const [safekeepVault, setSafekeepVault] = useState("");
   const [controllerConnected, setControllerConnected] = useState(false);
   const [runners, setRunners] = useState([]);
   const [selectedRunner, setSelectedRunner] = useState("auto");
@@ -346,9 +347,33 @@ function Settings() {
     setExclusionLoading(false);
   };
 
+  // The vault path is needed so users on a non-Defender antivirus know which
+  // folder to exclude themselves.
+  useEffect(() => {
+    window.electron.safekeepStatus?.().then(status => {
+      if (status?.vault) setSafekeepVault(status.vault);
+    });
+  }, []);
+
+  // Folders that must be excluded from the user's antivirus for Safekeep to work.
+  const safekeepFolders = [
+    settings.downloadDirectory,
+    ...(Array.isArray(settings.additionalDirectories)
+      ? settings.additionalDirectories
+      : []),
+    safekeepVault,
+  ].filter(Boolean);
+
+  // For antivirus Ascendara can't control, the user excludes the folders and
+  // confirms it here, since there's nothing to verify automatically.
+  const handleSafekeepManualConfirm = () => {
+    handleSettingChange("safekeepManualExclusion", true);
+    toast.success(t("settings.safekeep.manualConfirmed"));
+  };
+
   // Ascendara Safekeep keeps a spare copy of online-fix DLLs in a folder the
-  // user excludes from Windows Security, so turning it on also makes sure that
-  // exclusion is in place.
+  // user excludes from their antivirus, so turning it on also tries to set up
+  // the Windows Defender exclusion automatically.
   const handleSafekeepToggle = async () => {
     const newValue = !settings.safekeep;
     setSafekeepLoading(true);
@@ -1884,48 +1909,85 @@ function Settings() {
                       )}
                     </div>
 
-                    {settings.safekeep && !settings.excludeFolders && (
-                      <div className="flex flex-col gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground">
-                        <div className="flex items-start gap-2">
-                          <CircleAlert
-                            size={16}
-                            className="mt-0.5 shrink-0 text-amber-500"
-                          />
-                          <div className="space-y-1">
-                            <p className="font-medium">
-                              {t("settings.safekeep.warningTitle")}
+                    {settings.safekeep &&
+                      !settings.excludeFolders &&
+                      !settings.safekeepManualExclusion && (
+                        <div className="flex flex-col gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground">
+                          <div className="flex items-start gap-2">
+                            <CircleAlert
+                              size={16}
+                              className="mt-0.5 shrink-0 text-amber-500"
+                            />
+                            <div className="space-y-1">
+                              <p className="font-medium">
+                                {t("settings.safekeep.warningTitle")}
+                              </p>
+                              <p className="text-muted-foreground">
+                                {t("settings.safekeep.warningBody")}
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Windows Defender: Ascendara can set the exclusion itself. */}
+                          <div className="space-y-1.5 pl-6">
+                            <p className="text-xs font-medium">
+                              {t("settings.safekeep.defenderOption")}
                             </p>
-                            <p className="text-muted-foreground">
-                              {t("settings.safekeep.warningBody")}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={exclusionLoading}
+                              onClick={handleExclusionToggle}
+                            >
+                              {exclusionLoading ? (
+                                <Loader className="mr-2 h-4 w-4 animate-spin" />
+                              ) : null}
+                              {t("settings.safekeep.fix")}
+                            </Button>
+                          </div>
+
+                          {/* Any other antivirus: the user excludes the folders and confirms. */}
+                          <div className="space-y-1.5 border-t border-amber-500/20 pl-6 pt-3">
+                            <p className="text-xs font-medium">
+                              {t("settings.safekeep.otherAvOption")}
                             </p>
+                            <p className="text-xs text-muted-foreground">
+                              {t("settings.safekeep.otherAvBody")}
+                            </p>
+                            <ul className="space-y-1 rounded-md border border-border bg-background/60 p-2">
+                              {safekeepFolders.map(folder => (
+                                <li
+                                  key={folder}
+                                  className="truncate font-mono text-xs"
+                                  title={folder}
+                                >
+                                  {folder}
+                                </li>
+                              ))}
+                            </ul>
+                            <div className="flex items-center gap-3 pt-0.5">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={handleSafekeepManualConfirm}
+                              >
+                                {t("settings.safekeep.manualDone")}
+                              </Button>
+                              <a
+                                className="cursor-pointer text-sm text-primary hover:underline"
+                                onClick={() =>
+                                  window.electron.openURL(
+                                    "https://ascendara.app/docs/features/safekeep#when-safekeep-isnt-working"
+                                  )
+                                }
+                              >
+                                {t("settings.safekeep.troubleshoot")}
+                                <ExternalLink className="mb-1 ml-1 inline-block h-3 w-3" />
+                              </a>
+                            </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 pl-6">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={exclusionLoading}
-                            onClick={handleExclusionToggle}
-                          >
-                            {exclusionLoading ? (
-                              <Loader className="mr-2 h-4 w-4 animate-spin" />
-                            ) : null}
-                            {t("settings.safekeep.fix")}
-                          </Button>
-                          <a
-                            className="cursor-pointer text-sm text-primary hover:underline"
-                            onClick={() =>
-                              window.electron.openURL(
-                                "https://ascendara.app/docs/features/safekeep#when-safekeep-isnt-working"
-                              )
-                            }
-                          >
-                            {t("settings.safekeep.troubleshoot")}
-                            <ExternalLink className="mb-1 ml-1 inline-block h-3 w-3" />
-                          </a>
-                        </div>
-                      </div>
-                    )}
+                      )}
                   </div>
                 ) : null}
 

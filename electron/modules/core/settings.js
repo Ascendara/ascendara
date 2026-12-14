@@ -146,6 +146,9 @@ class SettingsManager {
       // user-excluded folder so they can be restored without re-downloading.
       safekeep: false,
       safekeepDirectory: "",
+      // Set when the user confirms they excluded the folders in a non-Defender
+      // antivirus themselves, which Ascendara can't verify or do for them.
+      safekeepManualExclusion: false,
       prioritizeTorboxOverSeamless: false,
       crackDirectory: "",
       torboxApiKey: "",
