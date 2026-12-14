@@ -6241,6 +6241,7 @@
         },
         "otherAntivirus": "Using another antivirus, like Norton, McAfee, Avast or Bitdefender? Ascendara can't change it for you, so add this folder as an exclusion in that app instead.",
         "retry": "Try again",
+        "safekeep": "Turns on Ascendara Safekeep, which keeps a spare copy of each game's online-fix files so they can be restored without re-downloading.",
         "scope": "Only this folder is skipped. The rest of your PC stays protected.",
         "skip": "Skip for now",
         "skipDialog": {

@@ -19,6 +19,7 @@ import {
   Rocket,
   Shield,
   ShieldCheck,
+  Undo2,
   Download,
   PuzzleIcon,
   PackageOpen,
@@ -866,6 +867,9 @@ const Welcome = ({ welcomeData, onComplete }) => {
   const handleEnableProtection = async () => {
     setProtectLoading(true);
     try {
+      // Turn on Ascendara Safekeep first so its vault is covered by the same
+      // exclusion, then protect the folders in one administrator prompt.
+      await window.electron.safekeepConfigure?.({ enabled: true });
       const result = await window.electron.folderExclusion(true);
       setProtectResult(result || { success: false, reason: "failed" });
       if (result?.success) folderCheck.reset();
@@ -1976,6 +1980,10 @@ const Welcome = ({ welcomeData, onComplete }) => {
                       <div className="flex items-start gap-2">
                         <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
                         <p>{t("welcome.setup.protect.adminPrompt")}</p>
+                      </div>
+                      <div className="flex items-start gap-2">
+                        <Undo2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                        <p>{t("welcome.setup.protect.safekeep")}</p>
                       </div>
                       <div className="flex items-start gap-2">
                         <Shield className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
