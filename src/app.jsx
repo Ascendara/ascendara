@@ -13,7 +13,6 @@ import MiniPlayer from "@/components/MiniPlayer";
 import { enablePageTours } from "@/components/PageTours";
 import SupportDialog from "@/components/SupportDialog";
 import TestimonialDialog from "@/components/TestimonialDialog";
-import PlatformWarningDialog from "@/components/PlatformWarningDialog";
 import WatcherWarnDialog from "@/components/WatcherWarnDialog";
 import BrokenVersionDialog from "@/components/BrokenVersionDialog";
 import IndexRecoveryNotice from "@/components/IndexRecoveryNotice";
@@ -29,7 +28,7 @@ import LivePingDialog from "@/components/LivePingDialog";
 import MissingDllDialog from "@/components/MissingDllDialog";
 import ReviewSpecsDialog from "@/components/ReviewSpecsDialog";
 import { LanguageProvider } from "@/context/LanguageContext";
-import { TourProvider } from "@/context/TourContext";
+import { TourProvider, useTour } from "@/context/TourContext";
 import { ThemeProvider, useTheme, isDarkTheme } from "@/context/ThemeContext";
 import { SettingsProvider, useSettings } from "@/context/SettingsContext";
 import DebridBackgroundTasks from "@/components/DebridBackgroundTasks";
@@ -123,6 +122,7 @@ import "@/services/app/notificationSoundService";
 import { usesOfficialIndex } from "@/lib/combinedSources";
 import { GLOBAL_TOAST_SAFE_AREA_OFFSET } from "@/lib/toastSafeArea";
 import { getActiveGamepad } from "@/lib/gamepad";
+import { useGatedPrompt, useHoldPrompts, usePromptsBlocked } from "@/lib/promptGate";
 import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 import { AlertTriangle, RefreshCwIcon, X, Circle, Square, Triangle } from "lucide-react";
 import {
@@ -154,6 +154,10 @@ function PageLoading() {
 
 const TESTIMONIAL_MIN_LAUNCHES = 15;
 const TESTIMONIAL_MIN_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+// Startup dialogs that show even during the welcome flow or a tour
+const URGENT_STARTUP_DIALOGS = new Set(["repair", "brokenVersion"]);
+// Pause between one startup dialog closing and the next opening
+const STARTUP_DIALOG_GAP_MS = 400;
 
 const pagePreloads = [];
 
@@ -279,7 +283,6 @@ const TrialWarningChecker = () => {
         ) {
           setTrialDaysRemaining(accessStatus.daysRemaining);
           setShowTrialWarning(true);
-          localStorage.setItem(reminderKey, "shown");
         }
       } catch (error) {
         console.error("[TrialWarningChecker] Error checking trial status:", error);
@@ -296,13 +299,21 @@ const TrialWarningChecker = () => {
     };
   }, [user?.uid]);
 
+  // Waits for any other prompt to close, and only counts as shown once it is
+  const open = useGatedPrompt("trialWarning", showTrialWarning);
+  useEffect(() => {
+    if (open && user?.uid) {
+      localStorage.setItem(`ascend-trial-ending-reminder:${user.uid}`, "shown");
+    }
+  }, [open, user?.uid]);
+
   const handleSubscribe = () => {
     setShowTrialWarning(false);
     navigate("/ascend");
   };
 
   return (
-    <AlertDialog open={showTrialWarning} onOpenChange={setShowTrialWarning}>
+    <AlertDialog open={open} onOpenChange={setShowTrialWarning}>
       <AlertDialogContent className="border-border">
         <AlertDialogHeader>
           <div className="flex items-center gap-4">
@@ -376,8 +387,10 @@ const GiantBombMigrationWarning = () => {
     setShowWarning(false);
   };
 
+  const open = useGatedPrompt("giantBombMigration", showWarning);
+
   return (
-    <AlertDialog open={showWarning} onOpenChange={setShowWarning}>
+    <AlertDialog open={open} onOpenChange={setShowWarning}>
       <AlertDialogContent className="border-border">
         <AlertDialogHeader>
           <div className="flex items-center gap-4">
@@ -522,6 +535,8 @@ const ControllerDetectionPrompt = () => {
   const [selectedButton, setSelectedButton] = useState("confirm");
   const canAcceptInputRef = useRef(false);
   const prevButtonsRef = useRef({ confirm: false, cancel: false });
+  // Waits for startup dialogs and other prompts before showing
+  const open = useGatedPrompt("controller", showPrompt);
 
   useEffect(() => {
     if (hasPromptedRef.current) return;
@@ -567,7 +582,7 @@ const ControllerDetectionPrompt = () => {
   }, [showPrompt]);
 
   useEffect(() => {
-    if (!showPrompt) {
+    if (!open) {
       canAcceptInputRef.current = false;
       return;
     }
@@ -608,7 +623,7 @@ const ControllerDetectionPrompt = () => {
       clearInterval(intervalId);
       clearTimeout(inputDelayTimeout);
     };
-  }, [showPrompt]);
+  }, [open]);
 
   const handleEnterBigPicture = () => {
     setShowPrompt(false);
@@ -620,7 +635,7 @@ const ControllerDetectionPrompt = () => {
   };
 
   return (
-    <AlertDialog open={showPrompt} onOpenChange={setShowPrompt}>
+    <AlertDialog open={open} onOpenChange={setShowPrompt}>
       <AlertDialogContent className="border-border">
         <AlertDialogHeader>
           <div className="flex items-center gap-4">
@@ -1241,7 +1256,6 @@ const AppRoutes = () => {
   // animations to play, so they never pop in over a half-loaded app.
   const [startupSettled, setStartupSettled] = useState(false);
   const [showSupportDialog, setShowSupportDialog] = useState(false);
-  const [showPlatformWarning, setShowPlatformWarning] = useState(false);
   const [isBrokenVersion, setIsBrokenVersion] = useState(false);
   const [showFirstIndexDialog, setShowFirstIndexDialog] = useState(false);
   const [showBranchWelcome, setShowBranchWelcome] = useState(false);
@@ -1349,7 +1363,6 @@ const AppRoutes = () => {
   // Long-time users (a month installed, 15+ launches) are asked once for a
   // testimonial, after the changelog and any other startup dialogs are done.
   const [testimonialInstalledAt, setTestimonialInstalledAt] = useState(null);
-  const [showTestimonial, setShowTestimonial] = useState(false);
   useEffect(() => {
     if (!startupSettled) return;
     const checkTestimonial = async () => {
@@ -1372,30 +1385,12 @@ const AppRoutes = () => {
     if (!import.meta.env.DEV) return;
     window.showTestimonial = () => {
       setTestimonialInstalledAt(Date.now() - TESTIMONIAL_MIN_AGE_MS);
-      setShowTestimonial(true);
     };
     return () => {
       delete window.showTestimonial;
     };
   }, []);
 
-  const startupDialogOpen =
-    showChangelog ||
-    showSupportDialog ||
-    showWatcherWarn ||
-    showBranchWelcome ||
-    showPlatformWarning ||
-    isBrokenVersion ||
-    showFirstIndexDialog ||
-    missingAppFiles.length > 0;
-  useEffect(() => {
-    if (!testimonialInstalledAt || showTestimonial || startupDialogOpen) return;
-    const timer = setTimeout(() => {
-      setShowTestimonial(true);
-      window.electron.setTimestampValue("hasShownTestimonial", true);
-    }, 1000);
-    return () => clearTimeout(timer);
-  }, [testimonialInstalledAt, showTestimonial, startupDialogOpen]);
   useEffect(() => {
     const initializeApp = async () => {
       if (hasChecked.current) return;
@@ -1703,6 +1698,56 @@ const AppRoutes = () => {
       active = false;
     };
   }, [startupSettled, showWelcome, user?.uid, reviewSpecsCheck]);
+
+  // Startup dialogs show one at a time, most important first, so they never
+  // stack. Each stays queued until it's answered; one that's showing isn't
+  // replaced by a more important one arriving later. Repairs and a broken
+  // version can't wait for the welcome flow or tour, everything else can.
+  const { isTourActive } = useTour();
+  const startupQueue = [
+    missingAppFiles.length > 0 && "repair",
+    isBrokenVersion && "brokenVersion",
+    showWatcherWarn && "watcher",
+    showChangelog && "changelog",
+    showFirstIndexDialog && "firstIndex",
+    showBranchWelcome && "branchWelcome",
+    appBranch && liveUpdateOffer && "liveUpdateOffer",
+    askLivePing && "livePing",
+    askReviewSpecs && "reviewSpecs",
+    showSupportDialog && "support",
+    testimonialInstalledAt && "testimonial",
+  ].filter(Boolean);
+  const inWelcomeOrTour =
+    !!showWelcome || location.pathname === "/welcome" || isTourActive;
+  const promptsBlocked = usePromptsBlocked("startup");
+  const readyPrompts = startupSettled
+    ? startupQueue.filter(id => URGENT_STARTUP_DIALOGS.has(id) || !inWelcomeOrTour)
+    : [];
+  const [activePrompt, setActivePrompt] = useState(null);
+  const activeStillQueued = !!activePrompt && readyPrompts.includes(activePrompt);
+  const nextPrompt = promptsBlocked ? null : readyPrompts[0] || null;
+  useEffect(() => {
+    if (activeStillQueued) return;
+    if (activePrompt) {
+      setActivePrompt(null);
+      return;
+    }
+    if (!nextPrompt) return;
+    // A short gap lets the previous dialog animate out first
+    const timer = setTimeout(() => setActivePrompt(nextPrompt), STARTUP_DIALOG_GAP_MS);
+    return () => clearTimeout(timer);
+  }, [activePrompt, activeStillQueued, nextPrompt]);
+  useEffect(() => {
+    if (activePrompt === "testimonial") {
+      window.electron.setTimestampValue("hasShownTestimonial", true);
+    }
+  }, [activePrompt]);
+  // Until startup is over, and while a startup dialog is showing or waiting,
+  // other prompts (controller, trial reminder, page tours...) hold off
+  useHoldPrompts(
+    "startup",
+    !startupSettled || inWelcomeOrTour || !!activePrompt || readyPrompts.length > 0
+  );
 
   useEffect(() => {
     if (!firstPageReady || !user?.uid) return;
@@ -2234,73 +2279,56 @@ const AppRoutes = () => {
           </Route>
         </Routes>
       )}
-      {startupSettled && showSupportDialog && (
+      {activePrompt === "support" && (
         <SupportDialog onClose={() => setShowSupportDialog(false)} />
       )}
-      {showTestimonial && (
+      {activePrompt === "testimonial" && (
         <TestimonialDialog
           installedAt={testimonialInstalledAt}
-          onClose={() => {
-            setShowTestimonial(false);
-            setTestimonialInstalledAt(null);
-          }}
+          onClose={() => setTestimonialInstalledAt(null)}
         />
       )}
-      {startupSettled && showPlatformWarning && (
-        <PlatformWarningDialog onClose={() => setShowPlatformWarning(false)} />
-      )}
-      {startupSettled && isBrokenVersion && (
+      {activePrompt === "brokenVersion" && (
         <BrokenVersionDialog onClose={() => setIsBrokenVersion(false)} />
       )}
-      {startupSettled && showFirstIndexDialog && (
+      {activePrompt === "firstIndex" && (
         <FirstIndexDialog onClose={() => setShowFirstIndexDialog(false)} />
       )}
       <RepairAscendaraDialog
-        open={startupSettled && missingAppFiles.length > 0}
+        open={activePrompt === "repair"}
         onOpenChange={open => !open && setMissingAppFiles([])}
         missingFiles={missingAppFiles}
       />
       <BranchWelcomeDialog
         branch={appBranch}
-        open={startupSettled && showBranchWelcome}
+        open={activePrompt === "branchWelcome"}
         onOpenChange={setShowBranchWelcome}
       />
       <LiveUpdateOfferDialog
         branch={appBranch}
         version={liveUpdateOffer}
-        open={startupSettled && !!appBranch && !!liveUpdateOffer && !showBranchWelcome}
+        open={activePrompt === "liveUpdateOffer"}
         onOpenChange={open => !open && setLiveUpdateOffer(null)}
       />
       <WatcherWarnDialog
-        open={startupSettled && showWatcherWarn}
+        open={activePrompt === "watcher"}
         onOpenChange={setShowWatcherWarn}
       />
       <LivePingDialog
-        open={
-          askLivePing &&
-          !showChangelog &&
-          !showSupportDialog &&
-          location.pathname !== "/welcome"
-        }
+        open={activePrompt === "livePing"}
         onAnswer={answer => {
           setAskLivePing(false);
           updateSetting("livePing", answer);
         }}
       />
       <ChangelogDialog
-        open={startupSettled && showChangelog}
+        open={activePrompt === "changelog"}
         onOpenChange={setShowChangelog}
         currentVersion={changelogPreviewVersion || __APP_VERSION__}
         includeDrafts={!!changelogPreviewVersion}
       />
       <ReviewSpecsDialog
-        open={
-          askReviewSpecs &&
-          !startupDialogOpen &&
-          !askLivePing &&
-          !showTestimonial &&
-          location.pathname !== "/welcome"
-        }
+        open={activePrompt === "reviewSpecs"}
         mode="ask"
         onOpenChange={open => !open && setAskReviewSpecs(false)}
       />
