@@ -1843,35 +1843,88 @@ function Settings() {
                 ) : null}
 
                 {isOnWindows ? (
-                  <div
-                    id="safekeep"
-                    className="mb-6 flex items-center justify-between"
-                  >
-                    <div className="space-y-2">
-                      <Label>
-                        {t("settings.safekeep.title")}{" "}
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <CircleHelp className="mb-0.5 inline h-4 w-4 cursor-help text-muted-foreground" />
-                            </TooltipTrigger>
-                            <TooltipContent className="max-w-xs text-secondary">
-                              {t("settings.safekeep.tooltip")}
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      </Label>
-                      <p className="pr-2 text-sm text-muted-foreground">
-                        {t("settings.safekeep.description")}
-                      </p>
+                  <div id="safekeep" className="mb-6 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="space-y-2">
+                        <Label>
+                          {t("settings.safekeep.title")}{" "}
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <CircleHelp className="mb-0.5 inline h-4 w-4 cursor-help text-muted-foreground" />
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-xs text-secondary">
+                                {t("settings.safekeep.tooltip")}
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>{" "}
+                          <a
+                            className="cursor-pointer text-sm font-normal text-primary hover:underline"
+                            onClick={() =>
+                              window.electron.openURL(
+                                "https://ascendara.app/docs/features/safekeep"
+                              )
+                            }
+                          >
+                            {t("common.learnMore")}
+                            <ExternalLink className="mb-1 ml-1 inline-block h-3 w-3" />
+                          </a>
+                        </Label>
+                        <p className="pr-2 text-sm text-muted-foreground">
+                          {t("settings.safekeep.description")}
+                        </p>
+                      </div>
+                      {safekeepLoading ? (
+                        <Loader className="h-6 w-6 animate-spin text-muted-foreground" />
+                      ) : (
+                        <Switch
+                          checked={settings.safekeep}
+                          onCheckedChange={handleSafekeepToggle}
+                        />
+                      )}
                     </div>
-                    {safekeepLoading ? (
-                      <Loader className="h-6 w-6 animate-spin text-muted-foreground" />
-                    ) : (
-                      <Switch
-                        checked={settings.safekeep}
-                        onCheckedChange={handleSafekeepToggle}
-                      />
+
+                    {settings.safekeep && !settings.excludeFolders && (
+                      <div className="flex flex-col gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground">
+                        <div className="flex items-start gap-2">
+                          <CircleAlert
+                            size={16}
+                            className="mt-0.5 shrink-0 text-amber-500"
+                          />
+                          <div className="space-y-1">
+                            <p className="font-medium">
+                              {t("settings.safekeep.warningTitle")}
+                            </p>
+                            <p className="text-muted-foreground">
+                              {t("settings.safekeep.warningBody")}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 pl-6">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={exclusionLoading}
+                            onClick={handleExclusionToggle}
+                          >
+                            {exclusionLoading ? (
+                              <Loader className="mr-2 h-4 w-4 animate-spin" />
+                            ) : null}
+                            {t("settings.safekeep.fix")}
+                          </Button>
+                          <a
+                            className="cursor-pointer text-sm text-primary hover:underline"
+                            onClick={() =>
+                              window.electron.openURL(
+                                "https://ascendara.app/docs/features/safekeep#when-safekeep-isnt-working"
+                              )
+                            }
+                          >
+                            {t("settings.safekeep.troubleshoot")}
+                            <ExternalLink className="mb-1 ml-1 inline-block h-3 w-3" />
+                          </a>
+                        </div>
+                      </div>
                     )}
                   </div>
                 ) : null}

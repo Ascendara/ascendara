@@ -2893,6 +2893,7 @@
       "exclusionAdded": "Added your game folders to Windows Security. Verify the game to restore the missing files.",
       "exclusionFailed": "Couldn't update Windows Security.",
       "guidance": "If Ascendara Safekeep has a spare copy, restore it in one click. Otherwise add your game folders to Windows Security so it stops removing them, then verify the game.",
+      "learnMore": "Read about this and how to fix it",
       "message": "Ascendara can't launch {{game}} because {{files}} is missing. Your antivirus most likely removed it — online-fix files are often flagged, even though they're part of the game.",
       "restore": "Restore from Safekeep",
       "restoring": "Restoring…",
@@ -5054,7 +5055,11 @@
       "tooltip": "The spare files are stored in the clear in a folder you exclude from Windows Security. Ascendara never hides them from your antivirus.",
       "enabled": "Safekeep is on. Ascendara will keep a spare copy of new games' online-fix files.",
       "exclusionNeeded": "Safekeep is on, but Windows Security still needs to trust the folder. Turn on Protect Directories from Defender to finish.",
-      "failed": "Couldn't turn on Safekeep."
+      "failed": "Couldn't turn on Safekeep.",
+      "warningTitle": "Safekeep isn't working properly",
+      "warningBody": "Your download folders aren't excluded from Windows Security, so your antivirus can remove a game's files before Ascendara sets aside a spare copy. New downloads won't be protected until you fix this.",
+      "fix": "Fix it",
+      "troubleshoot": "Troubleshoot"
     },
     "exportTheme": "Export",
     "extraGameOptions": "Extra Game Options",

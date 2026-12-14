@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader, ShieldAlert, ShieldCheck, Undo2 } from "lucide-react";
+import { ExternalLink, Loader, ShieldAlert, ShieldCheck, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -149,6 +149,22 @@ const MissingDllDialog = ({ open, info, onClose, t }) => {
                 defaultValue:
                   "If Ascendara Safekeep has a spare copy, restore it in one click. Otherwise add your game folders to Windows Security so it stops removing them, then verify the game.",
               })}
+            </span>
+            <span className="block">
+              <button
+                type="button"
+                className="inline-flex items-center text-sm font-medium text-primary hover:underline"
+                onClick={() =>
+                  window.electron.openURL(
+                    "https://ascendara.app/docs/features/safekeep#when-safekeep-isnt-working"
+                  )
+                }
+              >
+                {t("gameScreen.missingDll.learnMore", {
+                  defaultValue: "Read about this and how to fix it",
+                })}
+                <ExternalLink className="ml-1 h-3 w-3" />
+              </button>
             </span>
           </AlertDialogDescription>
         </AlertDialogHeader>
