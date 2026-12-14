@@ -31,12 +31,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { EmptyState, Panel, StatStrip } from "@/pages/ascend/primitives";
 
 import { cn as Cn } from "@/lib/utils";
-import { formatGpuRenderer } from "@/lib/gpuRenderer";
+import { webglGpuName as WebGLGpuName } from "@/lib/reviewSpecs";
 import {
   getUserStatus as GetUserStatus,
   syncProfileToAscend as SyncProfileToAscend,
   getProfileStats as GetProfileStats,
   recomputeProfileStats as RecomputeProfileStats,
+  getReviewSpecs as GetReviewSpecs,
 } from "@/services/firebase/firebaseService";
 import {
   Archive,
@@ -63,6 +64,7 @@ import {
 } from "lucide-react";
 import EarnedBadges from "@/components/EarnedBadges";
 import ProfileReviews from "@/components/ProfileReviews";
+import ReviewSpecsDialog from "@/components/ReviewSpecsDialog";
 import GameContextMenu from "@/components/GameContextMenu";
 import gameService from "@/services/games/gameService";
 
@@ -131,30 +133,6 @@ const CompareAchievementEntries = (Left, Right) => {
 };
 
 const UnknownDeviceInfo = Value => !Value || Value === "Unknown";
-
-const WebGLGpuName = () => {
-  try {
-    const Canvas = document.createElement("canvas");
-    const Context = Canvas.getContext("webgl") || Canvas.getContext("experimental-webgl");
-
-    if (!Context) {
-      return null;
-    }
-
-    const DebugInfo = Context.getExtension("WEBGL_debug_renderer_info");
-
-    if (!DebugInfo) {
-      return null;
-    }
-
-    const Renderer = Context.getParameter(DebugInfo.UNMASKED_RENDERER_WEBGL);
-
-    return formatGpuRenderer(Renderer);
-  } catch (error) {
-    console.warn(`[Profile] Couldn't read the GPU from WebGL.`, error);
-    return null;
-  }
-};
 
 const Profile = () => {
   const { t: T } = UseLanguage();
@@ -310,6 +288,9 @@ const Profile = () => {
   const [RemovingDownloadHistoryIndex, SetRemovingDownloadHistoryIndex] = UseState(null);
 
   const [UserStatus, SetUserStatus] = UseState("online");
+  // The PC specs shown on this member's reviews; null until loaded
+  const [ReviewSpecs, SetReviewSpecs] = UseState(null);
+  const [ReviewSpecsOpen, SetReviewSpecsOpen] = UseState(false);
 
   const [ActiveEmojiCategoryId, SetActiveEmojiCategoryId] = UseState(
     EmojiCategories[0].id
@@ -390,6 +371,19 @@ const Profile = () => {
 
     LoadStatus();
 
+    return () => {
+      DidCancel = true;
+    };
+  }, [User?.uid]);
+
+  UseEffect(() => {
+    SetReviewSpecs(null);
+    if (!User?.uid) return;
+    let DidCancel = false;
+    GetReviewSpecs().then(Result => {
+      if (DidCancel || Result.error) return;
+      SetReviewSpecs({ consented: Result.consented, specs: Result.specs });
+    });
     return () => {
       DidCancel = true;
     };
@@ -1529,7 +1523,12 @@ const Profile = () => {
             )}
           </Panel>
 
-          {IsAscendUser && <ProfileReviews user={UserData} />}
+          {IsAscendUser && (
+            <ProfileReviews
+              user={UserData}
+              sharedSpecs={ReviewSpecs ? ReviewSpecs.specs : undefined}
+            />
+          )}
 
           <Panel data-tour="profile-history" className="overflow-hidden">
             <PanelHeader
@@ -1642,7 +1641,41 @@ const Profile = () => {
                 </div>
               ))}
             </dl>
+            {IsAscendUser && ReviewSpecs && (
+              <div className="flex items-center justify-between gap-3 border-t border-border/50 px-5 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{T("profile.reviewSpecs.title")}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {ReviewSpecs.consented
+                      ? T("profile.reviewSpecs.shared")
+                      : T("profile.reviewSpecs.notShared")}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0 gap-1.5"
+                  onClick={() => SetReviewSpecsOpen(true)}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  {ReviewSpecs.consented
+                    ? T("profile.reviewSpecs.edit")
+                    : T("profile.reviewSpecs.share")}
+                </Button>
+              </div>
+            )}
           </Panel>
+          {IsAscendUser && (
+            <ReviewSpecsDialog
+              open={ReviewSpecsOpen}
+              mode="edit"
+              current={ReviewSpecs?.consented ? ReviewSpecs.specs : null}
+              onOpenChange={SetReviewSpecsOpen}
+              onSaved={Result =>
+                SetReviewSpecs({ consented: Result.consented, specs: Result.specs })
+              }
+            />
+          )}
 
           <Panel data-tour="profile-notes" className="overflow-hidden">
             <PanelHeader

@@ -150,8 +150,9 @@ function ReviewItem({ review, user }) {
 }
 
 // The signed-in member's own written reviews on their Profile page, with their
-// review rank on top
-export default function ProfileReviews({ user }) {
+// review rank on top. sharedSpecs, once known, replaces the specs on every
+// review, so a change made on the Profile shows without reloading the list.
+export default function ProfileReviews({ user, sharedSpecs }) {
   const { t } = useLanguage();
   const [reviews, setReviews] = useState([]);
   const [status, setStatus] = useState("loading");
@@ -239,7 +240,9 @@ export default function ProfileReviews({ user }) {
               {shown.map((review, index) => (
                 <ReviewItem
                   key={review.id || `${review.gameID}-${index}`}
-                  review={review}
+                  review={
+                    sharedSpecs === undefined ? review : { ...review, specs: sharedSpecs }
+                  }
                   user={user}
                 />
               ))}
