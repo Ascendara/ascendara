@@ -300,6 +300,7 @@ function Settings() {
   const [testingVersion, setTestingVersion] = useState("");
   const [isDownloading, setIsDownloading] = useState(false);
   const [exclusionLoading, setExclusionLoading] = useState(false);
+  const [safekeepLoading, setSafekeepLoading] = useState(false);
   const [controllerConnected, setControllerConnected] = useState(false);
   const [runners, setRunners] = useState([]);
   const [selectedRunner, setSelectedRunner] = useState("auto");
@@ -343,6 +344,35 @@ function Settings() {
       toast.error("Error updating exclusions.");
     }
     setExclusionLoading(false);
+  };
+
+  // Ascendara Safekeep keeps a spare copy of online-fix DLLs in a folder the
+  // user excludes from Windows Security, so turning it on also makes sure that
+  // exclusion is in place.
+  const handleSafekeepToggle = async () => {
+    const newValue = !settings.safekeep;
+    setSafekeepLoading(true);
+    try {
+      const result = await window.electron.safekeepConfigure({ enabled: newValue });
+      if (!result?.success) {
+        toast.error(result?.error || t("settings.safekeep.failed"));
+        setSafekeepLoading(false);
+        return;
+      }
+      handleSettingChange("safekeep", newValue);
+      if (newValue) {
+        const exclusion = await window.electron.folderExclusion(true);
+        if (exclusion?.success) {
+          handleSettingChange("excludeFolders", true);
+          toast.success(t("settings.safekeep.enabled"));
+        } else {
+          toast.warning(t("settings.safekeep.exclusionNeeded"));
+        }
+      }
+    } catch (e) {
+      toast.error(t("settings.safekeep.failed"));
+    }
+    setSafekeepLoading(false);
   };
 
   useEffect(() => {
@@ -1807,6 +1837,40 @@ function Settings() {
                       <Switch
                         checked={settings.excludeFolders}
                         onCheckedChange={handleExclusionToggle}
+                      />
+                    )}
+                  </div>
+                ) : null}
+
+                {isOnWindows ? (
+                  <div
+                    id="safekeep"
+                    className="mb-6 flex items-center justify-between"
+                  >
+                    <div className="space-y-2">
+                      <Label>
+                        {t("settings.safekeep.title")}{" "}
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <CircleHelp className="mb-0.5 inline h-4 w-4 cursor-help text-muted-foreground" />
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-xs text-secondary">
+                              {t("settings.safekeep.tooltip")}
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      </Label>
+                      <p className="pr-2 text-sm text-muted-foreground">
+                        {t("settings.safekeep.description")}
+                      </p>
+                    </div>
+                    {safekeepLoading ? (
+                      <Loader className="h-6 w-6 animate-spin text-muted-foreground" />
+                    ) : (
+                      <Switch
+                        checked={settings.safekeep}
+                        onCheckedChange={handleSafekeepToggle}
                       />
                     )}
                   </div>

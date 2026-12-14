@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Loader, ShieldAlert, ShieldCheck, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +21,7 @@ import {
 const MissingDllDialog = ({ open, info, onClose, t }) => {
   const [excluding, setExcluding] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   const game = info?.game;
   const missing = Array.isArray(info?.missing) ? info.missing : [];
@@ -53,6 +54,45 @@ const MissingDllDialog = ({ open, info, onClose, t }) => {
       );
     }
     setExcluding(false);
+  };
+
+  const handleRestore = async () => {
+    if (!game) return;
+    setRestoring(true);
+    try {
+      const result = await window.electron.repairGameDlls(game);
+      if (result?.success && result.restored > 0) {
+        toast.success(
+          t("gameScreen.missingDll.restoreOk", {
+            count: result.restored,
+            defaultValue: "Restored the missing files from Safekeep. Try launching again.",
+          })
+        );
+        onClose?.();
+      } else if (result?.success) {
+        toast.warning(
+          t("gameScreen.missingDll.restoreNothing", {
+            defaultValue:
+              "Nothing was restored. The files may still be present, or your antivirus removed them again — add your game folders to Windows Security first.",
+          })
+        );
+      } else {
+        toast.error(
+          result?.error ||
+            t("gameScreen.missingDll.restoreUnavailable", {
+              defaultValue:
+                "Ascendara has no safekept copy of this game to restore from. Turn on Safekeep in Settings so future downloads are protected.",
+            })
+        );
+      }
+    } catch (error) {
+      toast.error(
+        t("gameScreen.missingDll.restoreError", {
+          defaultValue: "Couldn't restore the game files.",
+        })
+      );
+    }
+    setRestoring(false);
   };
 
   const handleVerify = async () => {
@@ -107,7 +147,7 @@ const MissingDllDialog = ({ open, info, onClose, t }) => {
             <span className="block">
               {t("gameScreen.missingDll.guidance", {
                 defaultValue:
-                  "Add your game folders to Windows Security so it stops removing them, then verify the game to restore what was deleted.",
+                  "If Ascendara Safekeep has a spare copy, restore it in one click. Otherwise add your game folders to Windows Security so it stops removing them, then verify the game.",
               })}
             </span>
           </AlertDialogDescription>
@@ -134,7 +174,7 @@ const MissingDllDialog = ({ open, info, onClose, t }) => {
             )}
           </Button>
 
-          <Button className="text-secondary" onClick={handleAddExclusion} disabled={excluding}>
+          <Button variant="outline" onClick={handleAddExclusion} disabled={excluding}>
             {excluding ? (
               <>
                 <Loader className="mr-2 h-4 w-4 animate-spin" />
@@ -145,6 +185,22 @@ const MissingDllDialog = ({ open, info, onClose, t }) => {
                 <ShieldCheck className="mr-2 h-4 w-4" />
                 {t("gameScreen.missingDll.addExclusion", {
                   defaultValue: "Add to Windows Security",
+                })}
+              </>
+            )}
+          </Button>
+
+          <Button className="text-secondary" onClick={handleRestore} disabled={restoring}>
+            {restoring ? (
+              <>
+                <Loader className="mr-2 h-4 w-4 animate-spin" />
+                {t("gameScreen.missingDll.restoring", { defaultValue: "Restoring…" })}
+              </>
+            ) : (
+              <>
+                <Undo2 className="mr-2 h-4 w-4" />
+                {t("gameScreen.missingDll.restore", {
+                  defaultValue: "Restore from Safekeep",
                 })}
               </>
             )}
