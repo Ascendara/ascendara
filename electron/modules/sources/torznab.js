@@ -4,7 +4,8 @@ const { ipcMain } = require("electron");
 const core = require("./torznab-core");
 const { getSettingsManager } = require("../core/settings");
 
-const GAMES_CATEGORY = "4000";
+// PC, and Console/Other where some indexers file Linux and Mac games
+const SEARCH_CATEGORIES = "4000,1090";
 const SEARCH_TIMEOUT_MS = 20000;
 const MAX_TORRENT_BYTES = 10 * 1024 * 1024;
 const INDEXER_CACHE_MS = 5 * 60 * 1000;
@@ -84,7 +85,7 @@ async function endpoints(cfg) {
 async function searchEndpoint(endpoint, cfg, query) {
   const url = new URL(endpoint.url);
   url.searchParams.set("t", "search");
-  url.searchParams.set("cat", GAMES_CATEGORY);
+  url.searchParams.set("cat", SEARCH_CATEGORIES);
   url.searchParams.set("q", query);
   if (cfg.apiKey) url.searchParams.set("apikey", cfg.apiKey);
   const res = await request(url.toString(), {
@@ -95,7 +96,7 @@ async function searchEndpoint(endpoint, cfg, query) {
   // Torznab code 100-102 are API key errors
   if (error) throw fail(/^10[0-2]$/.test(error.code) ? "unauthorized" : "badResponse");
   if (!res.ok) throw fail("badResponse");
-  const items = core.parseFeed(body, endpoint.name);
+  const items = core.parseFeed(body, endpoint.name).filter(core.isComputerRelease);
   return endpoint.protocol
     ? items.map(i => ({ ...i, protocol: endpoint.protocol }))
     : items;

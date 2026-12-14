@@ -118,3 +118,24 @@ test("describeEndpoint tells a Prowlarr root from a Torznab feed", () => {
   assert.throws(() => core.describeEndpoint("ftp://x"));
   assert.throws(() => core.describeEndpoint("not a url"));
 });
+
+test("parseFeed reads every category an item carries", () => {
+  const xml = `<rss><channel><item>
+    <title>Papers, Please (2013) [Linux / Multi-Language]</title>
+    <link>http://localhost:9696/5/download?link=p</link>
+    <category>1090</category>
+    <torznab:attr name="category" value="1090" />
+    <torznab:attr name="category" value="100042" />
+  </item></channel></rss>`;
+  assert.deepEqual(core.parseFeed(xml)[0].categories, ["1090", "100042"]);
+});
+
+test("isComputerRelease keeps PC games and Linux or Mac builds from Console/Other", () => {
+  const keep = core.isComputerRelease;
+  assert.equal(keep({ title: "Hades II", categories: ["4050"] }), true);
+  assert.equal(keep({ title: "Hades II", categories: [] }), true);
+  assert.equal(keep({ title: "Papers, Please [Linux / GOG]", categories: ["1090"] }), true);
+  assert.equal(keep({ title: "Papers Please Mac", categories: ["1090", "100042"] }), true);
+  assert.equal(keep({ title: "Papers, Please [Vita / NoNpDrm]", categories: ["1090"] }), false);
+  assert.equal(keep({ title: "Hades II [Switch]", categories: ["1000"] }), false);
+});

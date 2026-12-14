@@ -50,9 +50,14 @@ function parseFeed(xml, indexer = "") {
   const items = [];
   for (const [, body] of String(xml).matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)) {
     const attrs = {};
+    const categories = new Set();
     for (const [tag] of body.matchAll(/<(?:torznab|newznab):attr\s[^>]*>/gi)) {
       const name = attrOf(tag, "name").toLowerCase();
-      if (name && !(name in attrs)) attrs[name] = attrOf(tag, "value");
+      if (name === "category") categories.add(attrOf(tag, "value"));
+      else if (name && !(name in attrs)) attrs[name] = attrOf(tag, "value");
+    }
+    for (const [, id] of body.matchAll(/<category>\s*(\d+)\s*<\/category>/gi)) {
+      categories.add(id);
     }
     const enclosure = body.match(/<enclosure\s[^>]*>/i)?.[0] || "";
     const link = tagText(body, "link") || attrOf(enclosure, "url");
@@ -90,10 +95,22 @@ function parseFeed(xml, indexer = "") {
       publishedAt: Number.isFinite(published) ? new Date(published).toISOString() : null,
       indexer: tagText(body, "jackettindexer") || indexer,
       guid,
+      categories: [...categories].filter(c => /^\d+$/.test(c)),
       protocol: usenet ? "usenet" : "torrent",
     });
   }
   return items;
+}
+
+// Some indexers (GazelleGames among them) file Linux and Mac games under
+// Console/Other, so that category is searched too and narrowed to those.
+const DESKTOP_TITLE = /\b(?:linux|mac|macos|osx|os x)\b/i;
+
+/** Whether a result is a computer game: PC-filed, or Console/Other naming Linux or Mac. */
+function isComputerRelease(item) {
+  const cats = item.categories || [];
+  if (!cats.length || cats.some(c => c[0] === "4" && c.length === 4)) return true;
+  return DESKTOP_TITLE.test(item.title);
 }
 
 /** Results from every indexer as one list: duplicates dropped, best seeded first. */
@@ -213,6 +230,7 @@ module.exports = {
   parseError,
   parseFeed,
   mergeResults,
+  isComputerRelease,
   torrentToMagnet,
   describeEndpoint,
 };
