@@ -1,11 +1,13 @@
-/** Restores approved, release-specific DLLs. No renderer-provided paths or URLs. */
+/**
+ * Restores release-specific DLLs from a caller-supplied source. The source
+ * decides where the clean bytes come from (Ascendara Safekeep's local vault);
+ * this module owns only the safety: path validation, release matching and
+ * atomic, never-overwrite installs. No renderer-provided paths or URLs.
+ */
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const axios = require("axios");
 
-const API = "https://api.ascendara.app";
-const CDN = "https://repair.ascendara.app";
 const MAX_DLL = 32 * 1024 * 1024;
 const MAX_TOTAL = 128 * 1024 * 1024;
 const sha256 = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
@@ -198,46 +200,25 @@ function idle(info) {
   );
 }
 
-async function token(signal) {
-  const auth = require("../core/auth-helper");
-  const response = await auth.authenticatedFetch(`${API}/auth/token`, {
-    redirect: "error",
-    signal: signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
-      : AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error("Repair authentication failed.");
-  return (await response.json()).token;
-}
-
-async function approved(release, bearer, signal) {
-  try {
-    const response = await axios.get(`${API}/repair/v1/manifests/${release}`, {
-      headers: { Authorization: `Bearer ${bearer}` },
-      timeout: 15000,
-      maxRedirects: 0,
-      maxContentLength: 128 * 1024,
-      signal,
-    });
-    return response.data;
-  } catch (error) {
-    if (error.response?.status === 404) {
-      const missing = new Error(
-        "No approved repair files are available for this exact release yet."
-      );
-      missing.code = "NO_MANIFEST";
-      throw missing;
-    }
-    throw new Error("The repair service is unavailable. Try again later.");
-  }
-}
-
-async function run(directory, metadataName) {
+/**
+ * Restore the release's missing DLLs from `source`, which supplies the clean
+ * bytes. `source.getManifest(release)` returns the stored repair manifest (or
+ * null when nothing is kept for this release); `source.getFile(release, file)`
+ * returns the Buffer for one manifest entry. This module never reaches the
+ * network: the only trust is in the hashes, which are re-checked here.
+ */
+async function restore(directory, metadataName, source) {
   const ctx = await context(directory, metadataName);
   if (!idle(ctx.info))
     throw new Error("Wait for this game to finish downloading or running.");
-  const bearer = await token();
-  const manifest = await approved(ctx.release, bearer);
+  const manifest = await source.getManifest(ctx.release);
+  if (!manifest) {
+    const missing = new Error(
+      "Ascendara has no safekept copy of this game's files to restore."
+    );
+    missing.code = "NO_MANIFEST";
+    throw missing;
+  }
   const files = validateManifest(manifest, ctx.release, ctx.allowed, ctx.filemap);
   let restored = 0;
   for (const file of files) {
@@ -251,21 +232,8 @@ async function run(directory, metadataName) {
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
-    let bytes;
-    try {
-      const response = await axios.get(`${CDN}/v1/${ctx.release}/${file.sha256}`, {
-        responseType: "arraybuffer",
-        timeout: 60000,
-        maxRedirects: 0,
-        maxContentLength: file.size,
-      });
-      bytes = Buffer.from(response.data);
-    } catch {
-      throw new Error(
-        "An approved DLL is not available yet, or the repair service is unavailable."
-      );
-    }
-    if (bytes.length !== file.size || sha256(bytes) !== file.sha256)
+    const bytes = await source.getFile(ctx.release, file);
+    if (!Buffer.isBuffer(bytes) || bytes.length !== file.size || sha256(bytes) !== file.sha256)
       throw new Error("Repair integrity check failed. No file was installed.");
     const fresh = await context(directory, metadataName);
     if (fresh.release !== ctx.release || !idle(fresh.info))
@@ -325,7 +293,7 @@ async function resolveTarget(settings, game, libraryDirectory) {
 }
 
 module.exports = {
-  run,
+  restore,
   resolveTarget,
   relativeName,
   safePath,
@@ -334,6 +302,7 @@ module.exports = {
   listedDlls,
   validateManifest,
   context,
+  idle,
   sha256,
   MAX_DLL,
 };

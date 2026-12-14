@@ -75,6 +75,7 @@ function loadDownloadHandlers(root, settings, spawns) {
     "./usenet": { stop: async () => false, resume: async () => null },
     "./executableScan": require("../electron/modules/downloads/executableScan"),
     "./dllRepair": {},
+    "./safekeep": { vaultRoot: () => "", stash: async () => ({ stashed: 0 }) },
     "./downloaderRuntime": {},
     "./gameUpdateBackup": {},
     "./downloadManifest": { validateFileList },

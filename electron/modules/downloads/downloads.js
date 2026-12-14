@@ -108,8 +108,21 @@ async function stopForFolderCheck(result, context) {
     sender.send("download-error", { game: sanitizedGame, error: message });
 }
 const dllRepair = require("./dllRepair");
+const safekeep = require("./safekeep");
 const { validateFileList } = require("./downloadManifest");
 const { findGameExecutable } = require("./executableScan");
+
+// After a successful install, keep a spare copy of the online-fix/emulator DLLs
+// so Ascendara Safekeep can restore them if antivirus later removes them. Best
+// effort: it never blocks or fails a download, and does nothing unless the user
+// turned Safekeep on.
+async function safekeepStash(game, gameDirectory) {
+  const settings = getSettingsManager().getSettings();
+  if (!settings.safekeep) return;
+  await withDownloadOperation(game, () =>
+    safekeep.stash(gameDirectory, `${game}.ascendara.json`, safekeep.vaultRoot(settings))
+  );
+}
 
 /**
  * Register download-related IPC handlers
@@ -868,6 +881,11 @@ function registerDownloadHandlers() {
                 gameUpdateBackup.finish(gameDirectory)
               ).catch(error => console.error("Update backup retained:", error));
             }
+            if (code === 0 && !stoppedProcesses.has(downloadProcess)) {
+              safekeepStash(sanitizedGame, gameDirectory).catch(error =>
+                console.warn(`[Safekeep] Stash for ${sanitizedGame} skipped:`, error.message)
+              );
+            }
           });
           downloadProcesses.set(sanitizedGame, downloadProcess);
           downloadProcess.unref();
@@ -1286,12 +1304,13 @@ function registerDownloadHandlers() {
         throw new Error("Invalid game name.");
       }
       return await withDownloadOperation(name, async () => {
-        const target = await dllRepair.resolveTarget(
-          settingsManager.getSettings(),
-          name,
-          libraryDirectory
+        const settings = settingsManager.getSettings();
+        const target = await dllRepair.resolveTarget(settings, name, libraryDirectory);
+        return await safekeep.restore(
+          target.directory,
+          target.metadataName,
+          safekeep.vaultRoot(settings)
         );
-        return await dllRepair.run(target.directory, target.metadataName);
       });
     } catch (error) {
       return { success: false, error: error.message };

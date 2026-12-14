@@ -142,6 +142,10 @@ class SettingsManager {
       downloadLimit: 0,
       sideScrollBar: false,
       excludeFolders: false,
+      // Ascendara Safekeep: keep a spare copy of online-fix/emulator DLLs in a
+      // user-excluded folder so they can be restored without re-downloading.
+      safekeep: false,
+      safekeepDirectory: "",
       prioritizeTorboxOverSeamless: false,
       crackDirectory: "",
       torboxApiKey: "",
