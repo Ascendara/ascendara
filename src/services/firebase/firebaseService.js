@@ -3409,6 +3409,80 @@ export const getMyReviews = async () => {
 };
 
 /**
+ * Whether the signed-in member answered the review specs question, the specs
+ * they share, and whether they have left any review
+ * @returns {Promise<{answered: boolean, consented: boolean, specs: object|null, hasReviews: boolean, error: string|null}>}
+ */
+export const getReviewSpecs = async () => {
+  try {
+    const user = auth.currentUser;
+    if (!user) {
+      return { error: "Not authenticated" };
+    }
+
+    const response = await userAuthenticatedFetch(
+      user,
+      `${API_URL}/app/v2/reviews/specs`,
+      {
+        method: "GET",
+      }
+    );
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      return { error: data.error || "Failed to load review specs" };
+    }
+
+    return {
+      answered: data.answered === true,
+      consented: data.consented === true,
+      specs: data.specs || null,
+      hasReviews: data.hasReviews === true,
+      error: null,
+    };
+  } catch (error) {
+    console.error("Get review specs error:", error);
+    return { error: error.message };
+  }
+};
+
+/**
+ * Share PC specs with every review the member left and leaves (consent true),
+ * or stop sharing them (consent false)
+ * @param {boolean} consent
+ * @param {{os?: string, cpu?: string, gpu?: string, ram?: string}} [specs]
+ * @returns {Promise<{consented: boolean, specs: object|null, error: string|null}>}
+ */
+export const saveReviewSpecs = async (consent, specs) => {
+  try {
+    const user = auth.currentUser;
+    if (!user) {
+      return { error: "Not authenticated" };
+    }
+
+    const response = await userAuthenticatedFetch(
+      user,
+      `${API_URL}/app/v2/reviews/specs`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(consent ? { consent, specs } : { consent }),
+      }
+    );
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      return { error: data.error || "Failed to save review specs" };
+    }
+
+    return { consented: data.consented === true, specs: data.specs || null, error: null };
+  } catch (error) {
+    console.error("Save review specs error:", error);
+    return { error: error.message };
+  }
+};
+
+/**
  * Like or unlike a review
  * @param {string} gameID
  * @param {string} reviewId
