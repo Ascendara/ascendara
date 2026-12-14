@@ -1,6 +1,6 @@
 import { useState } from "react";
 import ProfileImage, { getInitial } from "@/components/ProfileImage";
-import { Heart, HelpCircle, Star } from "lucide-react";
+import { Heart, HelpCircle, Monitor, Star } from "lucide-react";
 import {
   Tooltip,
   TooltipContent,
@@ -60,6 +60,10 @@ export default function ReviewCard({ review, username, isGuest, liked, onLike })
   const iconHaloStyle = halo
     ? { filter: `drop-shadow(0 0 1px ${halo}) drop-shadow(0 0 2px ${halo})` }
     : undefined;
+  // PC specs the reviewer chose to share, GPU and CPU first since they matter most
+  const specs = ["gpu", "cpu", "ram", "os"]
+    .map(field => ({ field, value: review.specs?.[field] }))
+    .filter(spec => typeof spec.value === "string" && spec.value.trim());
   const date = review.createdAt ? new Date(review.createdAt) : null;
   const formattedDate =
     date && !Number.isNaN(date.getTime())
@@ -189,6 +193,25 @@ export default function ReviewCard({ review, username, isGuest, liked, onLike })
       <p className="relative whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">
         {review.comments}
       </p>
+      {specs.length > 0 && (
+        <ul
+          className={`relative mt-3 flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] ${metaTextClass}`}
+          aria-label={t("download.reviews.specs")}
+        >
+          <li aria-hidden="true" className="flex items-center" style={iconHaloStyle}>
+            <Monitor className="h-3.5 w-3.5" />
+          </li>
+          {specs.map(spec => (
+            <li
+              key={spec.field}
+              title={`${t(`profile.${spec.field}`)}: ${spec.value}`}
+              className="max-w-full truncate rounded-full border border-border/50 bg-background/40 px-2 py-0.5"
+            >
+              {spec.value}
+            </li>
+          ))}
+        </ul>
+      )}
       {(formattedDate || onLike) && (
         <div className="relative mt-3 flex items-center justify-between gap-3">
           {formattedDate ? (
