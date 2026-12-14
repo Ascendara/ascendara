@@ -102,7 +102,7 @@ const ReviewSpecsDialog = ({ open, mode = "ask", current, onOpenChange, onSaved 
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Cpu className="h-5 w-5" />
             </div>
-            <AlertDialogTitle className="text-2xl font-bold text-foreground">
+            <AlertDialogTitle className="mb-0 text-2xl font-bold leading-tight text-foreground">
               {t(
                 asking ? "profile.reviewSpecs.askTitle" : "profile.reviewSpecs.editTitle"
               )}
