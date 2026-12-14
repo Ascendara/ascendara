@@ -1857,9 +1857,12 @@ function Settings() {
                                 {t("settings.safekeep.tooltip")}
                               </TooltipContent>
                             </Tooltip>
-                          </TooltipProvider>{" "}
+                          </TooltipProvider>
+                        </Label>
+                        <p className="pr-2 text-sm text-muted-foreground">
+                          {t("settings.safekeep.description")}{" "}
                           <a
-                            className="cursor-pointer text-sm font-normal text-primary hover:underline"
+                            className="cursor-pointer text-primary hover:underline"
                             onClick={() =>
                               window.electron.openURL(
                                 "https://ascendara.app/docs/features/safekeep"
@@ -1869,9 +1872,6 @@ function Settings() {
                             {t("common.learnMore")}
                             <ExternalLink className="mb-1 ml-1 inline-block h-3 w-3" />
                           </a>
-                        </Label>
-                        <p className="pr-2 text-sm text-muted-foreground">
-                          {t("settings.safekeep.description")}
                         </p>
                       </div>
                       {safekeepLoading ? (

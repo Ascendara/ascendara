@@ -5051,7 +5051,7 @@
     "excludeFoldersTooltip": "Uses powershell with administrator privileges",
     "safekeep": {
       "title": "Ascendara Safekeep",
-      "description": "Keeps a spare copy of the online-fix files new games need in a folder Ascendara excludes from Windows Security, so it can restore them if your antivirus removes them later — no re-downloading the whole game.",
+      "description": "Keeps a spare copy of the online-fix files new games need in a folder Ascendara excludes from Windows Security, so it can restore them if your antivirus removes them later without re-downloading the whole game.",
       "tooltip": "The spare files are stored in the clear in a folder you exclude from Windows Security. Ascendara never hides them from your antivirus.",
       "enabled": "Safekeep is on. Ascendara will keep a spare copy of new games' online-fix files.",
       "exclusionNeeded": "Safekeep is on, but Windows Security still needs to trust the folder. Turn on Protect Directories from Defender to finish.",
