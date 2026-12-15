@@ -457,8 +457,14 @@ fn best_match<'a>(
         if patterns.iter().any(|p| p.is_match(stem)) {
             score += 20;
         }
-        if ext == "sh" && depth <= 1 {
-            score += LAUNCH_SCRIPT_BONUS;
+        if ext == "sh" {
+            // Scripts that set the game up rather than start it
+            if ["install", "update", "steam"].iter().any(|k| stem.contains(k)) {
+                continue;
+            }
+            if depth <= 1 {
+                score += LAUNCH_SCRIPT_BONUS;
+            }
         }
         if best.map(|(b, _, _)| score > b).unwrap_or(true) {
             best = Some((score, path, relative));
@@ -608,6 +614,8 @@ mod tests {
         write(&base, "PapersPlease.exe", &[1u8; 64]);
         let detect = |native| detect_executable_for(&base, "Papers, Please", native);
         // No launch script: the ELF program, never the library or the text file
+        assert_eq!(detect(Native::Linux).unwrap(), base.join("game/PapersPlease"));
+        write(&base, "install.sh", b"#!/bin/sh");
         assert_eq!(detect(Native::Linux).unwrap(), base.join("game/PapersPlease"));
         write(&base, "start.sh", b"#!/bin/sh");
         assert_eq!(detect(Native::Linux).unwrap(), base.join("start.sh"));
