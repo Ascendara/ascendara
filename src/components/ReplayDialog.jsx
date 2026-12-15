@@ -197,7 +197,7 @@ const ReplayDialog = ({ year, onClose }) => {
                   <Button variant="ghost" onClick={() => onClose("snoozed")}>
                     {t("replay.dialog.later")}
                   </Button>
-                  <Button onClick={analyse} className="gap-2">
+                  <Button onClick={analyse} className="gap-2 text-secondary">
                     <Sparkles className="h-4 w-4" />
                     {t("replay.dialog.analyse")}
                   </Button>
@@ -242,7 +242,7 @@ const ReplayDialog = ({ year, onClose }) => {
                             <motion.span
                               initial={{ scale: 0 }}
                               animate={{ scale: 1 }}
-                              className="text-primary-foreground flex h-5 w-5 items-center justify-center rounded-full bg-primary"
+                              className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-secondary"
                             >
                               <Check className="h-3 w-3" strokeWidth={3} />
                             </motion.span>
@@ -282,7 +282,10 @@ const ReplayDialog = ({ year, onClose }) => {
                       {t("replay.dialog.retry")}
                     </Button>
                   )}
-                  <Button onClick={() => onClose(phase === "empty" ? "done" : undefined)}>
+                  <Button
+                    className="text-secondary"
+                    onClick={() => onClose(phase === "empty" ? "done" : undefined)}
+                  >
                     {t("replay.dialog.close")}
                   </Button>
                 </div>
