@@ -41,6 +41,7 @@ const {
 // Load proton module only on linux
 const proton = isLinux ? require("../compat/proton") : null;
 const highball = require("../compat/highball");
+const vodka = require("../compat/vodka");
 const { createMacShortcut } = require("./macShortcuts");
 const linuxShortcuts = require("./linuxShortcuts");
 
@@ -681,8 +682,27 @@ function registerGameHandlers() {
 
           const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
 
+          // VODKA games start from their Xbox binary, whatever the install picked
+          if (
+            !specificExecutable &&
+            !gameInfo.executableUserSet &&
+            vodka.isVodkaGame(gameInfo) &&
+            !vodka.isVodkaExecutable(gameInfo.executable)
+          ) {
+            const binary = vodka.findGameBinary(gameDirectory);
+            if (binary) {
+              console.log(`[Games] Using ${binary} for ${game} (runs through VODKA)`);
+              gameInfo.executable = binary;
+              try {
+                fs.writeFileSync(gameInfoPath, JSON.stringify(gameInfo, null, 2));
+              } catch (updateError) {
+                console.warn(`[Games] Could not save VODKA game executable:`, updateError);
+              }
+            }
+          }
+
           // Use the executable other players got running, if there is one
-          if (!specificExecutable) {
+          if (!specificExecutable && !vodka.isVodkaGame(gameInfo)) {
             const recommended = await recommendedExecutable(gameInfo, gameDirectory);
             if (recommended) {
               console.log(
@@ -928,6 +948,34 @@ function registerGameHandlers() {
           );
         }
 
+        // Xbox Series titles run through VODKA, set up (and updated) on launch
+        let handlerEnv = null;
+        if (isWindows && vodka.isVodkaExecutable(executable)) {
+          preparingGames.add(game);
+          const launchConfig = await vodka
+            .buildLaunchConfig(
+              progress =>
+                !event.sender.isDestroyed() &&
+                event.sender.send("vodka-setup-progress", { ...progress, game })
+            )
+            .finally(() => preparingGames.delete(game));
+          if (launchConfig.error) {
+            console.error("[Games] VODKA unavailable:", launchConfig.error);
+            event.sender.send("game-launch-error", { game, error: launchConfig.error });
+            return false;
+          }
+          gameHandlerArgs.push(
+            "--linux-runner-type",
+            "vodka",
+            "--linux-runner-path",
+            launchConfig.binary,
+            "--runner-args",
+            launchConfig.args.map(shellQuote).join(" ")
+          );
+          handlerEnv = launchConfig.env;
+          console.log(`[Games] Launching ${game} through VODKA ${launchConfig.version}`);
+        }
+
         // Linux Proton/Wine: inject runner args
         if (isLinux && proton && proton.isWindowsExecutable(executable)) {
           // Auto-detect UMU ID if not already set
@@ -1165,6 +1213,7 @@ function registerGameHandlers() {
           detached: false,
           stdio: ["pipe", "pipe", "pipe"],
           windowsHide: true,
+          ...(handlerEnv ? { env: { ...process.env, ...handlerEnv } } : {}),
         });
 
         let activityOutput = "";

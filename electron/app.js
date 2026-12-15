@@ -412,6 +412,7 @@ function registerCriticalHandlers() {
   require("./modules/app/plugins").registerPluginHandlers();
   system.registerSystemHandlers();
   require("./modules/compat/proton").registerRunnerHandlers();
+  require("./modules/compat/vodka").registerVodkaHandlers();
   if (process.platform === "darwin") {
     require("./modules/compat/highball").registerHighballHandlers();
     require("./modules/compat/highball-db").registerHighballDbHandlers();

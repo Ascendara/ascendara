@@ -103,6 +103,18 @@ contextBridge.exposeInMainWorld("electron", {
   //===========================================================================
   // SETTINGS & CONFIGURATION
   //===========================================================================
+  // VODKA (Xbox Series compatibility layer)
+  vodkaGetStatus: () => ipcRenderer.invoke("vodka-get-status"),
+  vodkaSetup: options => ipcRenderer.invoke("vodka-setup", options),
+  vodkaRepairRuntimes: () => ipcRenderer.invoke("vodka-repair-runtimes"),
+  vodkaSetConsole: value => ipcRenderer.invoke("vodka-set-console", value),
+  vodkaOpenLauncher: () => ipcRenderer.invoke("vodka-open-launcher"),
+  vodkaOpenFolder: () => ipcRenderer.invoke("vodka-open-folder"),
+  onVodkaSetupProgress: callback =>
+    preloadIpc.subscribe("vodka-setup-progress", callback, {
+      selectArgs: args => [args[0]],
+    }),
+
   // macOS/Highball
   highballGetStatus: () => ipcRenderer.invoke("highball-get-status"),
   highballSetup: options => ipcRenderer.invoke("highball-setup", options),
