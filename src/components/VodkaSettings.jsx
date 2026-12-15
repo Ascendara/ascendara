@@ -15,6 +15,7 @@ import { OptionSelect } from "@/components/HighballSettings";
 import { useLanguage } from "@/context/LanguageContext";
 import useVodka from "@/hooks/useVodka";
 import curatedGames from "../../electron/modules/library/curated-games.json";
+import gtaViLogo from "@/assets/games/gta-vi-logo.svg";
 
 const VODKA_GAMES = curatedGames
   .filter(game => game.runtime === "vodka")
@@ -40,13 +41,27 @@ export default function VodkaSettings() {
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <h3 className="mb-0 text-lg font-semibold tracking-tight text-foreground">
-          {t("settings.vodka.title")}
-        </h3>
-        <p className="max-w-2xl text-sm text-muted-foreground">
-          {t("settings.vodka.description")}
-        </p>
+      <div className="group relative overflow-hidden rounded-xl border border-border/60 bg-card p-6 shadow-sm">
+        {/* Vice City dusk, kept faint so it reads on any theme */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-fuchsia-500/10 via-orange-400/[0.06] to-violet-600/10"
+        />
+        <img
+          src={gtaViLogo}
+          alt=""
+          aria-hidden
+          draggable={false}
+          className="pointer-events-none absolute right-6 top-1/2 h-28 -translate-y-1/2 rotate-[-6deg] select-none opacity-20 transition-all duration-700 ease-out [mask-image:linear-gradient(to_left,black_60%,transparent)] group-hover:rotate-[-3deg] group-hover:scale-105 group-hover:opacity-30"
+        />
+        <div className="relative space-y-1 sm:pr-40">
+          <h3 className="mb-0 text-lg font-semibold tracking-tight text-foreground">
+            {t("settings.vodka.title")}
+          </h3>
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            {t("settings.vodka.description")}
+          </p>
+        </div>
       </div>
 
       {VODKA_GAMES.length > 0 && (
@@ -174,7 +189,9 @@ export default function VodkaSettings() {
 
           <div className="flex items-start justify-between gap-6">
             <div className="space-y-1">
-              <label className="text-sm font-medium">{t("settings.vodka.autoUpdate")}</label>
+              <label className="text-sm font-medium">
+                {t("settings.vodka.autoUpdate")}
+              </label>
               <p className="max-w-2xl text-xs text-muted-foreground">
                 {t("settings.vodka.autoUpdateHint")}
               </p>
@@ -229,7 +246,9 @@ export default function VodkaSettings() {
           {status.installed && (
             <div className="flex items-start justify-between gap-6">
               <div className="space-y-1">
-                <label className="text-sm font-medium">{t("settings.vodka.remove")}</label>
+                <label className="text-sm font-medium">
+                  {t("settings.vodka.remove")}
+                </label>
                 <p className="max-w-2xl text-xs text-muted-foreground">
                   {t("settings.vodka.removeHint")}
                 </p>
@@ -253,7 +272,9 @@ export default function VodkaSettings() {
                 }}
               >
                 {spinner("remove") || <Trash2 className="h-4 w-4" />}
-                {confirmRemove ? t("settings.vodka.removeConfirm") : t("settings.vodka.remove")}
+                {confirmRemove
+                  ? t("settings.vodka.removeConfirm")
+                  : t("settings.vodka.remove")}
               </Button>
             </div>
           )}

@@ -75,7 +75,9 @@ export function curatedGameDetails(entry) {
     full_description: details.description,
     about_the_game: null,
     storyline: null,
-    cover: art?.gridUrl ? { id: entry.key, url: art.gridUrl, formatted_url: art.gridUrl } : null,
+    cover: art?.gridUrl
+      ? { id: entry.key, url: art.gridUrl, formatted_url: art.gridUrl }
+      : null,
     header_image: art?.headerUrl || null,
     screenshots: [],
     formatted_screenshots: [],
