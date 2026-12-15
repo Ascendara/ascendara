@@ -202,6 +202,9 @@ function createApi(source, cleanups) {
     },
 
     openFolder: folder => call("openFolder", folder),
+    // Asks the user for a file. { title, extensions: ["zip"] }. Resolves to the
+    // full path, or null when cancelled.
+    pickFile: (options = {}) => call("pickFile", options),
 
     files: {
       read: file => call("files.read", file),

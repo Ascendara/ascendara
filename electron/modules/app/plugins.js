@@ -589,6 +589,22 @@ async function pickGameSaveFolder(sender, game) {
   return result.filePaths[0];
 }
 
+// The user chooses the file, so this needs no permission. `extensions` limits
+// the dialog, e.g. ["zip"]. Returns the full path, or null when cancelled.
+async function pickFile(sender, options = {}) {
+  const extensions = stringList(options.extensions ?? [], "Extensions")
+    .map(extension => extension.replace(/^\./, "").slice(0, 20))
+    .filter(extension => /^[a-z0-9]+$/i.test(extension));
+  const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(sender), {
+    title: typeof options.title === "string" ? options.title.slice(0, 200) : undefined,
+    properties: ["openFile"],
+    filters: extensions.length
+      ? [{ name: extensions.map(extension => `.${extension}`).join(", "), extensions }]
+      : [],
+  });
+  return result.canceled ? null : result.filePaths[0] || null;
+}
+
 // Only folders, so this needs no permission: opening a folder can't run anything.
 async function openFolder(target) {
   if (typeof target !== "string" || !path.isAbsolute(target))
@@ -624,6 +640,7 @@ const calls = {
     saveCustomSavePaths(gameName(game), !!game.isCustom, []);
   },
   openFolder: (_sender, _id, target) => openFolder(target),
+  pickFile: (sender, _id, options) => pickFile(sender, options),
   download: { permission: "downloads", call: download },
   extract: { permission: "downloads", call: (_sender, ...args) => extract(...args) },
   run: { permission: "processes", call: run },
