@@ -13,6 +13,12 @@ import MiniPlayer from "@/components/MiniPlayer";
 import { enablePageTours } from "@/components/PageTours";
 import SupportDialog from "@/components/SupportDialog";
 import TestimonialDialog from "@/components/TestimonialDialog";
+import ReplayDialog from "@/components/ReplayDialog";
+import {
+  isReplaySeason,
+  recordReplaySnapshot,
+  replayYear,
+} from "@/services/replay/replayService";
 import WatcherWarnDialog from "@/components/WatcherWarnDialog";
 import BrokenVersionDialog from "@/components/BrokenVersionDialog";
 import IndexRecoveryNotice from "@/components/IndexRecoveryNotice";
@@ -156,6 +162,7 @@ const TESTIMONIAL_MIN_LAUNCHES = 15;
 const TESTIMONIAL_MIN_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 // Startup dialogs that show even during the welcome flow or a tour
 const URGENT_STARTUP_DIALOGS = new Set(["repair", "brokenVersion"]);
+const REPLAY_SNOOZE_MS = 2 * 24 * 60 * 60 * 1000;
 // Pause between one startup dialog closing and the next opening
 const STARTUP_DIALOG_GAP_MS = 400;
 
@@ -1699,6 +1706,45 @@ const AppRoutes = () => {
     };
   }, [startupSettled, showWelcome, user?.uid, reviewSpecsCheck]);
 
+  // Each launch snapshots the library's totals, which next year's replay
+  // counts from. In replay season the year's replay is offered once, or again
+  // after a snooze runs out. It can also be opened on request.
+  const [replayOffer, setReplayOffer] = useState(null);
+  const [requestedReplay, setRequestedReplay] = useState(null);
+  useEffect(() => {
+    if (!startupSettled || showWelcome !== false || !window.electron?.replay) return;
+    let active = true;
+    (async () => {
+      await recordReplaySnapshot();
+      if (!isReplaySeason()) return;
+      const year = replayYear();
+      const { prompt } = await window.electron.replay.getState(year);
+      const offer =
+        !prompt || (prompt.status === "snoozed" && Date.now() >= (prompt.until || 0));
+      if (active && offer) setReplayOffer(year);
+    })().catch(error => console.error("[Replay] Startup check failed:", error));
+    return () => {
+      active = false;
+    };
+  }, [startupSettled, showWelcome]);
+  useEffect(() => {
+    const open = () => setRequestedReplay(replayYear());
+    window.addEventListener("open-replay", open);
+    if (import.meta.env.DEV) window.showReplay = open;
+    return () => {
+      window.removeEventListener("open-replay", open);
+      delete window.showReplay;
+    };
+  }, []);
+  const closeReplay = (year, status) => {
+    if (status === "done") window.electron.replay.setPrompt(year, "done");
+    else if (status === "snoozed") {
+      window.electron.replay.setPrompt(year, "snoozed", Date.now() + REPLAY_SNOOZE_MS);
+    }
+    setReplayOffer(null);
+    setRequestedReplay(null);
+  };
+
   // Startup dialogs show one at a time, most important first, so they never
   // stack. Each stays queued until it's answered; one that's showing isn't
   // replaced by a more important one arriving later. Repairs and a broken
@@ -1714,6 +1760,7 @@ const AppRoutes = () => {
     appBranch && liveUpdateOffer && "liveUpdateOffer",
     askLivePing && "livePing",
     askReviewSpecs && "reviewSpecs",
+    replayOffer && "replay",
     showSupportDialog && "support",
     testimonialInstalledAt && "testimonial",
   ].filter(Boolean);
@@ -1968,17 +2015,10 @@ const AppRoutes = () => {
       "/sources",
     ]);
     const allowed =
-      allowedPaths.has(location.pathname) ||
-      location.pathname.startsWith("/folderview/");
+      allowedPaths.has(location.pathname) || location.pathname.startsWith("/folderview/");
 
     if (!allowed) navigate("/library", { replace: true });
-  }, [
-    isLoading,
-    showWelcome,
-    settings?.compatMode,
-    location.pathname,
-    navigate,
-  ]);
+  }, [isLoading, showWelcome, settings?.compatMode, location.pathname, navigate]);
 
   // Settings' screen trigger: the update-ready toast, whose button only
   // previews the installing screen and then reloads
@@ -2281,6 +2321,12 @@ const AppRoutes = () => {
       )}
       {activePrompt === "support" && (
         <SupportDialog onClose={() => setShowSupportDialog(false)} />
+      )}
+      {(requestedReplay || activePrompt === "replay") && (
+        <ReplayDialog
+          year={requestedReplay || replayOffer}
+          onClose={status => closeReplay(requestedReplay || replayOffer, status)}
+        />
       )}
       {activePrompt === "testimonial" && (
         <TestimonialDialog

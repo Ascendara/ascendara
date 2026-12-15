@@ -6534,6 +6534,10 @@
         "systemCenter": {
           "label": "System Center",
           "description": "Health, storage, recovery and version info"
+        },
+        "replay": {
+          "description": "Look back at your year in games",
+          "label": "Ascendara Replay {{year}}"
         }
       },
       "toasts": {
@@ -6815,5 +6819,138 @@
     "playtimeTitle_one": "Playtime for {{count}} game",
     "playtimeTitle_other": "Playtime for {{count}} games",
     "running": "Playnite is still running, so its library can't be read. Close Playnite completely (including from the system tray), then check again."
+  },
+  "replay": {
+    "dialog": {
+      "analyse": "Analyze my year",
+      "analysingTitle": "Putting your year together...",
+      "close": "Close",
+      "description": "Ascendara can look back at your year — the hours you played, your top games and genres, and the achievements you unlocked — and turn it into a short replay.",
+      "emptyDescription": "Ascendara didn't find any playtime, downloads or achievements from {{year}}. Play a few games and check back next year!",
+      "emptyTitle": "Not much to replay yet",
+      "errorDescription": "Something went wrong while analyzing your year. Try again in a moment.",
+      "errorTitle": "Your replay couldn't be made",
+      "later": "Not now",
+      "privacy": "Everything is analyzed on this PC. Nothing is uploaded.",
+      "retry": "Try again",
+      "steps": {
+        "achievements": "Counting your achievements",
+        "covers": "Picking out your top games",
+        "finishing": "Rolling the credits",
+        "genres": "Finding your favorite genres",
+        "library": "Gathering your library",
+        "playtime": "Adding up your hours"
+      },
+      "title": "Your {{year}} Replay is ready to make"
+    },
+    "page": {
+      "achFirstTag": "First of the year",
+      "achKicker": "Your trophy case grew by",
+      "achPerfectSub": "Every achievement unlocked",
+      "achPerfectTag": "Completionist",
+      "achPerfectText_one": "100% in {{value}} game",
+      "achPerfectText_other": "100% in {{value}} games",
+      "achTopTag": "Most hunted",
+      "achTopText_one": "{{value}} unlocked this year",
+      "achTopText_other": "{{value}} unlocked this year",
+      "achUnit_one": "achievement",
+      "achUnit_other": "achievements",
+      "appHoursLabel_one": "hour spent in Ascendara",
+      "appHoursLabel_other": "hours spent in Ascendara",
+      "appLaunchesLabel_one": "time you opened Ascendara",
+      "appLaunchesLabel_other": "times you opened Ascendara",
+      "close": "Close",
+      "continue": "Continue",
+      "gameLaunchesLabel_one": "game launch",
+      "gameLaunchesLabel_other": "game launches",
+      "genreKicker": "Your go-to genre",
+      "genreLine": "{{value}}% of your playtime went to {{genre}} games.",
+      "genreLineAll": "Every game you played had a bit of {{genre}} in it.",
+      "gotyHours_one": "hour played",
+      "gotyHours_other": "hours played",
+      "gotyKicker": "Your game of the year",
+      "gotyLaunches_one": "launch",
+      "gotyLaunches_other": "launches",
+      "gotyLineClose": "A close race, but it took the crown.",
+      "gotyLineDominant": "Nothing else came close.",
+      "gotyShare": "of your playtime",
+      "hint": "Click or use the arrow keys to move through your replay. Space pauses.",
+      "hoursDays": "That's {{value}} full days of gaming.",
+      "hoursKicker": "This year you played for",
+      "hoursMovies": "That's like watching {{value}} movies back to back.",
+      "hoursShort_one": "{{value}} hr",
+      "hoursShort_other": "{{value}} hrs",
+      "hoursSmall": "Every minute counts.",
+      "hoursSub_one": "in {{sessions}} session",
+      "hoursSub_other": "across {{sessions}} sessions, about {{minutes}} minutes each",
+      "hoursUnit_one": "hour",
+      "hoursUnit_other": "hours",
+      "introGreeting": "Hey {{name}},",
+      "introGreetingAnon": "Hey there,",
+      "introLead": "ready to relive your {{year}}?",
+      "launchesEyebrow": "Mission control",
+      "launchesTitle": "Ascendara was your launchpad",
+      "libraryKicker": "You played",
+      "libraryLine_one": "and downloaded {{value}} new one along the way.",
+      "libraryLine_other": "and downloaded {{value}} new ones along the way.",
+      "libraryUnit_one": "game",
+      "libraryUnit_other": "different games",
+      "monthsKicker": "Your year, month by month",
+      "monthsSub": "Based on your downloads and achievements.",
+      "monthsTitle": "{{month}} was your busiest month",
+      "pause": "Pause",
+      "paused": "Paused",
+      "personaKicker": "Your player type is",
+      "personas": {
+        "collector": {
+          "desc": "Your library grows faster than anyone could play it, and that's half the fun.",
+          "name": "The Collector"
+        },
+        "devotee": {
+          "desc": "When you find the one, you commit. One game held your heart all year.",
+          "name": "The Devotee"
+        },
+        "explorer": {
+          "desc": "Always onto the next world. Your year was a tour through a little bit of everything.",
+          "name": "The Explorer"
+        },
+        "hunter": {
+          "desc": "No trophy is safe. You chase every unlock until the list says 100%.",
+          "name": "The Achievement Hunter"
+        },
+        "marathoner": {
+          "desc": "Quick sessions aren't your thing. You settle in for the long haul every time.",
+          "name": "The Marathoner"
+        },
+        "regular": {
+          "desc": "Steady, dedicated and always back for more. Gaming is part of your routine.",
+          "name": "The Regular"
+        },
+        "rising": {
+          "desc": "Your journey with Ascendara is just getting started, and the best is yet to come.",
+          "name": "The Rising Star"
+        }
+      },
+      "play": "Play",
+      "replay": "Replay",
+      "saveFailed": "The image couldn't be saved",
+      "saveImage": "Save image",
+      "saved": "Image saved",
+      "start": "Let's go",
+      "sumAchievements": "Achievements",
+      "sumDownloads": "Downloads",
+      "sumGames": "Games played",
+      "sumGenre": "Top genre",
+      "sumHours": "Hours played",
+      "sumLaunches": "Ascendara launches",
+      "sumPersona": "Player type",
+      "sumTopGame": "Game of the year",
+      "summaryTitle": "My {{year}} Replay",
+      "thanksLine": "for making {{year}} a year to remember with Ascendara.",
+      "thanksSub": "Here's to even more great games in {{year}}. See you there.",
+      "thanksTitle": "Thank you",
+      "topTitle": "Your top games",
+      "watchAgain": "Watch again"
+    }
   }
 }

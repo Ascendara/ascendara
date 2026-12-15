@@ -6,6 +6,7 @@ import { FEATURE_CENTER_EVENTS, openFeatureCenter } from "@/lib/featureCenterEve
 import { startPreviousVersionRollback } from "@/lib/recoveryActions";
 import { createSettingsRecoveryPoint } from "@/services/app/recoveryService";
 import { checkForUpdates } from "@/services/app/updateCheckingService";
+import { isReplaySeason, replayYear } from "@/services/replay/replayService";
 
 const keywords = {
   system: [
@@ -252,6 +253,20 @@ export function useCommandPaletteRegistration() {
         onSelect: () => window.location.reload(),
       },
     ];
+
+    if (isReplaySeason()) {
+      commands.push({
+        id: "ascendara-replay",
+        type: "commands",
+        label: t("featureCenters.commandPalette.commands.replay.label", {
+          year: replayYear(),
+        }),
+        description: t("featureCenters.commandPalette.commands.replay.description"),
+        keywords: ["replay", "wrapped", "recap", "year", "stats", "review"],
+        featured: true,
+        onSelect: () => window.dispatchEvent(new Event("open-replay")),
+      });
+    }
 
     registerSearchable("commands", commands);
     return () => unregisterSearchable("commands");
