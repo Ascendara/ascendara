@@ -32,6 +32,9 @@ export default function VodkaSettings() {
   if (!status) return null;
 
   const ready = status.installed && status.runtimesReady;
+  const missingRuntimes = Array.isArray(status.missingRuntimes)
+    ? status.missingRuntimes
+    : [];
   const spinner = key =>
     busy === key ? <Loader className="h-4 w-4 animate-spin" /> : null;
 
@@ -92,10 +95,10 @@ export default function VodkaSettings() {
                     ? t("settings.vodka.runtimesReady")
                     : t("settings.vodka.setUpHint")}
                 </p>
-                {ready && status.missingRuntimes.length > 0 && (
+                {ready && missingRuntimes.length > 0 && (
                   <p className="text-xs text-yellow-500">
                     {t("settings.vodka.missingRuntimes", {
-                      runtimes: status.missingRuntimes.join(", "),
+                      runtimes: missingRuntimes.join(", "),
                     })}
                   </p>
                 )}
@@ -177,7 +180,7 @@ export default function VodkaSettings() {
               </p>
             </div>
             <Switch
-              checked={status.autoUpdate}
+              checked={status.autoUpdate !== false}
               disabled={!!busy}
               onCheckedChange={enabled =>
                 run("autoUpdate", () => window.electron.vodkaSetAutoUpdate(enabled))
