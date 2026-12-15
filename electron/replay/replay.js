@@ -675,12 +675,77 @@
     });
   }
 
+  // Big type is sized for typical text; shrink anything that would still spill
+  // out of its box (long game names, big numbers, other languages) so every
+  // word stays on screen. [selector, most lines it may take; 0 checks width only]
+  const FIT = [
+    // The reveal masks pad the title, so only its width counts
+    [".intro h1", 0],
+    [".mega", 1],
+    [".headline", 2],
+    [".name", 2],
+    [".persona-card h2", 2],
+    [".s-top h2", 1],
+    [".rank .nm", 2],
+    [".ach .card .big-text", 3],
+    [".sum-grid .cell .v", 1],
+    [".sum-card .gname", 2],
+    [".sum-card .t2", 1],
+    [".goty .stats .lbl", 2],
+    [".trials", 1],
+    [".price-tag b", 2],
+  ];
+
+  // Rendered lines of text: distinct rows among the content's line boxes
+  function lineCount(el) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rows = [];
+    for (const rect of range.getClientRects()) {
+      if (!rect.width || !rect.height) continue;
+      if (!rows.some(top => Math.abs(top - rect.top) < rect.height / 2))
+        rows.push(rect.top);
+    }
+    return rows.length;
+  }
+
+  function fitText(root) {
+    // Measure counters at their final value, not the 0 they start from
+    const counters = [...root.querySelectorAll(".count")].map(node => {
+      const before = node.textContent;
+      const to = Number(node.dataset.to) || 0;
+      const decimals = Number(node.dataset.dec) || 0;
+      node.textContent = node.dataset.money ? fmtMoney(to, decimals) : fmt(to, decimals);
+      return [node, before];
+    });
+    for (const [selector, lines] of FIT) {
+      for (const el of root.querySelectorAll(selector)) {
+        const start = parseFloat(getComputedStyle(el).fontSize);
+        const overflows = () => {
+          const parent = el.parentElement;
+          return (
+            el.scrollWidth > el.clientWidth + 1 ||
+            (parent && el.offsetWidth > parent.clientWidth + 1) ||
+            (lines > 0 && lineCount(el) > lines)
+          );
+        };
+        let size = start;
+        while (overflows() && size > start * 0.45) {
+          size *= 0.94;
+          el.style.fontSize = `${size}px`;
+        }
+      }
+    }
+    for (const [node, before] of counters) node.textContent = before;
+  }
+
   function mount(index) {
     const slide = slides[index];
     const el = document.createElement("section");
     el.className = `slide s-${slide.id}`;
     el.innerHTML = slide.build();
     stage.appendChild(el);
+    fitText(el);
     void el.offsetWidth;
     requestAnimationFrame(() => {
       el.classList.add("in");
