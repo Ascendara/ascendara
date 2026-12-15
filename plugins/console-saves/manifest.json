@@ -1,0 +1,57 @@
+{
+  "name": "Console Saves",
+  "version": "1.0.0",
+  "author": "tago",
+  "description": "Bring your console saves to Ascendara, and send them back. Supports GTA VI's Xbox Series X|S and PS5 saves. Windows only.",
+  "details": "Adds save transfer to the Manage menu of games it supports. GTA VI: get your story saves from your Xbox's cloud saves or from a decrypted PS5 save, and play them in VODKA (or the emulator picked in this plugin's options). Send your PC progress back to your Xbox, or make a save to import on your PS5. The conversion is done by GTA6 Save to Anything (MIT, by Noamb15), downloaded from its GitHub releases the first time it's used and checked against a known SHA-256. Xbox transfers use the account signed in to the Xbox app on this PC, and use Xbox Live in a way Microsoft doesn't officially support: the Xbox part is in beta, use it at your own risk. Your PC saves are backed up before they're replaced, and your Xbox cloud saves are backed up into this plugin's folder before anything is downloaded or sent. Close the game before transferring.",
+  "affects": [
+    "Adds \"Get saves from Xbox\", \"Send saves to Xbox\", \"Import a PS5 save\" and \"Make a save for PS5\" to supported games' Manage menu",
+    "Replaces the emulator's story saves when importing, after backing them up",
+    "Replaces the same save slots in your Xbox cloud saves when sending, after backing them up"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/Noamb15/gta6-save-to-anything",
+  "minAppVersion": "12.4.2",
+  "apiVersion": 1,
+  "main": "index.js",
+  "permissions": ["downloads", "processes"],
+  "settings": [
+    {
+      "key": "emulator",
+      "type": "select",
+      "label": "Play GTA VI with",
+      "description": "Where imported saves go and where saves are sent from. Ascendara runs GTA VI with VODKA.",
+      "default": "vodka",
+      "options": [
+        { "value": "vodka", "label": "VODKA" },
+        { "value": "vodka-rdna", "label": "vodka-rdna" },
+        { "value": "larpcity", "label": "LarpCity" },
+        { "value": "minixs", "label": "MiniXS" },
+        { "value": "larp-amd", "label": "larp-amd" },
+        { "value": "revictory-rdna3", "label": "ReVictory-RDNA3" },
+        { "value": "victory-bogdy", "label": "victory-bogdy" },
+        { "value": "victory-xmem", "label": "VIctory-xmem" },
+        { "value": "victory-rx580", "label": "victory-rx580" },
+        { "value": "revictory", "label": "ReVIctory" },
+        { "value": "justcity", "label": "JustCity" },
+        { "value": "darner", "label": "Darner" },
+        { "value": "kestrel-next", "label": "kestrel-next" },
+        { "value": "leila", "label": "Leila" },
+        { "value": "revive", "label": "ReVive" },
+        { "value": "darlinglucia", "label": "DarlingLucia" },
+        { "value": "gimmzy", "label": "Gimmzy" }
+      ]
+    },
+    {
+      "key": "ps5",
+      "type": "select",
+      "label": "Your PS5",
+      "description": "How saves made for your PS5 get onto it.",
+      "default": "jailbroken",
+      "options": [
+        { "value": "jailbroken", "label": "Jailbroken, with Garlic Save Manager" },
+        { "value": "normal", "label": "Not jailbroken, with garlicsaves.com" }
+      ]
+    }
+  ]
+}
