@@ -3241,6 +3241,37 @@
       "invalid": "Titles can't contain < > : \" / \\ | ? *",
       "failed": "Couldn't rename this game"
     },
+    "moveGame": {
+      "menuItem": "Move Install Folder",
+      "title": "Move Install Folder",
+      "description": "Choose the library folder {{name}} should be installed in. Its files, settings and shortcuts move with it.",
+      "currentLocation": "Current location",
+      "size": "Size on disk: {{size}}",
+      "free": "{{free}} free of {{total}}",
+      "alreadyThere": "A folder for this game already exists here",
+      "notEnoughSpace": "Not enough free space",
+      "unavailable": "Folder not found",
+      "noOtherLibraries": "Add another library folder to move this game to. Library folders can be on any drive.",
+      "addFolder": "Add Library Folder",
+      "move": "Move",
+      "moving": "Moving {{name}}",
+      "movingDescription": "The game can't be played until the move is done. Cancelling leaves it where it was.",
+      "preparing": "Preparing...",
+      "copying": "{{copied}} of {{total}}",
+      "finishing": "Finishing up...",
+      "cancelMove": "Cancel Move",
+      "cancelling": "Cancelling...",
+      "success": "Moved {{name}} to {{path}}",
+      "cancelled": "Move cancelled. {{name}} was left where it was.",
+      "errors": {
+        "busy": "Close the game and let its downloads or updates finish before moving it",
+        "exists": "A folder for this game already exists in that library",
+        "noSpace": "Not enough free space on the target drive",
+        "targetMissing": "That library folder can't be found",
+        "notFound": "This game's install folder can't be found",
+        "failed": "Couldn't move this game"
+      }
+    },
     "executableManager": {
       "addExecutable": "Add Executable",
       "atLeastOne": "At least one executable is required",

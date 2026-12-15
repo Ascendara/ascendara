@@ -26,6 +26,7 @@ import {
   EyeOff,
   FileCheck2,
   FileSearch,
+  FolderInput,
   FolderOpen,
   FolderSync,
   Heart,
@@ -74,6 +75,7 @@ export default function GameActions({
   shownOnDiscord,
   onToggleShownOnDiscord,
   onOpenDirectory,
+  onMoveInstall,
   onRename,
   backupEnabled,
   onBackupSaves,
@@ -328,6 +330,16 @@ export default function GameActions({
                   <FileCheck2 className="h-4 w-4" />
                   {t("library.verifyGameFiles")}
                 </DropdownMenuItem>
+                {onMoveInstall && (
+                  <DropdownMenuItem
+                    className="gap-2"
+                    disabled={isRunning || isUninstalling}
+                    onSelect={onMoveInstall}
+                  >
+                    <FolderInput className="h-4 w-4" />
+                    {t("library.moveGame.menuItem")}
+                  </DropdownMenuItem>
+                )}
                 {!game.privateSource && game.gameID && (
                   <DropdownMenuItem
                     className="gap-2"

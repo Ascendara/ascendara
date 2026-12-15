@@ -1,5 +1,5 @@
 import { dialogTitleClassName } from "@/components/ui/dialog-styles";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -76,6 +76,7 @@ import {
 } from "@/components/ui/alert-dialog";
 
 import VerifyingGameDialog from "@/components/VerifyingGameDialog";
+import MoveGameDialog from "@/components/MoveGameDialog";
 import RepairAscendaraDialog from "@/components/RepairAscendaraDialog";
 import SteamNotRunningDialog from "@/components/SteamNotRunningDialog";
 import DeleteSavesOption from "@/components/DeleteSavesOption";
@@ -1562,6 +1563,7 @@ function InstalledGameScreen() {
   const [showEditGameEntry, setShowEditGameEntry] = useState(false);
   const [showEditPlayTime, setShowEditPlayTime] = useState(false);
   const [showRenameGame, setShowRenameGame] = useState(false);
+  const [showMoveGame, setShowMoveGame] = useState(false);
   const [showEditGameInfo, setShowEditGameInfo] = useState(false);
   const [showExecutableSelect, setShowExecutableSelect] = useState(false);
   const [availableExecutables, setAvailableExecutables] = useState([]);
@@ -2896,6 +2898,25 @@ function InstalledGameScreen() {
     }
   };
 
+  const handleCloseMoveGame = useCallback(() => setShowMoveGame(false), []);
+
+  const handleGameMoved = result => {
+    const moved = {
+      ...game,
+      executable: result.executable ?? game.executable,
+      executables: result.executables ?? game.executables,
+      _sourceDir: result._sourceDir,
+      _folderName: result._folderName,
+    };
+    setGame(moved);
+    setExecutableExists(true);
+    navigate(location.pathname, {
+      replace: true,
+      state: { ...location.state, gameData: moved },
+    });
+    window.dispatchEvent(new CustomEvent("ascendara:game-updated-in-folders"));
+  };
+
   const handleRenameGame = async newName => {
     const oldName = game.game || game.name;
     try {
@@ -3222,6 +3243,7 @@ function InstalledGameScreen() {
             onToggleShownOnDiscord={toggleShownOnDiscord}
             onOpenDirectory={handleOpenDirectory}
             onRename={() => setShowRenameGame(true)}
+            onMoveInstall={game.isCustom ? undefined : () => setShowMoveGame(true)}
             backupEnabled={settings.ludusavi.enabled}
             onBackupSaves={() => setBackupDialogOpen(true)}
             onVerifyFiles={() => setIsVerifyingOpen(true)}
@@ -3634,6 +3656,15 @@ function InstalledGameScreen() {
         isCustom={game?.isCustom}
         t={t}
       />
+
+      {!game?.isCustom && (
+        <MoveGameDialog
+          open={showMoveGame}
+          onClose={handleCloseMoveGame}
+          game={game}
+          onMoved={handleGameMoved}
+        />
+      )}
 
       <RenameGameDialog
         open={showRenameGame}
