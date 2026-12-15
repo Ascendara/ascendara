@@ -351,38 +351,93 @@ fn exe_from_text(game_dir: &Path) -> Option<String> {
     None
 }
 
-pub fn detect_executable(game_dir: &Path, game: &str) -> Option<PathBuf> {
-    let exes: Vec<(String, PathBuf, u64)> = walk_files(game_dir, &skip_exe_dir)
-        .into_iter()
-        .filter(|(name, _, _)| name.to_lowercase().ends_with(".exe"))
-        .collect();
-    if exes.is_empty() {
-        log::warn!("No .exe files found in {}", game_dir.display());
-        return None;
+/// Which native launch files this OS runs besides .exe (through Proton or Highball).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Native {
+    None,
+    Linux,
+    Mac,
+}
+
+impl Native {
+    pub fn host() -> Self {
+        if cfg!(target_os = "linux") {
+            Native::Linux
+        } else if cfg!(target_os = "macos") {
+            Native::Mac
+        } else {
+            Native::None
+        }
     }
-    let hinted = exe_from_text(game_dir).map(|s| s.to_lowercase());
+}
+
+// Extensions Linux game binaries ship with, besides none at all
+const LINUX_BINARY_EXTENSIONS: [&str; 5] = ["", "x86_64", "x86", "bin", "64"];
+// A top-level launch script sets up libraries the binary needs, so it wins
+const LAUNCH_SCRIPT_BONUS: i64 = 500;
+
+fn is_elf(path: &Path) -> bool {
+    use std::io::Read;
+    let mut magic = [0u8; 4];
+    fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && magic == *b"\x7fELF"
+}
+
+/// Native Linux launchers (shell scripts and ELF programs) or macOS .app bundles.
+fn native_candidates(game_dir: &Path, files: &[(String, PathBuf, u64)], native: Native) -> Vec<(String, PathBuf, u64)> {
+    match native {
+        Native::None => Vec::new(),
+        Native::Linux => files
+            .iter()
+            .filter(|(relative, path, _)| {
+                let file = relative.rsplit('/').next().unwrap_or(relative).to_lowercase();
+                file.ends_with(".sh")
+                    || (!file.contains(".so") && LINUX_BINARY_EXTENSIONS.contains(&extension(&file).as_str()) && is_elf(path))
+            })
+            .cloned()
+            .collect(),
+        Native::Mac => {
+            let bundle = Regex::new(r"(?i)^(.*?\.app)/Contents/MacOS/[^/]+$").unwrap();
+            let mut apps: BTreeMap<String, u64> = BTreeMap::new();
+            for (relative, _, size) in files {
+                if let Some(found) = bundle.captures(relative) {
+                    let largest = apps.entry(found[1].to_string()).or_insert(0);
+                    *largest = (*largest).max(*size);
+                }
+            }
+            apps.into_iter().map(|(relative, size)| (relative.clone(), game_dir.join(&relative), size)).collect()
+        }
+    }
+}
+
+/// The candidate that best matches the game: its name, a hint in the release's
+/// text files, how shallow it sits and how large it is.
+fn best_match<'a>(
+    candidates: &'a [(String, PathBuf, u64)],
+    game: &str,
+    hinted: Option<&str>,
+) -> Option<(i64, &'a PathBuf, &'a String)> {
     let game_lower = game.to_lowercase();
     let sanitized = sanitize_folder_name(game).to_lowercase();
     let compact = compact_name(game);
     let word = Regex::new(r"\w+").unwrap();
     let game_words: HashSet<String> = word.find_iter(&game_lower).map(|m| m.as_str().to_string()).collect();
-    let patterns: Vec<Regex> = [r"^game\.exe$", r"^start\.exe$", r"^play\.exe$", r".*game.*\.exe$", r"^[^_]+\.exe$"]
-        .iter()
-        .map(|p| Regex::new(p).unwrap())
-        .collect();
+    let patterns: Vec<Regex> =
+        [r"^game$", r"^start$", r"^play$", r".*game.*", r"^[^_]+$"].iter().map(|p| Regex::new(p).unwrap()).collect();
     let mut best: Option<(i64, &PathBuf, &String)> = None;
-    for (relative, path, size) in &exes {
+    for (relative, path, size) in candidates {
         let file = relative.rsplit('/').next().unwrap_or(relative).to_lowercase();
         if SKIP_KEYWORDS.iter().any(|k| file.contains(k)) {
             continue;
         }
-        let stem = file.trim_end_matches(".exe");
+        let ext = extension(&file);
+        let stem = if ext.is_empty() { file.as_str() } else { &file[..file.len() - ext.len() - 1] };
+        let depth = relative.matches('/').count();
         let mut score: i64 = 0;
-        if let Some(hint) = &hinted {
-            if file == *hint {
+        if let Some(hint) = hinted {
+            if file == hint {
                 score += 1000;
             }
-            if file.contains(hint.as_str()) {
+            if file.contains(hint) {
                 score += 500;
             }
         }
@@ -391,22 +446,48 @@ pub fn detect_executable(game_dir: &Path, game: &str) -> Option<PathBuf> {
         {
             score += 300;
         }
-        let exe_words: HashSet<String> = word.find_iter(stem).map(|m| m.as_str().to_string()).collect();
-        score += game_words.intersection(&exe_words).count() as i64 * 50;
-        score += match relative.matches('/').count() {
+        let stem_words: HashSet<String> = word.find_iter(stem).map(|m| m.as_str().to_string()).collect();
+        score += game_words.intersection(&stem_words).count() as i64 * 50;
+        score += match depth {
             0 => 100,
             1 => 50,
             _ => 0,
         };
         score += if *size > 10 << 20 { 30 } else if *size > 1 << 20 { 10 } else { 0 };
-        if patterns.iter().any(|p| p.is_match(&file)) {
+        if patterns.iter().any(|p| p.is_match(stem)) {
             score += 20;
+        }
+        if ext == "sh" && depth <= 1 {
+            score += LAUNCH_SCRIPT_BONUS;
         }
         if best.map(|(b, _, _)| score > b).unwrap_or(true) {
             best = Some((score, path, relative));
         }
     }
-    match best {
+    best
+}
+
+/// The file that starts the game: a native build's launcher on Linux and macOS
+/// when the release has one, otherwise its .exe.
+pub fn detect_executable(game_dir: &Path, game: &str) -> Option<PathBuf> {
+    detect_executable_for(game_dir, game, Native::host())
+}
+
+pub fn detect_executable_for(game_dir: &Path, game: &str, native: Native) -> Option<PathBuf> {
+    let files = walk_files(game_dir, &skip_exe_dir);
+    let natives = native_candidates(game_dir, &files, native);
+    if let Some((score, path, relative)) = best_match(&natives, game, None) {
+        log::info!("Set native executable to: {relative} (score: {score})");
+        return Some(path.clone());
+    }
+    let exes: Vec<(String, PathBuf, u64)> =
+        files.into_iter().filter(|(name, _, _)| name.to_lowercase().ends_with(".exe")).collect();
+    if exes.is_empty() {
+        log::warn!("No executable found in {}", game_dir.display());
+        return None;
+    }
+    let hinted = exe_from_text(game_dir).map(|s| s.to_lowercase());
+    match best_match(&exes, game, hinted.as_deref()) {
         Some((score, path, relative)) => {
             log::info!("Set executable to: {relative} (score: {score})");
             Some(path.clone())
@@ -501,6 +582,60 @@ mod tests {
         assert_eq!(fs::metadata(game.join("Game.exe")).unwrap().len(), 20);
         assert!(game.join("filemap.ascendara.json").is_file());
         assert_eq!(detect_executable(&game, "Game").unwrap(), game.join("Game.exe"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn write(root: &Path, name: &str, bytes: &[u8]) {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn elf(size: usize) -> Vec<u8> {
+        let mut bytes = b"\x7fELF".to_vec();
+        bytes.resize(size, 0);
+        bytes
+    }
+
+    #[test]
+    fn detects_native_linux_builds() {
+        let base = std::env::temp_dir().join(format!("ascendara-native-linux-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        write(&base, "game/PapersPlease", &elf(12 << 20));
+        write(&base, "game/lib/libsteam_api.so", &elf(1 << 20));
+        write(&base, "LICENSE", b"text, not a program");
+        write(&base, "support/postinst.sh", b"#!/bin/sh");
+        write(&base, "PapersPlease.exe", &[1u8; 64]);
+        let detect = |native| detect_executable_for(&base, "Papers, Please", native);
+        // No launch script: the ELF program, never the library or the text file
+        assert_eq!(detect(Native::Linux).unwrap(), base.join("game/PapersPlease"));
+        write(&base, "start.sh", b"#!/bin/sh");
+        assert_eq!(detect(Native::Linux).unwrap(), base.join("start.sh"));
+        // Windows only knows .exe
+        assert_eq!(detect(Native::None).unwrap(), base.join("PapersPlease.exe"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn linux_falls_back_to_exe_for_windows_builds() {
+        let base = std::env::temp_dir().join(format!("ascendara-native-win-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        write(&base, "Game.exe", &[1u8; 64]);
+        write(&base, "readme.txt", b"run Game.exe");
+        assert_eq!(detect_executable_for(&base, "Game", Native::Linux).unwrap(), base.join("Game.exe"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn detects_mac_app_bundles() {
+        let base = std::env::temp_dir().join(format!("ascendara-native-mac-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        write(&base, "Papers Please.app/Contents/MacOS/PapersPlease", &[1u8; 64]);
+        write(&base, "Papers Please.app/Contents/Info.plist", b"<plist/>");
+        write(&base, "PapersPlease.exe", &[1u8; 64]);
+        let detect = |native| detect_executable_for(&base, "Papers, Please", native);
+        assert_eq!(detect(Native::Mac).unwrap(), base.join("Papers Please.app"));
+        assert_eq!(detect(Native::None).unwrap(), base.join("PapersPlease.exe"));
         let _ = fs::remove_dir_all(&base);
     }
 }
