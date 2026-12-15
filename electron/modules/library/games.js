@@ -2215,7 +2215,11 @@ function registerGameHandlers() {
         ...(settings.additionalDirectories || []),
       ];
       for (const directory of allDirectories) {
-        const gameInfoPath = path.join(directory, game, `${game}.ascendara.json`);
+        const gameInfoPath = path.join(
+          directory,
+          sanitizeGameName(game),
+          `${sanitizeGameName(game)}.ascendara.json`
+        );
         if (fs.existsSync(gameInfoPath)) {
           const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
           return (
@@ -2267,7 +2271,11 @@ function registerGameHandlers() {
         ...(settings.additionalDirectories || []),
       ];
       for (const directory of allDirectories) {
-        const gameInfoPath = path.join(directory, game, `${game}.ascendara.json`);
+        const gameInfoPath = path.join(
+          directory,
+          sanitizeGameName(game),
+          `${sanitizeGameName(game)}.ascendara.json`
+        );
         if (fs.existsSync(gameInfoPath)) {
           const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
           gameInfo.executable = executables[0];

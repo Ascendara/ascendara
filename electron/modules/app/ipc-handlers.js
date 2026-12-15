@@ -22,7 +22,11 @@ const {
   TIMESTAMP_FILE,
 } = require("../core/config");
 const { getSettingsManager } = require("../core/settings");
-const { sanitizeText, getExtensionFromMimeType } = require("../core/utils");
+const {
+  sanitizeText,
+  sanitizeGameName,
+  getExtensionFromMimeType,
+} = require("../core/utils");
 const { initializeDiscordRPC, destroyDiscordRPC, setRPCState } = require("./discord-rpc");
 const steamgrid = require("../library/steamgrid");
 const soundPacks = require("./soundPacks");
@@ -2164,7 +2168,11 @@ function registerMiscHandlers() {
       ];
 
       for (const directory of allDirectories) {
-        const gameInfoPath = path.join(directory, game, `${game}.ascendara.json`);
+        const gameInfoPath = path.join(
+          directory,
+          sanitizeGameName(game),
+          `${sanitizeGameName(game)}.ascendara.json`
+        );
 
         if (fs.existsSync(gameInfoPath)) {
           const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
@@ -2206,7 +2214,11 @@ function registerMiscHandlers() {
       ];
 
       for (const directory of allDirectories) {
-        const gameInfoPath = path.join(directory, game, `${game}.ascendara.json`);
+        const gameInfoPath = path.join(
+          directory,
+          sanitizeGameName(game),
+          `${sanitizeGameName(game)}.ascendara.json`
+        );
         if (fs.existsSync(gameInfoPath)) {
           const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
           return { success: true, data: gameInfo, path: gameInfoPath };
@@ -2245,7 +2257,11 @@ function registerMiscHandlers() {
       ];
 
       for (const directory of allDirectories) {
-        const gameInfoPath = path.join(directory, game, `${game}.ascendara.json`);
+        const gameInfoPath = path.join(
+          directory,
+          sanitizeGameName(game),
+          `${sanitizeGameName(game)}.ascendara.json`
+        );
         if (fs.existsSync(gameInfoPath)) {
           fs.writeFileSync(gameInfoPath, JSON.stringify(updatedData, null, 2));
           return { success: true };
@@ -2291,7 +2307,11 @@ function registerMiscHandlers() {
       ];
 
       for (const directory of allDirectories) {
-        const gameInfoPath = path.join(directory, game, `${game}.ascendara.json`);
+        const gameInfoPath = path.join(
+          directory,
+          sanitizeGameName(game),
+          `${sanitizeGameName(game)}.ascendara.json`
+        );
         if (fs.existsSync(gameInfoPath)) {
           const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
           apply(gameInfo);
