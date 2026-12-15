@@ -26,6 +26,7 @@ const {
 const { startDownloadWatchdog, getDownloadStalls } = require("./downloadLiveness");
 
 const steamgrid = require("../library/steamgrid");
+const curatedGames = require("../library/curated-games.json");
 const gameUpdateBackup = require("./gameUpdateBackup");
 const {
   sendAnalyticsEvent,
@@ -480,6 +481,12 @@ function registerDownloadHandlers() {
         ) {
           throw new Error("Invalid artwork logo selection");
         }
+        // Games with Ascendara's own artwork (see src/data/curatedGames.js)
+        const curatedArt = curatedGames.find(
+          entry =>
+            (gameID && entry.gameIDs.includes(String(gameID))) ||
+            (imgID && entry.imgIDs.includes(String(imgID)))
+        )?.art;
         if (browserDirect === true && !fileList) {
           const parsed = new URL(link);
           if (
@@ -680,6 +687,25 @@ function registerDownloadHandlers() {
                 `Update flow: keeping existing header image: ${existingHeader}`
               );
               headerImagePath = path.join(gameDirectory, existingHeader);
+            } else if (curatedArt?.headerUrl) {
+              try {
+                const response = await axios({
+                  url: curatedArt.headerUrl,
+                  method: "GET",
+                  responseType: "arraybuffer",
+                  timeout: 10000,
+                });
+                const extension = getExtensionFromMimeType(
+                  response.headers["content-type"]
+                );
+                headerImagePath = path.join(
+                  gameDirectory,
+                  `header.ascendara${extension}`
+                );
+                await fs.promises.writeFile(headerImagePath, Buffer.from(response.data));
+              } catch (headerError) {
+                console.warn(`Curated header image failed for ${game}:`, headerError.message);
+              }
             } else if (imgID) {
               // Only try to download image if imgID is defined
               if (settings.localIndex) {
@@ -746,7 +772,7 @@ function registerDownloadHandlers() {
               .fetchGameAssets(
                 game,
                 gameDirectory,
-                browserAssetGameId,
+                browserAssetGameId ?? curatedArt?.sgdbGameId,
                 browserAssetLogoId
               )
               .catch(err => console.error(`[Download] Assets download failed:`, err));

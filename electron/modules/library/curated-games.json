@@ -1,0 +1,32 @@
+[
+  {
+    "key": "gta-vi",
+    "gameIDs": ["AuvdGT"],
+    "imgIDs": ["69353d4362ba1191fdf1"],
+    "titles": [
+      "Grand Theft Auto VI / GTA 6",
+      "Grand Theft Auto VI",
+      "Grand Theft Auto 6",
+      "GTA VI",
+      "GTA 6"
+    ],
+    "runtime": "vodka",
+    "executables": ["game_scarlett_master.exe"],
+    "art": {
+      "sgdbGameId": 5309313,
+      "gridUrl": "https://cdn2.steamgriddb.com/grid/a55e72542860596de2ef8c0d847b6f03.png",
+      "heroUrl": "https://cdn2.steamgriddb.com/hero/2d5fb1ecd865bff5dd1b6afd6da8d2a4.png",
+      "headerUrl": "https://cdn2.steamgriddb.com/grid/52c4d0f352c1e37e35e198b29ee0565a.png",
+      "logoUrl": "https://cdn2.steamgriddb.com/logo/87dda7c05df2a2973a727719a46b246a.png"
+    },
+    "details": {
+      "name": "Grand Theft Auto VI",
+      "description": "Grand Theft Auto VI heads to the state of Leonida, home to the neon-soaked streets of Vice City and the swamps, keys and backwoods around it. Lucia and Jason, a criminal duo pulled into a conspiracy that stretches across the state, have to rely on each other more than ever after a simple score goes wrong. The biggest, most detailed open world in the series, with a living city, wildlife, a full day and night cycle and the satire Grand Theft Auto is known for.",
+      "developers": ["Rockstar Games"],
+      "publishers": ["Rockstar Games"],
+      "genres": ["Action", "Adventure", "Open World"],
+      "platforms": ["Xbox Series X|S", "PlayStation 5"],
+      "releaseDate": "Nov 19, 2026"
+    }
+  }
+]
