@@ -180,6 +180,38 @@ fn spawn_windows(exe_path: &str, launch_cmd: Option<&str>) -> std::io::Result<Ga
     Ok(GameProcess::Child(child))
 }
 
+/// Xbox Series titles: `vodka.exe run <game> <runner args>`, from VODKA's folder
+/// so it finds its runtimes. VODKA is the launched process, and the game runs
+/// inside it, so play time and stopping follow it like any other game.
+#[cfg(windows)]
+fn launch_with_vodka(exe_path: &str, runner: &RunnerConfig, launch_cmd: Option<&str>) -> Result<Option<GameProcess>> {
+    use std::os::windows::process::CommandExt;
+    let Some(vodka) = runner.runner_path.as_deref().filter(|p| !p.is_empty()) else {
+        bail!("VODKA path was not provided");
+    };
+    if !pypath::exists(vodka) {
+        bail!("VODKA not found at {vodka}");
+    }
+    let mut args = runners::shell_split(runner.runner_args.as_deref().unwrap_or(""))?;
+    // The player's launch options go to the game itself, after `--`
+    if let Some(cmd) = launch_cmd {
+        args.push("--".into());
+        args.extend(runners::shell_split(cmd)?);
+    }
+    info!("[Launch] Using VODKA: {vodka} run {exe_path} {}", args.join(" "));
+    let child = Command::new(vodka)
+        .arg("run")
+        .arg(exe_path)
+        .args(args)
+        .current_dir(pypath::dirname(vodka))
+        .creation_flags(win::CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    Ok(Some(GameProcess::Child(child)))
+}
+
 /// Regular launch, retrying through UAC when Windows says elevation is required.
 #[cfg(windows)]
 fn launch_windows_regular(exe_path: &str, game_launch_cmd: Option<&str>, launch_cmd: Option<&str>) -> Result<GameProcess> {
@@ -569,6 +601,11 @@ fn launch(opts: &Options, game: &Game, runner: Option<&RunnerConfig>) -> Result<
             Some(p) => Ok(Some(p)),
             None => bail!("Failed to launch with system Wine"),
         };
+    }
+
+    #[cfg(windows)]
+    if let Some(runner) = runner.filter(|r| r.runner_type() == "vodka") {
+        return launch_with_vodka(exe_path, runner, launch_cmd);
     }
 
     if cfg!(target_os = "macos") && exe_path.to_lowercase().ends_with(".app") {

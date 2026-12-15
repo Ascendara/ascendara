@@ -23,6 +23,8 @@ pub struct RunnerConfig {
     pub highball_renderer: Option<String>,
     pub winedlloverrides: Option<String>,
     pub steamappid: Option<String>,
+    /// Arguments after the game for wrapper runners (VODKA), shell-quoted
+    pub runner_args: Option<String>,
     pub umu_use_steam: bool,
 }
 
@@ -63,6 +65,7 @@ pub fn parse_runner_args(args: &[String]) -> Option<RunnerConfig> {
             ("--highball-renderer", _) => Some(&mut config.highball_renderer),
             ("--linux-winedlloverrides", _) => Some(&mut config.winedlloverrides),
             ("--linux-steamappid", _) => Some(&mut config.steamappid),
+            ("--runner-args", _) => Some(&mut config.runner_args),
             ("--linux-umu-use-steam", Some(v)) => {
                 config.umu_use_steam = v == "1";
                 i += 2;
@@ -701,6 +704,17 @@ mod tests {
         assert!(config.umu_use_steam);
         assert_eq!(config.steamappid.as_deref(), Some("480"));
         assert_eq!(config.compat_data, None);
+
+        let vodka = parse_runner_args(&args(&[
+            "game_scarlett_master.exe", "false", "false", "--linux-runner-type", "vodka",
+            "--linux-runner-path", "C:/v/vodka.exe", "--runner-args", "--execute --console series-s",
+        ]))
+        .unwrap();
+        assert_eq!(vodka.runner_type(), "vodka");
+        assert_eq!(
+            shell_split(vodka.runner_args.as_deref().unwrap()).unwrap(),
+            ["--execute", "--console", "series-s"]
+        );
     }
 
     #[cfg(unix)]
