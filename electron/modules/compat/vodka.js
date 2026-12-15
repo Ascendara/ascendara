@@ -119,6 +119,9 @@ function getStatus() {
     version: marker.version || null,
     runtimesReady: !!marker.runtimesFor && marker.runtimesFor === marker.version,
     console: CONSOLES.includes(marker.console) ? marker.console : DEFAULT_CONSOLE,
+    autoUpdate: marker.autoUpdate !== false,
+    checkedAt: marker.checkedAt || null,
+    missingRuntimes: marker.missingRuntimes || [],
     launcherAvailable: fs.existsSync(launcherExe()),
     installDir: installDir(),
   };
@@ -352,8 +355,9 @@ async function setup({ onProgress = () => {}, forceUpdateCheck = false } = {}) {
     const dueForCheck =
       forceUpdateCheck ||
       !installed ||
-      !marker.checkedAt ||
-      Date.now() - new Date(marker.checkedAt).getTime() > UPDATE_CHECK_MS;
+      (marker.autoUpdate !== false &&
+        (!marker.checkedAt ||
+          Date.now() - new Date(marker.checkedAt).getTime() > UPDATE_CHECK_MS));
 
     if (dueForCheck) {
       onProgress({ stage: "check", message: "Checking for VODKA updates" });
@@ -417,6 +421,21 @@ async function setConsole(value) {
   return getStatus();
 }
 
+async function setAutoUpdate(enabled) {
+  await writeMarker({ autoUpdate: !!enabled });
+  return getStatus();
+}
+
+/**
+ * Delete Ascendara's copy of VODKA and its runtimes. Shader caches and saves
+ * in %LOCALAPPDATA%\larp are VODKA's own and stay. The next launch reinstalls.
+ */
+async function uninstall() {
+  if (setupPromise) throw new Error("VODKA is being set up");
+  await fs.remove(installDir());
+  return getStatus();
+}
+
 /** Open VODKA's own launcher for graphics, controls and mods. */
 function openLauncher() {
   if (!fs.existsSync(launcherExe())) throw new Error("VODKA is not installed");
@@ -465,6 +484,23 @@ function registerVodkaHandlers() {
     try {
       return { success: true, status: await setConsole(value) };
     } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle("vodka-set-auto-update", async (_, enabled) => {
+    try {
+      return { success: true, status: await setAutoUpdate(enabled) };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  ipcMain.handle("vodka-uninstall", async () => {
+    try {
+      return { success: true, status: await uninstall() };
+    } catch (error) {
+      // vodka.exe still running keeps its files locked
       return { success: false, error: error.message };
     }
   });

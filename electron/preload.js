@@ -108,6 +108,8 @@ contextBridge.exposeInMainWorld("electron", {
   vodkaSetup: options => ipcRenderer.invoke("vodka-setup", options),
   vodkaRepairRuntimes: () => ipcRenderer.invoke("vodka-repair-runtimes"),
   vodkaSetConsole: value => ipcRenderer.invoke("vodka-set-console", value),
+  vodkaSetAutoUpdate: enabled => ipcRenderer.invoke("vodka-set-auto-update", enabled),
+  vodkaUninstall: () => ipcRenderer.invoke("vodka-uninstall"),
   vodkaOpenLauncher: () => ipcRenderer.invoke("vodka-open-launcher"),
   vodkaOpenFolder: () => ipcRenderer.invoke("vodka-open-folder"),
   onVodkaSetupProgress: callback =>
