@@ -74,8 +74,12 @@ import {
   Check,
   History,
   CloudDownload,
+  Play,
+  Sparkles,
 } from "lucide-react";
 import gameService from "@/services/games/gameService";
+import { useAppIcon } from "@/hooks/useAppIcon";
+import { isReplaySeason, replayYear } from "@/services/replay/replayService";
 import { useNavigate } from "react-router-dom";
 import {
   getAvailableLanguages,
@@ -1252,6 +1256,7 @@ function Settings() {
 
         <div className="grid items-start gap-8 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-12">
           <aside className="space-y-6 lg:sticky lg:top-[var(--settings-aside-top)] lg:max-h-[var(--settings-aside-max-h)] lg:overflow-y-auto lg:pb-2">
+            {isReplaySeason() && <ReplayCard t={t} />}
             <SettingsNav
               categories={visibleCategories}
               activeId={activeCategory}
@@ -5019,6 +5024,66 @@ function DevCommitCard({ t, commit }) {
         )}
       </button>
     </div>
+  );
+}
+
+// Opens the year's Ascendara Replay again; only offered in replay season
+function ReplayCard({ t }) {
+  const icon = useAppIcon();
+  const year = replayYear();
+  return (
+    <motion.button
+      type="button"
+      onClick={() => window.dispatchEvent(new Event("open-replay"))}
+      whileHover={{ y: -2 }}
+      whileTap={{ scale: 0.98 }}
+      className="group relative block w-full overflow-hidden rounded-xl bg-[#0d0820] p-3.5 text-left text-white shadow-lg shadow-[#7c5cff]/20 outline-none ring-1 ring-white/10 focus-visible:ring-2 focus-visible:ring-primary"
+    >
+      <motion.span
+        aria-hidden
+        className="absolute -left-8 -top-10 h-24 w-24 rounded-full bg-[#7c5cff] opacity-60 blur-2xl"
+        animate={{ x: [0, 18, 0], y: [0, 8, 0] }}
+        transition={{ duration: 8, repeat: Infinity, ease: "easeInOut" }}
+      />
+      <motion.span
+        aria-hidden
+        className="absolute -bottom-12 -right-6 h-24 w-24 rounded-full bg-[#ff6ec7] opacity-50 blur-2xl"
+        animate={{ x: [0, -16, 0], y: [0, -6, 0] }}
+        transition={{ duration: 10, repeat: Infinity, ease: "easeInOut" }}
+      />
+      <span className="relative flex items-center gap-3">
+        <span className="relative shrink-0">
+          <img
+            src={icon}
+            alt=""
+            className="h-9 w-9 rounded-full shadow-[0_0_18px_rgba(124,92,255,0.7)]"
+          />
+          <Sparkles className="absolute -right-1.5 -top-1 h-3.5 w-3.5 text-[#ffd56b]" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[9px] font-bold uppercase tracking-[0.3em] text-white/60">
+            Ascendara
+          </span>
+          <span className="block text-base font-black leading-tight tracking-tight">
+            {t("replay.page.replay")}{" "}
+            <span
+              className="text-transparent"
+              style={{ WebkitTextStroke: "1px rgba(255,255,255,0.85)" }}
+            >
+              {year}
+            </span>
+          </span>
+        </span>
+      </span>
+      <span className="relative mt-2.5 flex items-center justify-between gap-2">
+        <span className="text-xs leading-snug text-white/70">
+          {t("settings.replayCard.description", { year })}
+        </span>
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-[#14072e] transition-transform group-hover:scale-110">
+          <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+        </span>
+      </span>
+    </motion.button>
   );
 }
 

@@ -5868,6 +5868,9 @@
     "playniteImport": {
       "description": "Moving over from Playnite? Bring your installed games and the hours you played into Ascendara. Imported playtime stays on this PC.",
       "title": "Import from Playnite"
+    },
+    "replayCard": {
+      "description": "Relive your {{year}} in games"
     }
   },
   "storeAccounts": {
