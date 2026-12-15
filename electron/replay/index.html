@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src file:; style-src file: 'unsafe-inline'; img-src file: data:"
+    />
+    <title>Ascendara Replay</title>
+    <link rel="stylesheet" href="replay.css" />
+  </head>
+  <body class="paused-off">
+    <div class="backdrop">
+      <div class="blob b1"></div>
+      <div class="blob b2"></div>
+      <div class="blob b3"></div>
+      <canvas id="stars"></canvas>
+      <div class="grain"></div>
+      <div class="vignette"></div>
+    </div>
+
+    <header class="chrome">
+      <div class="mark">
+        <img src="logo.png" alt="" /><span id="markText">REPLAY</span>
+      </div>
+      <div class="progress" id="progress"></div>
+      <button class="ctrl" id="pauseBtn"></button>
+      <button class="ctrl close" id="closeBtn"></button>
+    </header>
+
+    <button class="nav prev" id="prevBtn" hidden></button>
+    <button class="nav next" id="nextBtn" hidden></button>
+
+    <main id="stage"></main>
+    <div class="sweep" id="sweep"></div>
+    <canvas id="confetti"></canvas>
+    <div class="paused-tag" id="pausedTag"></div>
+    <div class="toast" id="toast"></div>
+
+    <div class="loading" id="loading"><img src="logo.png" alt="" /></div>
+
+    <script src="replay.js"></script>
+  </body>
+</html>

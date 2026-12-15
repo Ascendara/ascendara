@@ -41,4 +41,5 @@ export default [
     },
   },
   { files: ["electron/preload.js"], languageOptions: { globals: globals.browser } },
+  { files: ["electron/replay/replay.js"], languageOptions: { sourceType: "script", globals: globals.browser } },
 ];
