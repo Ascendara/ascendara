@@ -261,6 +261,13 @@ contextBridge.exposeInMainWorld("electron", {
   hasAdmin: () => ipcRenderer.invoke("has-admin"),
   updateLaunchCount: () => ipcRenderer.invoke("update-launch-count"),
   getLaunchCount: () => ipcRenderer.invoke("get-launch-count"),
+  replay: {
+    getState: year => ipcRenderer.invoke("replay-get-state", year),
+    recordSnapshot: snapshot => ipcRenderer.invoke("replay-record-snapshot", snapshot),
+    setPrompt: (year, status, until) =>
+      ipcRenderer.invoke("replay-set-prompt", year, status, until),
+    open: payload => ipcRenderer.invoke("replay-open", payload),
+  },
   onWelcomeComplete: callback =>
     preloadIpc.subscribe("welcome-complete", callback, {
       selectArgs: () => [],

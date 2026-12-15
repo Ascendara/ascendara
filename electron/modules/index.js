@@ -11,12 +11,14 @@ const { ipcMain } = require("electron");
 const security = require("./core/security");
 const rendererNetwork = require("./app/renderer-network");
 const recovery = require("./app/recovery");
+const replay = require("./app/replay");
 
 // Install the IPC guard before feature modules register their handlers.
 security.installIpcMainGuard(ipcMain);
 
 rendererNetwork.registerRendererNetworkHandlers(ipcMain);
 recovery.registerRecoveryHandlers(ipcMain);
+replay.registerReplayHandlers(ipcMain);
 
 // Cache for lazy-loaded modules
 const lazyModuleCache = {};
