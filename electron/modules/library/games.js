@@ -426,10 +426,14 @@ function registerGameHandlers() {
           const subdirectories = await fs.promises.readdir(downloadDir, {
             withFileTypes: true,
           });
-          // .ascendara-updates holds pre-update backups, not a game
+          // .ascendara-updates holds pre-update backups and .ascendara-moving-*
+          // a game still being copied in from another library, neither a game
           const gameDirectories = subdirectories
             .filter(
-              dirent => dirent.isDirectory() && dirent.name !== ".ascendara-updates"
+              dirent =>
+                dirent.isDirectory() &&
+                dirent.name !== ".ascendara-updates" &&
+                !dirent.name.startsWith(".ascendara-moving-")
             )
             .map(dirent => dirent.name);
 
@@ -2846,6 +2850,35 @@ function registerGameHandlers() {
     } catch (err) {
       return { success: false, error: err.message };
     }
+  });
+
+  // Moving a game between library directories. Shortcuts the user already has
+  // point at the old folder, so each one is written again for the new one.
+  require("./gameMove").registerGameMoveHandlers({
+    isGameRunning: game => runGameProcesses.has(game),
+    isDownloading: folder =>
+      require("../downloads/downloads").getDownloadProcesses().has(folder),
+    refreshShortcuts: async gameInfo => {
+      const name = gameInfo.game || gameInfo.name;
+      if (!name) return;
+      if (isWindows) {
+        if (fs.existsSync(path.join(os.homedir(), "Desktop", `${name}.lnk`))) {
+          await createGameShortcut(gameInfo);
+        }
+        if (fs.existsSync(path.join(getStartMenuProgramsDirectory(), `${name}.lnk`))) {
+          await createStartMenuShortcut(gameInfo);
+        }
+      } else if (isLinux) {
+        for (const directory of [
+          linuxShortcuts.desktopDirectory(),
+          linuxShortcuts.applicationsDirectory(),
+        ]) {
+          if (linuxShortcuts.deleteLinuxShortcut(name, directory)) {
+            await createLinuxGameShortcut(gameInfo, directory);
+          }
+        }
+      }
+    },
   });
 }
 

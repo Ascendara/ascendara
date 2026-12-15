@@ -399,6 +399,16 @@ contextBridge.exposeInMainWorld("electron", {
   restoreDeletedGameData: game => ipcRenderer.invoke("restore-deleted-game-data", game),
   discardDeletedGameData: game => ipcRenderer.invoke("discard-deleted-game-data", game),
   deleteGameDirectory: game => ipcRenderer.invoke("delete-game-directory", game),
+  getGameMoveTargets: (game, installation) =>
+    ipcRenderer.invoke("get-game-move-targets", game, installation),
+  moveGame: (game, installation, targetDirectory) =>
+    ipcRenderer.invoke("move-game", game, installation, targetDirectory),
+  cancelGameMove: (game, installation) =>
+    ipcRenderer.invoke("cancel-game-move", game, installation),
+  onGameMoveProgress: callback =>
+    preloadIpc.subscribe("game-move-progress", callback, {
+      selectArgs: args => [args[0]],
+    }),
   checkGameDirectoryConflict: (game, additionalDirIndex) =>
     ipcRenderer.invoke("check-game-directory-conflict", game, additionalDirIndex),
   renameExistingGameDirectory: (game, additionalDirIndex) =>
