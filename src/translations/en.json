@@ -186,6 +186,29 @@
       "sendFailed": "Couldn't send the code. Try again in a moment.",
       "sentTo": "Code sent to",
       "settings": {
+    "vodka": {
+      "title": "VODKA",
+      "description": "VODKA is a free and open source Xbox Series compatibility layer. It's what lets Ascendara run Xbox Series releases on PC, starting with Grand Theft Auto VI. Ascendara installs, verifies and updates it for you; these settings are here if you want to set it up early or change how it runs.",
+      "games": "Games that use VODKA",
+      "howTitle": "How it works",
+      "howDownload": "Download the game from Ascendara like any other.",
+      "howPlay": "Press Play. Ascendara downloads VODKA and its runtimes (DirectX 12 Agility SDK, DLSS, FSR, XeSS and more), checks every file, and starts the game through it.",
+      "howFirstLaunch": "The first launch translates the game's shaders, which can take several minutes. Later launches are much faster.",
+      "installed": "VODKA {{version}} is installed",
+      "notInstalled": "VODKA isn't installed yet",
+      "runtimesReady": "Runtimes are installed and verified.",
+      "setUpHint": "It's set up automatically the first time you play, or you can do it now.",
+      "missingRuntimes": "Some optional runtimes couldn't be installed: {{runtimes}}. Use Repair runtimes to try again.",
+      "autoUpdate": "Update VODKA automatically",
+      "autoUpdateHint": "Before you play, Ascendara checks for a newer VODKA release every few hours and installs it. VODKA is updated often with fixes and performance gains.",
+      "gameSettings": "Graphics, controls and mods",
+      "launcherAfterSetup": "Available once VODKA is set up.",
+      "remove": "Remove VODKA",
+      "removeHint": "Deletes Ascendara's copy of VODKA and its runtimes. Shader caches and saves are kept. It's set up again the next time you play.",
+      "removeConfirm": "Click again to remove",
+      "removed": "VODKA removed.",
+      "project": "View the VODKA project"
+    },
         "description": "Ask for a code sent to your email every time you sign in, so your password alone can't get into your account.",
         "dialogDescription": "Ascendara sent a 6-digit code to {{email}}. Enter it below to confirm.",
         "enableTitle": "Turn on two-step verification",
@@ -4979,6 +5002,7 @@
       "compatibility": {
         "description": "Run Windows games on Linux with Proton and UMU.",
         "descriptionMac": "Run Windows games on your Mac with Highball.",
+        "descriptionWindows": "Run Xbox Series games like Grand Theft Auto VI with VODKA.",
         "title": "Compatibility"
       },
       "debrid": {

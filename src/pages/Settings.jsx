@@ -107,6 +107,7 @@ import { verifyAscendAccess } from "@/services/firebase/firebaseService";
 import ProtonOptionsDialog from "@/components/ProtonOptionsDialog";
 import TimemachineIntroDialog from "@/components/TimemachineIntroDialog";
 import HighballSettings from "@/components/HighballSettings";
+import VodkaSettings from "@/components/VodkaSettings";
 import GameIndexManager from "@/components/GameIndexManager";
 import AchievementFolderSearch from "@/components/AchievementFolderSearch";
 import NotificationSoundSettings from "@/components/NotificationSoundSettings";
@@ -930,8 +931,12 @@ function Settings() {
     {
       id: "compatibility",
       icon: Layers,
-      hidden: !isOnLinux && !isOnMac,
-      descriptionKey: isOnMac ? "descriptionMac" : "description",
+      hidden: !isOnLinux && !isOnMac && !isOnWindows,
+      descriptionKey: isOnMac
+        ? "descriptionMac"
+        : isOnWindows
+          ? "descriptionWindows"
+          : "description",
     },
     { id: "tools", icon: Wrench },
     { id: "plugins", icon: Puzzle },
@@ -1013,7 +1018,7 @@ function Settings() {
     if (!visibleCategories.some(category => category.id === activeCategory)) {
       setActiveCategory("general");
     }
-  }, [isOnLinux, isOnMac]);
+  }, [isOnLinux, isOnMac, isOnWindows]);
 
   const categoryProps = id => {
     const category = settingsCategories.find(c => c.id === id);
@@ -3105,6 +3110,14 @@ function Settings() {
                 </SettingsSection>
               )}
             </SettingsCategory>
+
+            {isOnWindows && (
+              <SettingsCategory {...categoryProps("compatibility")}>
+                <SettingsSection id="vodka">
+                  <VodkaSettings />
+                </SettingsSection>
+              </SettingsCategory>
+            )}
 
             {isOnMac && (
               <SettingsCategory {...categoryProps("compatibility")}>
