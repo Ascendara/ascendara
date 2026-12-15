@@ -11,12 +11,12 @@
 // Shared with the main process, which uses it for install art and launching
 import CURATED_GAMES from "../../electron/modules/library/curated-games.json";
 
+// Letters and digits only, so "GTA VI / GTA 6", "GTA VI - GTA 6" and the
+// folder-safe "GTA VI  GTA 6" a title becomes once installed all match
 const normalizeTitle = title =>
   String(title || "")
     .toLowerCase()
-    .replace(/[™®©]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/[^a-z0-9]+/g, "");
 
 const byGameID = new Map();
 const byImgID = new Map();
