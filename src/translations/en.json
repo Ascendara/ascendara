@@ -6996,5 +6996,28 @@
         "badge": "Ascend member"
       }
     }
+  },
+  "vodka": {
+    "title": "VODKA",
+    "description": "This game is an Xbox Series release. It runs through VODKA, a free and open source Xbox Series compatibility layer. Ascendara downloads, verifies and updates VODKA and its runtimes for you, so just press Play.",
+    "requirements": "Needs Windows 10 or 11, a CPU with AVX2 and a DirectX 12 GPU with Shader Model 6.6. NVIDIA RTX cards are tested; AMD Radeon RX 6000 and newer is experimental. The first launch builds shaders and can take a while.",
+    "windowsOnly": "VODKA runs on Windows only.",
+    "notInstalled": "VODKA is set up automatically the first time you play. You can set it up now while the game downloads.",
+    "setUpNow": "Set up VODKA now",
+    "ready": "VODKA is ready.",
+    "setupFailed": "VODKA setup failed",
+    "preparingGame": "Preparing {{game}}",
+    "console": "Console profile",
+    "consoleSeriesS": "Xbox Series S (lighter, recommended)",
+    "consoleSeriesX": "Xbox Series X (higher detail)",
+    "consoleHint": "Series S is easier on your GPU and VRAM. Pick Series X on high-end cards.",
+    "openLauncher": "Open VODKA settings",
+    "launcherHint": "Graphics, upscaling, frame generation, controls and mods are set in VODKA's own launcher. Ascendara uses them when it starts the game.",
+    "checkUpdates": "Check for updates",
+    "upToDate": "VODKA is up to date.",
+    "repairRuntimes": "Repair runtimes",
+    "repaired": "VODKA runtimes repaired.",
+    "openFolder": "Open VODKA folder",
+    "credit": "VODKA is made by skuza and contributors (GPL-3.0). Ascendara isn't affiliated with it or with the game's publisher."
   }
 }

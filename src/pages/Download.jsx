@@ -13,6 +13,8 @@ import {
 import DownloadHero from "@/components/download/DownloadHero";
 import DownloadToolbar from "@/components/download/DownloadToolbar";
 import DownloadNotices from "@/components/download/DownloadNotices";
+import VodkaPanel from "@/components/VodkaPanel";
+import { isVodkaGame } from "@/data/curatedGames";
 import DownloadPanel from "@/components/download/DownloadPanel";
 import GameOverview from "@/components/download/GameOverview";
 import ReportGameDialog, {
@@ -2207,6 +2209,7 @@ function PublicDownloadPage() {
           </div>
 
           <aside className="min-w-0 space-y-6 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+            {isVodkaGame(gameData) && <VodkaPanel />}
             {macCompat && (
               <section
                 className={`space-y-2 rounded-xl p-5 shadow ${macCompat.downloadWarning ? "bg-red-500/5" : "bg-card"}`}
