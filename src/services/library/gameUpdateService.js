@@ -13,7 +13,10 @@ import { updateGameInFolders } from "@/lib/folderManager";
 export const updateGameExecutable = async (gameId, executablePath) => {
   try {
     // First, update the game in the main library via the electron API
-    await window.electron.modifyGameExecutable(gameId, executablePath);
+    if (!(await window.electron.modifyGameExecutable(gameId, executablePath))) {
+      console.error(`Could not save the executable for game ${gameId}`);
+      return false;
+    }
 
     // Then, update the game in any folders it might be in
     updateGameInFolders(gameId, { executable: executablePath });
@@ -58,7 +61,10 @@ export const updateGameExecutables = async (gameId, executables, isCustom = fals
     }
 
     // Update via electron API
-    await window.electron.setGameExecutables(gameId, executables, isCustom);
+    if (!(await window.electron.setGameExecutables(gameId, executables, isCustom))) {
+      console.error(`Could not save the executables for game ${gameId}`);
+      return false;
+    }
 
     // Update folders with primary executable for backwards compatibility
     updateGameInFolders(gameId, { executable: executables[0] });

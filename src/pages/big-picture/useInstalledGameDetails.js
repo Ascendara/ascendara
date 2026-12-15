@@ -959,12 +959,15 @@ function useInstalledGameDetails({
             } else {
               window.electron.openFileDialog(game.executable).then(async exePath => {
                 if (exePath) {
-                  await gameUpdateService.updateGameExecutable(gameName, exePath);
-                  const exists = await window.electron.checkFileExists(exePath);
-                  setExecutableExists(exists);
-                  toast.success(
-                    t("library.executableUpdated") || "Executable updated successfully"
-                  );
+                  if (!(await gameUpdateService.updateGameExecutable(gameName, exePath))) {
+                    toast.error(t("library.executableManager.saveFailed"));
+                  } else {
+                    const exists = await window.electron.checkFileExists(exePath);
+                    setExecutableExists(exists);
+                    toast.success(
+                      t("library.executableUpdated") || "Executable updated successfully"
+                    );
+                  }
                 }
                 setShowExecutableManager(false);
               });
