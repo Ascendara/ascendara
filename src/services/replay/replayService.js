@@ -10,7 +10,10 @@
  */
 
 import gameService from "@/services/games/gameService";
+import { calculateLibraryValue } from "@/services/integrations/cheapsharkService";
 import { displayPlayTime } from "@/lib/playTime";
+import { userAuthenticatedFetch } from "@/utils/authHelper";
+import { API_URL } from "@/config/api";
 
 // The replay is offered through December and the first days of January
 const JANUARY_GRACE_DAYS = 14;
@@ -19,6 +22,29 @@ const COLLAGE_GAMES = 15;
 const COVER_WIDTH = 320;
 // Index categories that describe a game's format, not its genre
 const NOT_GENRES = new Set(["Indie", "Multiplayer", "Nudity", "Uncategorized"]);
+
+// Ascend's trial numbers for each year's replay, from the admin trial report
+const ASCEND_YEAR_STATS = {
+  2026: { trials: 2911, boughtInTrial: 162, boughtAfterTrial: 184 },
+};
+const ASCEND_FIRST_MEMBER = new Date(2025, 11, 18);
+// Ascendara and Ascend took off in October 2026; members from before are early supporters
+const ASCEND_TAKEOFF = new Date(2026, 9, 1);
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MEMBERSHIP_TIMEOUT_MS = 6000;
+
+// Shared with the Library page, so either one's result is reused by the other
+const VALUE_CACHE_KEY = "library-value-cache-v2";
+const VALUE_COUNT_KEY = "library-value-game-count-v2";
+// Retail value tiers, in USD as CheapShark prices are
+const VALUE_TIERS = [
+  [2500, "legend"],
+  [1000, "pc"],
+  [500, "console"],
+  [200, "serious"],
+  [50, "solid"],
+  [0, "starter"],
+];
 
 export const isReplaySeason = (now = new Date()) =>
   now.getMonth() === 11 || (now.getMonth() === 0 && now.getDate() <= JANUARY_GRACE_DAYS);
@@ -46,6 +72,196 @@ async function loadLibrary() {
     games.push(game);
   }
   return games;
+}
+
+let valueRun = null;
+const valueState = { done: false, result: null, progress: null };
+
+/**
+ * Work out the library's retail value in the background, reusing the Library
+ * page's saved result while the library hasn't changed. Runs once at a time;
+ * resolves to the CheapShark result, or null when there's nothing to price.
+ */
+export function startLibraryValue() {
+  if (valueRun) return valueRun;
+  valueState.done = false;
+  valueRun = (async () => {
+    const titles = (await loadLibrary()).map(nameOf);
+    if (!titles.length) return null;
+    try {
+      const cached = JSON.parse(localStorage.getItem(VALUE_CACHE_KEY) || "null");
+      if (
+        cached?.totalValue > 0 &&
+        Number(localStorage.getItem(VALUE_COUNT_KEY)) === titles.length
+      ) {
+        return cached;
+      }
+    } catch {
+      /* A broken cache just means pricing again */
+    }
+    const result = await calculateLibraryValue(titles, (current, total) => {
+      valueState.progress = { current, total };
+    });
+    // Nothing priced usually means CheapShark couldn't be reached; don't keep that
+    if (!result?.games?.length) return null;
+    try {
+      localStorage.setItem(VALUE_CACHE_KEY, JSON.stringify(result));
+      localStorage.setItem(VALUE_COUNT_KEY, String(titles.length));
+    } catch {
+      /* Storage full: the replay still has the result */
+    }
+    return result;
+  })()
+    .catch(error => {
+      console.warn("[Replay] Library value failed:", error);
+      return null;
+    })
+    .then(result => {
+      Object.assign(valueState, { done: true, result });
+      // A failed run can be tried again next time
+      if (!result) valueRun = null;
+      return result;
+    });
+  return valueRun;
+}
+
+export const libraryValueProgress = () => valueState.progress;
+
+/** The value slide's data, or null when there is no value to show. */
+export function libraryValueSlide(result, t, locale) {
+  if (!result || !(result.totalValue > 0)) return null;
+  const total = Math.round(result.totalValue * 100) / 100;
+  const tier = VALUE_TIERS.find(([floor]) => total >= floor)[1];
+  return {
+    total,
+    count: result.games.length,
+    top: [...result.games]
+      .sort((a, b) => b.price - a.price)
+      .slice(0, 3)
+      .map(game => ({ title: game.title || game.originalTitle, price: game.price })),
+    unit: t("replay.page.value.unit", { count: result.games.length }),
+    line: t(`replay.page.value.tiers.${tier}`),
+    locale,
+  };
+}
+
+/**
+ * For a member with an active subscription: when they first paid, and whether
+ * it was during their trial. Null for everyone else.
+ */
+export async function loadAscendMembership(user, userData) {
+  if (!user || userData?.ascendSubscription?.active !== true) return null;
+  const membership = { purchasedAt: null, boughtInTrial: null };
+  try {
+    const response = await Promise.race([
+      userAuthenticatedFetch(user, `${API_URL}/v3/ascend/replay`),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("timeout")), MEMBERSHIP_TIMEOUT_MS)
+      ),
+    ]);
+    if (response.ok) {
+      const data = await response.json();
+      if (!Number.isNaN(Date.parse(data?.purchasedAt))) {
+        membership.purchasedAt = data.purchasedAt;
+      }
+      if (typeof data?.boughtInTrial === "boolean") {
+        membership.boughtInTrial = data.boughtInTrial;
+      }
+    }
+  } catch (error) {
+    console.warn("[Replay] Ascend membership lookup failed:", error?.message || error);
+  }
+  return membership;
+}
+
+function ascendSlide(membership, year, t, locale) {
+  if (!membership) return null;
+  const number = value => Number(value).toLocaleString(locale);
+  const stats = ASCEND_YEAR_STATS[year];
+  const purchased = membership.purchasedAt ? new Date(membership.purchasedAt) : null;
+  const early = !!purchased && purchased < ASCEND_TAKEOFF;
+  const daysAfterFirst = purchased
+    ? Math.max(0, Math.floor((purchased - ASCEND_FIRST_MEMBER) / DAY_MS))
+    : 0;
+  const group =
+    membership.boughtInTrial === true
+      ? "inTrial"
+      : membership.boughtInTrial === false
+        ? "afterTrial"
+        : null;
+  const percent = count => Math.round((count / stats.trials) * 1000) / 10;
+  const members = stats ? stats.boughtInTrial + stats.boughtAfterTrial : 0;
+  const date = value =>
+    new Intl.DateTimeFormat(locale, {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    }).format(value);
+
+  return {
+    early,
+    group,
+    stats: stats && {
+      trials: stats.trials,
+      members,
+      rows: [
+        {
+          id: "inTrial",
+          count: stats.boughtInTrial,
+          label: t("replay.page.ascend.inTrialLabel"),
+          pct: t("replay.page.ascend.pctOfTrials", {
+            value: number(percent(stats.boughtInTrial)),
+          }),
+        },
+        {
+          id: "afterTrial",
+          count: stats.boughtAfterTrial,
+          label: t("replay.page.ascend.afterTrialLabel"),
+          pct: t("replay.page.ascend.pctOfTrials", {
+            value: number(percent(stats.boughtAfterTrial)),
+          }),
+        },
+      ],
+    },
+    text: {
+      eyebrow: t("replay.page.ascend.eyebrow"),
+      title: t("replay.page.ascend.title"),
+      line: t("replay.page.ascend.line"),
+      statsKicker: t("replay.page.ascend.statsKicker", { year }),
+      trialsUnit: t("replay.page.ascend.trialsUnit"),
+      membersLine: stats
+        ? t("replay.page.ascend.membersLine", {
+            members: number(members),
+            percent: number(percent(members)),
+          })
+        : "",
+      youLine: !stats
+        ? ""
+        : group === "inTrial"
+          ? t("replay.page.ascend.youInTrial", { value: number(stats.boughtInTrial) })
+          : group === "afterTrial"
+            ? t("replay.page.ascend.youAfterTrial", {
+                value: number(stats.boughtAfterTrial),
+              })
+            : t("replay.page.ascend.youMember"),
+      you: t("replay.page.ascend.you"),
+      earlyTag: t("replay.page.ascend.earlyTag"),
+      earlyText: t("replay.page.ascend.earlyText"),
+      earlyDays: !early
+        ? ""
+        : daysAfterFirst === 0
+          ? t("replay.page.ascend.earlyDaysSame", { date: date(ASCEND_FIRST_MEMBER) })
+          : t("replay.page.ascend.earlyDays", {
+              count: daysAfterFirst,
+              value: number(daysAfterFirst),
+              date: date(ASCEND_FIRST_MEMBER),
+            }),
+      memberSince: purchased
+        ? t("replay.page.ascend.memberSince", { date: date(purchased) })
+        : "",
+      badge: t("replay.page.ascend.badge"),
+    },
+  };
 }
 
 /** Save every game's totals so next year's replay has a starting point. */
@@ -155,7 +371,14 @@ function pickPersona({ stats, topShare, achievements }) {
  * onStep is called with each step's id as it starts.
  * Returns null when there is nothing to replay.
  */
-export async function buildReplay({ t, locale, name, year = replayYear(), onStep }) {
+export async function buildReplay({
+  t,
+  locale,
+  name,
+  year = replayYear(),
+  onStep,
+  membership = null,
+}) {
   const step = id => onStep?.(id);
   const yearStart = new Date(year, 0, 1).getTime();
   const yearEnd = new Date(year + 1, 0, 1).getTime();
@@ -404,6 +627,17 @@ export async function buildReplay({ t, locale, name, year = replayYear(), onStep
     paused: t("replay.page.paused"),
     saved: t("replay.page.saved"),
     saveFailed: t("replay.page.saveFailed"),
+    valueKicker: t("replay.page.value.kicker"),
+    valueTop: t("replay.page.value.top"),
+    valuePending: t("replay.page.value.pending"),
+    // The window fills these in as the pricing goes
+    valueProgress: t("replay.page.value.progress", {
+      current: "{{current}}",
+      total: "{{total}}",
+    }),
+    valueFailed: t("replay.page.value.failed"),
+    valueSource: t("replay.page.value.source"),
+    sumValue: t("replay.page.sumValue"),
   };
 
   return {
@@ -430,6 +664,13 @@ export async function buildReplay({ t, locale, name, year = replayYear(), onStep
           },
         }
       : null,
+    // Still being priced: the window shows it as counting and is sent the result
+    libraryValue: valueState.done
+      ? libraryValueSlide(valueState.result, t, locale)
+      : valueRun
+        ? { pending: true }
+        : null,
+    ascend: ascendSlide(membership, year, t, locale),
     persona: {
       id: personaId,
       name: t(`replay.page.personas.${personaId}.name`),

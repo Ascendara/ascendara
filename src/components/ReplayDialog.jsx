@@ -11,11 +11,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { buildReplay } from "@/services/replay/replayService";
+import {
+  buildReplay,
+  libraryValueProgress,
+  libraryValueSlide,
+  loadAscendMembership,
+  startLibraryValue,
+} from "@/services/replay/replayService";
 
 const STEPS = ["library", "achievements", "playtime", "genres", "covers", "finishing"];
 // Each step stays on screen at least this long, so the analysis reads as steps
 const STEP_MIN_MS = 520;
+const VALUE_PROGRESS_MS = 700;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
@@ -24,11 +31,21 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
  */
 const ReplayDialog = ({ year, onClose }) => {
   const { t, i18n } = useTranslation();
-  const { user } = useAuth();
+  const { user, userData } = useAuth();
   const icon = useAppIcon();
   const [phase, setPhase] = useState("invite");
   const [doneSteps, setDoneSteps] = useState(0);
   const cancelled = useRef(false);
+
+  // Both start as soon as the invite shows, so they're usually done by the
+  // time the replay opens
+  const membership = useRef(null);
+  useEffect(() => {
+    startLibraryValue();
+  }, []);
+  useEffect(() => {
+    membership.current = loadAscendMembership(user, userData);
+  }, [user, userData]);
 
   useEffect(() => {
     cancelled.current = false;
@@ -61,6 +78,7 @@ const ReplayDialog = ({ year, onClose }) => {
         locale: i18n.language || "en",
         name: String(name).trim(),
         year,
+        membership: await membership.current,
         onStep: id => (reached = Math.max(reached, STEPS.indexOf(id))),
       });
       reached = STEPS.length;
@@ -73,12 +91,29 @@ const ReplayDialog = ({ year, onClose }) => {
       }
       await wait(450);
       await window.electron.replay.open(payload);
+      if (payload.libraryValue?.pending) sendLibraryValue();
       onClose("done");
     } catch (error) {
       clearInterval(pacer);
       console.error("[Replay] Analysis failed:", error);
       if (!cancelled.current) setPhase("error");
     }
+  };
+
+  // The value is still being priced: keep the window's counter moving and hand
+  // it the result. Runs on after this dialog closes.
+  const sendLibraryValue = () => {
+    const locale = i18n.language || "en";
+    const ticker = setInterval(() => {
+      const progress = libraryValueProgress();
+      if (progress) window.electron.replay.update({ libraryValueProgress: progress });
+    }, VALUE_PROGRESS_MS);
+    startLibraryValue().then(result => {
+      clearInterval(ticker);
+      window.electron.replay.update({
+        libraryValue: libraryValueSlide(result, t, locale),
+      });
+    });
   };
 
   const busy = phase === "analysing";

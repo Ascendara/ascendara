@@ -39,6 +39,7 @@
       '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
     replay:
       '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+    gem: '<path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6"/><path d="M2 9h20"/>',
     calendar:
       '<rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/>',
   };
@@ -77,6 +78,15 @@
     }).format(value);
 
   // Reveal animation attributes; extra inline style goes in the same attribute
+  // Library prices come from CheapShark, in US dollars
+  const fmtMoney = (value, decimals = 0) =>
+    new Intl.NumberFormat(data?.locale || undefined, {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }).format(value);
+
   const r = (kind, delay = 0, style = "") =>
     `data-r="${kind}" style="--d:${delay}s;${style}"`;
   const count = (value, decimals = 0, delay = 0.2, duration = 2.2) =>
@@ -104,7 +114,9 @@
     achievements: ["#f59e0b", "#f97316", "#3b0a45"],
     months: ["#10b981", "#3b82f6", "#062a2a"],
     persona: ["#ec4899", "#8b5cf6", "#140b33"],
+    value: ["#22c55e", "#eab308", "#062a1a"],
     summary: ["#7c5cff", "#22d3ee", "#140a2e"],
+    ascend: ["#f5b942", "#a855f7", "#2a1240"],
     thanks: ["#b794f6", "#ff7ac6", "#1a0b3b"],
   };
 
@@ -411,6 +423,57 @@
       });
     }
 
+    if (data.libraryValue) {
+      list.push({
+        id: "value",
+        duration: 9000,
+        // Celebrate the number, not the wait for it
+        confetti: () => (data.libraryValue?.total > 0 ? 1500 : 0),
+        build: () => {
+          const value = data.libraryValue;
+          if (value?.pending) {
+            const progress = data.libraryValueProgress;
+            return `
+              <div class="center value">
+                <div class="gem spin-soft" ${r("pop", 0.1)}>${icon("gem")}</div>
+                <p class="kicker" ${r("up", 0.3)}>${esc(T.valueKicker)}</p>
+                <p class="line" ${r("up", 0.5)}>${esc(T.valuePending)}</p>
+                <p class="sub value-progress" ${r("up", 0.7)}>${progress ? esc(progressText(progress)) : ""}</p>
+              </div>`;
+          }
+          if (!value) {
+            return `
+              <div class="center value">
+                <div class="gem" ${r("pop", 0.1)}>${icon("gem")}</div>
+                <p class="line" ${r("up", 0.3)}>${esc(T.valueFailed)}</p>
+              </div>`;
+          }
+          return `
+            <div class="center value">
+              <div class="gem" ${r("pop", 0.1)}>${icon("gem")}</div>
+              <p class="kicker" ${r("up", 0.3)}>${esc(T.valueKicker)}</p>
+              <div class="mega money" ${r("blur", 0.4)}><span class="count" data-money="1" data-to="${value.total}" data-dec="0" data-delay="0.5" data-dur="2.6">${fmtMoney(0)}</span></div>
+              <p class="unit" ${r("up", 0.7)}>${esc(value.unit)}</p>
+              <p class="line" ${r("up", 2.3)}>${esc(value.line)}</p>
+              ${
+                value.top?.length
+                  ? `<div class="price-tags">
+                      <span class="tag-label" ${r("fade", 2.8)}>${esc(T.valueTop)}</span>
+                      ${value.top
+                        .map(
+                          (game, i) =>
+                            `<span class="price-tag" ${r("up", 3 + i * 0.15)}><b>${esc(game.title)}</b>${fmtMoney(game.price, 2)}</span>`
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
+              <p class="hint" ${r("fade", 3.6)}>${esc(T.valueSource)}</p>
+            </div>`;
+        },
+      });
+    }
+
     list.push({
       id: "summary",
       build: () => {
@@ -420,6 +483,7 @@
           s.gamesPlayed > 0 && [T.sumGames, fmt(s.gamesPlayed)],
           ach?.total > 0 && [T.sumAchievements, fmt(ach.total)],
           data.genres?.[0] && [T.sumGenre, data.genres[0].name],
+          data.libraryValue?.total > 0 && [T.sumValue, fmtMoney(data.libraryValue.total)],
           s.appLaunches > 0 && [T.sumLaunches, fmt(s.appLaunches)],
           s.downloads > 0 && [T.sumDownloads, fmt(s.downloads)],
         ]
@@ -433,7 +497,10 @@
                   <img src="logo.png" alt="" />
                   <div><div class="t1">ASCENDARA REPLAY</div><div class="t2">${esc(T.summaryTitle)}</div></div>
                 </div>
-                <div class="year">${esc(data.year)}</div>
+                <div class="head-right">
+                  ${data.ascend ? `<span class="member-chip">${icon("crown")} ${esc(data.ascend.text.badge)}</span>` : ""}
+                  <div class="year">${esc(data.year)}</div>
+                </div>
               </div>
               <div class="left">
                 ${goty ? `${cover(goty)}<div class="cap">${esc(T.sumTopGame)}</div><div class="gname">${esc(goty.name)}</div>` : ""}
@@ -459,6 +526,63 @@
           </div>`;
       },
     });
+
+    if (data.ascend) {
+      const asc = data.ascend;
+      const A = asc.text;
+      const rows = asc.stats?.rows || [];
+      const maxRow = Math.max(1, ...rows.map(row => row.count));
+      list.push({
+        id: "ascend",
+        duration: 14000,
+        confetti: 1800,
+        build: () => `
+          <div class="split ascend">
+            <div class="text">
+              <span class="eyebrow gold" ${r("up", 0.1)}>${icon("crown")} ${esc(A.eyebrow)}</span>
+              <h2 class="headline grad" ${r("up", 0.3, "font-size:4rem;margin-top:1rem")}>${esc(A.title)}</h2>
+              <p class="line" ${r("up", 0.9, "margin-top:1.4rem")}>${esc(A.line)}</p>
+              ${
+                asc.early
+                  ? `<div class="early-card" ${r("up", 1.5)}>
+                      <div class="tag">${icon("star")} ${esc(A.earlyTag)}</div>
+                      <p>${esc(A.earlyText)}</p>
+                      ${A.earlyDays ? `<p class="small">${esc(A.earlyDays)}</p>` : ""}
+                    </div>`
+                  : A.memberSince
+                    ? `<span class="pill" ${r("up", 1.5, "margin-top:1.8rem")}>${icon("calendar")} ${esc(A.memberSince)}</span>`
+                    : ""
+              }
+            </div>
+            ${
+              asc.stats
+                ? `<div class="ascend-stats" ${r("right", 0.6)}>
+                    <p class="k">${esc(A.statsKicker)}</p>
+                    <div class="trials"><span class="count" data-to="${asc.stats.trials}" data-delay="0.9" data-dur="2.2">0</span></div>
+                    <p class="k2">${esc(A.trialsUnit)}</p>
+                    <div class="funnel">
+                      ${rows
+                        .map(
+                          (row, i) => `
+                        <div class="frow ${asc.group === row.id ? "mine" : ""}" ${r("up", 1.6 + i * 0.2)}>
+                          <div class="top">
+                            <span>${esc(row.label)}${asc.group === row.id ? `<i class="you">${esc(A.you)}</i>` : ""}</span>
+                            <b>${fmt(row.count)}</b>
+                          </div>
+                          <div class="track"><div class="fill" data-w="${(row.count / maxRow) * 100}" data-delay="${1900 + i * 200}"></div></div>
+                          <div class="pct">${esc(row.pct)}</div>
+                        </div>`
+                        )
+                        .join("")}
+                    </div>
+                    <p class="members" ${r("up", 2.4)}>${esc(A.membersLine)}</p>
+                    <p class="you-line" ${r("up", 2.9)}>${esc(A.youLine)}</p>
+                  </div>`
+                : ""
+            }
+          </div>`,
+      });
+    }
 
     list.push({
       id: "thanks",
@@ -522,13 +646,15 @@
       const decimals = Number(node.dataset.dec) || 0;
       const delay = (Number(node.dataset.delay) || 0) * 1000;
       const duration = (Number(node.dataset.dur) || 2) * 1000;
+      const format = value =>
+        node.dataset.money ? fmtMoney(value, decimals) : fmt(value, decimals);
       const started = performance.now() + delay;
       const step = now => {
         if (!node.isConnected) return;
         const t = Math.max(0, (now - started) / duration);
-        node.textContent = fmt(to * easeOutExpo(t), decimals);
+        node.textContent = format(to * easeOutExpo(t));
         if (t < 1) requestAnimationFrame(step);
-        else node.textContent = fmt(to, decimals);
+        else node.textContent = format(to);
       };
       requestAnimationFrame(step);
     });
@@ -561,10 +687,12 @@
       runCounters(el);
       runBars(el);
     });
-    if (slide.confetti) {
+    const confettiDelay =
+      typeof slide.confetti === "function" ? slide.confetti() : slide.confetti;
+    if (confettiDelay) {
       setTimeout(
         () => el.isConnected && burst(slide.id === "thanks" ? 220 : 120),
-        slide.confetti
+        confettiDelay
       );
     }
     $("prevBtn").hidden = index === 0;
@@ -884,5 +1012,36 @@
     }, 250);
   }
 
+  const progressText = progress =>
+    String(T.valueProgress || "")
+      .replace("{{current}}", fmt(progress.current))
+      .replace("{{total}}", fmt(progress.total));
+
+  // Results that land after the replay started, such as the library value
+  function applyUpdate(patch) {
+    if (!data || !patch) return;
+    if (patch.libraryValueProgress) {
+      data.libraryValueProgress = patch.libraryValueProgress;
+      const node = document.querySelector(".s-value .value-progress");
+      if (node) node.textContent = progressText(patch.libraryValueProgress);
+    }
+    if (!("libraryValue" in patch)) return;
+    data.libraryValue = patch.libraryValue;
+    const index = slides.findIndex(slide => slide.id === "value");
+    if (index < 0) return;
+    if (index === current) {
+      // Showing the counter right now: play the slide again with the result
+      const old = stage.firstElementChild;
+      old?.remove();
+      elapsed = 0;
+      mount(index);
+    } else if (!patch.libraryValue && index > current) {
+      slides.splice(index, 1);
+      renderProgress();
+      updateProgress();
+    }
+  }
+
   window.replay.onData(start);
+  window.replay.onUpdate(applyUpdate);
 })();

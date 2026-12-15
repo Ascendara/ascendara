@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld("replay", {
     ipcRenderer.once("replay:data", (_event, payload) => callback(payload));
     ipcRenderer.send("replay:ready");
   },
+  onUpdate: callback =>
+    ipcRenderer.on("replay:update", (_event, patch) => callback(patch)),
   close: () => ipcRenderer.send("replay:close"),
   saveImage: () =>
     new Promise(resolve => {

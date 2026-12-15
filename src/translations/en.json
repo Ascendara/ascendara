@@ -6950,7 +6950,48 @@
       "thanksSub": "Here's to even more great games in {{year}}. See you there.",
       "thanksTitle": "Thank you",
       "topTitle": "Your top games",
-      "watchAgain": "Watch again"
+      "watchAgain": "Watch again",
+      "sumValue": "Library value",
+      "value": {
+        "kicker": "Your library is worth",
+        "unit_one": "across {{count}} game, at retail prices",
+        "unit_other": "across {{count}} games, at retail prices",
+        "tiers": {
+          "starter": "Every great collection starts somewhere.",
+          "solid": "That's a whole lot of nights in, already on your shelf.",
+          "serious": "That's a serious collection. Your wallet says thanks.",
+          "console": "That's a brand-new console, and then some.",
+          "pc": "That's a high-end gaming PC's worth of games.",
+          "legend": "That's a car. In games. Absolutely legendary."
+        },
+        "top": "Most valuable",
+        "pending": "Still counting up what your library is worth...",
+        "progress": "Checked {{current}} of {{total}} games",
+        "failed": "Prices couldn't be reached right now, so your library's value will have to stay a mystery.",
+        "source": "Estimated retail prices from CheapShark"
+      },
+      "ascend": {
+        "eyebrow": "Ascend member",
+        "title": "You're the reason Ascendara is possible.",
+        "line": "Your membership keeps the servers running and the updates coming. Ascendara gets to keep growing because of people like you. Thank you.",
+        "statsKicker": "In {{year}}, this many people tried Ascend",
+        "trialsUnit": "trial accounts",
+        "inTrialLabel": "Bought during their trial",
+        "afterTrialLabel": "Bought after their trial",
+        "pctOfTrials": "{{value}}% of trials",
+        "membersLine": "Only {{members}} of them became members. That's {{percent}}%.",
+        "youInTrial": "You're one of the {{value}} who didn't even need the whole trial.",
+        "youAfterTrial": "You're one of the {{value}} who came back after their trial.",
+        "youMember": "And you're one of them.",
+        "you": "You",
+        "earlyTag": "Early supporter",
+        "earlyText": "You joined before October, before Ascendara and Ascend really took off. You believed in it before almost anyone else.",
+        "earlyDays_one": "Ascend's first member joined on {{date}}. You joined just {{value}} day later.",
+        "earlyDays_other": "Ascend's first member joined on {{date}}. You joined just {{value}} days later.",
+        "earlyDaysSame": "You joined the very same day as Ascend's first member, {{date}}.",
+        "memberSince": "Member since {{date}}",
+        "badge": "Ascend member"
+      }
     }
   }
 }

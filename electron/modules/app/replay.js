@@ -225,6 +225,15 @@ function registerReplayHandlers(ipc) {
   ipc.handle("replay-set-prompt", (_event, year, status, until) =>
     setPrompt(year, status, until)
   );
+  // Results that finish after the window opened, such as the library value
+  ipc.handle("replay-update", (_event, patch) => {
+    if (!patch || typeof patch !== "object" || !pendingPayload) return false;
+    Object.assign(pendingPayload, patch);
+    if (replayWindow && !replayWindow.isDestroyed()) {
+      replayWindow.webContents.send("replay:update", patch);
+    }
+    return true;
+  });
   ipc.handle("replay-open", (_event, payload) => {
     if (!payload || typeof payload !== "object") return false;
     return openReplayWindow(payload);

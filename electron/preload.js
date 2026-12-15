@@ -267,6 +267,7 @@ contextBridge.exposeInMainWorld("electron", {
     setPrompt: (year, status, until) =>
       ipcRenderer.invoke("replay-set-prompt", year, status, until),
     open: payload => ipcRenderer.invoke("replay-open", payload),
+    update: patch => ipcRenderer.invoke("replay-update", patch),
   },
   onWelcomeComplete: callback =>
     preloadIpc.subscribe("welcome-complete", callback, {

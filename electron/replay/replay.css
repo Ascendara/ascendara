@@ -1453,6 +1453,224 @@ body.capturing .summary-actions {
   color: rgba(255, 255, 255, 0.82);
 }
 
+/* ---------- Library value ---------- */
+
+.gem {
+  width: 6rem;
+  height: 6rem;
+  border-radius: 1.8rem;
+  display: grid;
+  place-items: center;
+  font-size: 3rem;
+  color: #052e16;
+  background: linear-gradient(145deg, #d9f99d, #4ade80 55%, #16a34a);
+  box-shadow: 0 1.2rem 3.5rem rgba(74, 222, 128, 0.45);
+  margin-bottom: 1.4rem;
+}
+.gem.spin-soft svg {
+  animation: wobble 1.6s ease-in-out infinite;
+}
+@keyframes wobble {
+  50% {
+    transform: rotate(-12deg) scale(1.1);
+  }
+}
+.value .mega.money {
+  font-size: 9.5rem;
+}
+.price-tags {
+  margin-top: 1.8rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  justify-content: center;
+  align-items: center;
+}
+.tag-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-right: 0.3rem;
+}
+.price-tag {
+  display: inline-flex;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  border-radius: 2rem;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+}
+.price-tag b {
+  color: var(--text);
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Ascend ---------- */
+
+.eyebrow.gold {
+  color: #ffd56b;
+}
+.ascend .text .headline {
+  line-height: 1.05;
+}
+.early-card {
+  margin-top: 1.8rem;
+  padding: 1.2rem 1.4rem;
+  border-radius: 1.2rem;
+  background: linear-gradient(
+    120deg,
+    rgba(255, 213, 107, 0.22),
+    rgba(255, 255, 255, 0.04)
+  );
+  border: 1px solid rgba(255, 213, 107, 0.45);
+  box-shadow: 0 0 3rem rgba(255, 190, 70, 0.18);
+}
+.early-card .tag {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #ffd56b;
+}
+.early-card p {
+  margin-top: 0.5rem;
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.early-card p.small {
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+.ascend-stats {
+  padding: 2rem 2.2rem;
+  border-radius: 1.8rem;
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.1),
+    rgba(255, 255, 255, 0.03)
+  );
+  border: 1px solid var(--glass-line);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 2rem 5rem rgba(0, 0, 0, 0.4);
+}
+.ascend-stats .k {
+  font-size: 1.05rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.ascend-stats .trials {
+  font-size: 5.4rem;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  margin-top: 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+.ascend-stats .k2 {
+  font-size: 1rem;
+  color: var(--faint);
+  font-weight: 600;
+  margin-bottom: 1.4rem;
+}
+.funnel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+.frow {
+  padding: 0.8rem 1rem;
+  border-radius: 1rem;
+  border: 1px solid transparent;
+}
+.frow.mine {
+  background: rgba(255, 213, 107, 0.12);
+  border-color: rgba(255, 213, 107, 0.45);
+}
+.frow .top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+.frow .top b {
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
+}
+.frow .you {
+  font-style: normal;
+  margin-left: 0.6rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 1rem;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #2b1600;
+  background: linear-gradient(140deg, #ffe58a, #ffb648);
+}
+.frow .track {
+  height: 0.55rem;
+  margin-top: 0.5rem;
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.frow .fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ffd56b, var(--c2));
+  transition: width 1.4s var(--ease);
+}
+.frow .pct {
+  margin-top: 0.35rem;
+  font-size: 0.9rem;
+  color: var(--faint);
+}
+.ascend-stats .members {
+  margin-top: 1.3rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+.ascend-stats .you-line {
+  margin-top: 0.4rem;
+  font-size: 1.05rem;
+  color: #ffd56b;
+  font-weight: 600;
+}
+.head-right {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.85rem;
+  border-radius: 2rem;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #2b1600;
+  background: linear-gradient(140deg, #ffe58a, #ffb648);
+}
+
 /* ---------- Summary ---------- */
 
 .summary {
