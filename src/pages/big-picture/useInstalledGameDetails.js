@@ -959,7 +959,9 @@ function useInstalledGameDetails({
             } else {
               window.electron.openFileDialog(game.executable).then(async exePath => {
                 if (exePath) {
-                  if (!(await gameUpdateService.updateGameExecutable(gameName, exePath))) {
+                  if (
+                    !(await gameUpdateService.updateGameExecutable(gameName, exePath))
+                  ) {
                     toast.error(t("library.executableManager.saveFailed"));
                   } else {
                     const exists = await window.electron.checkFileExists(exePath);
