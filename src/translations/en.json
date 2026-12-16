@@ -1865,6 +1865,15 @@
     "gameSize": "Download Size",
     "getAscend": "Join Ascend",
     "goToLibrary": "Go to Library",
+    "gta6Warning": {
+      "cancel": "Cancel",
+      "continue": "Download anyway",
+      "description": "GTA 6 has no official PC release. This one runs through VODKA, a free and open source Xbox Series compatibility layer. Ascendara isn't affiliated with VODKA or Rockstar.",
+      "issues": "It's been reported to run well, but it isn't perfect yet. Expect some visual glitches and occasional light stuttering. The first launch translates the game's shaders, which can take several minutes.",
+      "learnMore": "Read more",
+      "requirements": "VODKA needs Windows 10 or 11, a CPU with AVX2 and a DirectX 12 GPU with Shader Model 6.6. NVIDIA RTX cards are tested; AMD Radeon RX 6000 and newer is experimental.",
+      "title": "Before you download GTA 6"
+    },
     "hours": "hours",
     "infoMaybeInaccurate": "Game information may be inaccurate.",
     "installSize": "Install Size",
