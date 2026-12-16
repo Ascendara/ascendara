@@ -35,6 +35,7 @@ const steamgrid = require("./steamgrid");
 const { resetOnboarding } = require("../core/onboarding");
 const {
   parseOnlineFix,
+  scanModLoaderOverrides,
   SCAN_VERSION: ONLINEFIX_SCAN_VERSION,
 } = require("../compat/onlinefix-parser");
 
@@ -1107,13 +1108,25 @@ function registerGameHandlers() {
             }
           }
 
+          // Rescanned every launch so mods added since the last one are loaded
+          let modOverrides = "";
+          try {
+            modOverrides = scanModLoaderOverrides(gameDirectory, { executable });
+            if (modOverrides) {
+              console.log(`[Games] Mod loader DLL overrides: ${modOverrides}`);
+            }
+          } catch (e) {
+            console.warn("[Games] Mod loader scan failed:", e.message);
+          }
+
           const launchConfig = await proton.buildLaunchConfig(
             game,
             executable,
             gameRunnerOverride,
             umuId,
             null,
-            onlineFix
+            onlineFix,
+            modOverrides
           );
 
           if (launchConfig.error) {

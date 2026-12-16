@@ -17,6 +17,7 @@ const {
   STEAM_INSTALL_PATHS,
 } = require("../core/config");
 const { getSettingsManager } = require("../core/settings");
+const { mergeDllOverrides } = require("./onlinefix-parser");
 
 // Helpers
 
@@ -1445,7 +1446,8 @@ async function buildLaunchConfig(
   gameRunnerOverride,
   umuId,
   store,
-  onlineFix = null
+  onlineFix = null,
+  modOverrides = ""
 ) {
   const compatDataPath = getCompatDataPath(gameName);
   const winePrefix = path.join(compatDataPath, "pfx");
@@ -1478,10 +1480,12 @@ async function buildLaunchConfig(
     }
 
     // Online-Fix with Proton Direct turned off: still apply the fix through UMU
+    const overrides = mergeDllOverrides(
+      onlineFix?.detected ? onlineFix.overrides : "",
+      modOverrides
+    );
+    if (overrides) env.WINEDLLOVERRIDES = overrides;
     if (onlineFix?.detected) {
-      if (onlineFix.overrides) {
-        env.WINEDLLOVERRIDES = onlineFix.overrides;
-      }
       if (onlineFix.fakeAppId) {
         env.SteamAppId = String(onlineFix.fakeAppId);
         env.SteamGameId = String(onlineFix.fakeAppId);
@@ -1513,9 +1517,8 @@ async function buildLaunchConfig(
     };
     // Overrides apply to manually forced profiles too; the fake AppID only
     // comes from a detected fix
-    if (onlineFix?.overrides) {
-      protonEnv.WINEDLLOVERRIDES = onlineFix.overrides;
-    }
+    const overrides = mergeDllOverrides(onlineFix?.overrides, modOverrides);
+    if (overrides) protonEnv.WINEDLLOVERRIDES = overrides;
     if (onlineFix?.detected && onlineFix.fakeAppId) {
       protonEnv.SteamAppId = String(onlineFix.fakeAppId);
       protonEnv.SteamGameId = String(onlineFix.fakeAppId);
@@ -1534,7 +1537,11 @@ async function buildLaunchConfig(
       cmd: [runner.path, exePath],
       env: {
         WINEPREFIX: winePrefix,
-        WINEDLLOVERRIDES: "winemenubuilder.exe=d",
+        WINEDLLOVERRIDES: mergeDllOverrides(
+          "winemenubuilder.exe=d",
+          onlineFix?.overrides,
+          modOverrides
+        ),
       },
       runner,
       compatDataPath,

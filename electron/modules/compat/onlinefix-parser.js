@@ -276,4 +276,69 @@ async function parseOnlineFix(gameDir, options = {}) {
   };
 }
 
-module.exports = { parseOnlineFix, SCAN_VERSION };
+// Modding entrypoints are proxy DLLs (ASI loaders, BepInEx, ...) that Wine
+// would otherwise replace with its builtin. Unlike Online-Fix files these need
+// no marker, and the scan is side-effect free so it runs on every launch and
+// picks up mods added since the last one.
+const MOD_LOADER_PATTERN = /^win.*\.dll$|^(?:dinput8|version)\.dll$|^(winmm|dlllist)\.txt$/i;
+
+function modLoaderMode(dll) {
+  return /^win/i.test(dll) || /^(?:dinput8|version)$/i.test(dll) ? "n,b" : "n";
+}
+
+function scanModLoaderOverrides(gameDir, options = {}) {
+  if (!gameDir || !fs.existsSync(gameDir)) return "";
+  const overrides = [];
+  const add = dll => {
+    const key = dll.toLowerCase();
+    if (!key || overrides.some(o => o.startsWith(key + "="))) return;
+    overrides.push(`${key}=${modLoaderMode(key)}`);
+  };
+  for (const dir of collectScanDirs(gameDir, options)) {
+    let dirents;
+    try {
+      dirents = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const d of dirents) {
+      if (!d.isFile() || !MOD_LOADER_PATTERN.test(d.name)) continue;
+      if (!/\.txt$/i.test(d.name)) {
+        add(stripDllExt(d.name));
+        continue;
+      }
+      try {
+        for (const raw of fs.readFileSync(path.join(dir, d.name), "utf8").split("\n")) {
+          const t = raw.trim();
+          if (t.toLowerCase().endsWith(".dll"))
+            add(stripDllExt(path.basename(t.replace(/\\/g, "/"))));
+        }
+      } catch {}
+    }
+  }
+  return overrides.join(";");
+}
+
+// Joins WINEDLLOVERRIDES strings; the first entry for a DLL wins
+function mergeDllOverrides(...lists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    for (const entry of String(list || "").split(";")) {
+      const t = entry.trim();
+      if (!t) continue;
+      const key = t.split("=")[0].trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(t);
+    }
+  }
+  return out.join(";");
+}
+
+module.exports = {
+  parseOnlineFix,
+  scanModLoaderOverrides,
+  mergeDllOverrides,
+  SCAN_VERSION,
+};
