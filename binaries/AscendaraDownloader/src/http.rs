@@ -205,8 +205,35 @@ const PACE_WINDOW: Duration = Duration::from_secs(20);
 const PACE_MARGIN: f64 = 0.95;
 /// Below this the measurement is more likely a hiccup (a scan, another program) than the drive.
 const PACE_FLOOR: u64 = 4 * 1024 * 1024;
-/// How long writes must flow freely before a pace below the first reading is raised again.
+/// How long writes must flow freely at the pace before it is raised again.
 const PACE_RAISE_AFTER: Duration = Duration::from_secs(30);
+
+/// Connections currently writing, so blocked write time can be read per connection.
+pub static WRITERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts a connection in `WRITERS` while it lives.
+struct WriterSlot;
+
+impl WriterSlot {
+    fn new() -> Self {
+        WRITERS.fetch_add(1, Ordering::Relaxed);
+        WriterSlot
+    }
+}
+
+impl Drop for WriterSlot {
+    fn drop(&mut self) {
+        WRITERS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Share of the time the average connection spent blocked in writes since an
+/// earlier reading. `WRITE_BLOCKED_NANOS` sums every connection, so 16
+/// connections each blocked 3% of the time would otherwise look like a drive
+/// stalled half the time.
+pub fn blocked_share(blocked_nanos: u64, span_secs: f64) -> f64 {
+    blocked_nanos as f64 / 1e9 / span_secs / WRITERS.load(Ordering::Relaxed).max(1) as f64
+}
 
 /// Watches for writes that block. A drive slower than the connection lets
 /// Windows' write cache fill, then stalls every connection until it drains,
@@ -215,18 +242,12 @@ const PACE_RAISE_AFTER: Duration = Duration::from_secs(30);
 /// it from then on for an even speed.
 struct DrivePacer {
     samples: VecDeque<(Instant, u64, u64)>,
-    /// The first pace set; a lower pace climbs back toward it while writes flow freely.
-    measured: u64,
     changed: Instant,
 }
 
 impl DrivePacer {
     fn new() -> Self {
-        DrivePacer {
-            samples: VecDeque::new(),
-            measured: DRIVE_PACE_BPS.load(Ordering::Relaxed),
-            changed: Instant::now(),
-        }
+        DrivePacer { samples: VecDeque::new(), changed: Instant::now() }
     }
 
     /// `done` is the transfer's byte count; call it as often as convenient.
@@ -247,7 +268,7 @@ impl DrivePacer {
             return;
         }
         // Same test as the app's "drive can't keep up" notice.
-        let share = b1.saturating_sub(b0) as f64 / 1e9 / span;
+        let share = blocked_share(b1.saturating_sub(b0), span);
         let rate = d1.saturating_sub(d0) as f64 / span;
         let current = DRIVE_PACE_BPS.load(Ordering::Relaxed);
         let pace = if current == 0 {
@@ -258,7 +279,6 @@ impl DrivePacer {
             if pace < PACE_FLOOR {
                 return;
             }
-            self.measured = pace;
             pace
         } else if share >= 0.5 && rate < current as f64 * 0.85 {
             // Under the pace, data arrives at the pace; only a clear shortfall
@@ -268,9 +288,11 @@ impl DrivePacer {
                 return;
             }
             pace
-        } else if share < 0.1 && current < self.measured && now.duration_since(self.changed) >= PACE_RAISE_AFTER {
-            // The slowdown passed: step back up toward the first reading.
-            ((current as f64 * 1.05) as u64).min(self.measured)
+        } else if share < 0.1 && rate >= current as f64 * 0.8 && now.duration_since(self.changed) >= PACE_RAISE_AFTER {
+            // Running at the pace with writes flowing freely: the slowdown
+            // passed or the reading was low, so try more. Without this a
+            // momentary stall (a scan, a cache flush) capped the rest of the download.
+            (current as f64 * 1.1) as u64
         } else {
             return;
         };
@@ -732,6 +754,7 @@ impl Transfer {
         self.counter.done.store(0, Ordering::Relaxed);
         let limiter = Limiter::new(self.options.limit_bps);
         let mut pacer = DrivePacer::new();
+        let _slot = WriterSlot::new();
         let mut written = 0u64;
         let mut first = true;
         loop {
@@ -834,6 +857,7 @@ impl Transfer {
             shared.active.fetch_add(1, Ordering::SeqCst);
             let opened = first.take();
             tasks.push(tokio::spawn(async move {
+                let _slot = WriterSlot::new();
                 let result = worker.run(opened).await;
                 worker.shared.active.fetch_sub(1, Ordering::SeqCst);
                 if let Err(error) = result {

@@ -385,7 +385,7 @@ impl DownloadMeter {
         } else if let (Some((t0, b0)), Some((t1, b1))) = (self.writes.front(), self.writes.back()) {
             let span = t1.duration_since(*t0).as_secs_f64();
             if span >= 25.0 {
-                let share = b1.saturating_sub(*b0) as f64 / 1e9 / span;
+                let share = crate::http::blocked_share(b1.saturating_sub(*b0), span);
                 // Separate on and off levels so the notice does not flicker.
                 self.waiting_on_drive = if self.waiting_on_drive { share >= 0.2 } else { share >= 0.5 };
             }
