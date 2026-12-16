@@ -26,7 +26,6 @@ const {
 const { startDownloadWatchdog, getDownloadStalls } = require("./downloadLiveness");
 
 const steamgrid = require("../library/steamgrid");
-const curatedGames = require("../library/curated-games.json");
 const gameUpdateBackup = require("./gameUpdateBackup");
 const {
   sendAnalyticsEvent,
@@ -125,22 +124,12 @@ async function safekeepStash(game, gameDirectory) {
   );
 }
 
-// Games with Ascendara's own artwork (see src/data/curatedGames.js)
-const findCuratedArt = (gameID, imgID) =>
-  curatedGames.find(
-    entry =>
-      (gameID && entry.gameIDs.includes(String(gameID))) ||
-      (imgID && entry.imgIDs.includes(String(imgID)))
-  )?.art;
-
 /**
- * The header an install would save, without downloading it: the curated
- * header, else the local index image, else SteamGridDB's. Mirrors
+ * The header an install would save, without downloading it: the local index
+ * image, else SteamGridDB's. Mirrors
  * saveHeaderImage in download-file.
  */
 async function previewInstallHeader(game, gameID, imgID, localIndex) {
-  const curatedArt = findCuratedArt(gameID, imgID);
-  if (curatedArt?.headerUrl) return { source: "curated", url: curatedArt.headerUrl };
   if (!imgID) return { source: null, url: null };
   if (localIndex) {
     const localImagePath = path.join(localIndex, "imgs", `${imgID}.jpg`);
@@ -179,7 +168,7 @@ function registerDownloadHandlers() {
     "preview-install-artwork",
     async (_, game, gameID, imgID, browserAssetGameId) => {
       if (!isDev) return null;
-      const sgdbGameId = browserAssetGameId ?? findCuratedArt(gameID, imgID)?.sgdbGameId;
+      const sgdbGameId = browserAssetGameId;
       const [header, assets] = await Promise.all([
         previewInstallHeader(
           game,
@@ -534,7 +523,6 @@ function registerDownloadHandlers() {
         ) {
           throw new Error("Invalid artwork logo selection");
         }
-        const curatedArt = findCuratedArt(gameID, imgID);
         if (browserDirect === true && !fileList) {
           const parsed = new URL(link);
           if (
@@ -735,25 +723,6 @@ function registerDownloadHandlers() {
                 `Update flow: keeping existing header image: ${existingHeader}`
               );
               headerImagePath = path.join(gameDirectory, existingHeader);
-            } else if (curatedArt?.headerUrl) {
-              try {
-                const response = await axios({
-                  url: curatedArt.headerUrl,
-                  method: "GET",
-                  responseType: "arraybuffer",
-                  timeout: 10000,
-                });
-                const extension = getExtensionFromMimeType(
-                  response.headers["content-type"]
-                );
-                headerImagePath = path.join(
-                  gameDirectory,
-                  `header.ascendara${extension}`
-                );
-                await fs.promises.writeFile(headerImagePath, Buffer.from(response.data));
-              } catch (headerError) {
-                console.warn(`Curated header image failed for ${game}:`, headerError.message);
-              }
             } else if (imgID) {
               // Only try to download image if imgID is defined
               if (settings.localIndex) {
@@ -820,7 +789,7 @@ function registerDownloadHandlers() {
               .fetchGameAssets(
                 game,
                 gameDirectory,
-                browserAssetGameId ?? curatedArt?.sgdbGameId,
+                browserAssetGameId,
                 browserAssetLogoId
               )
               .catch(err => console.error(`[Download] Assets download failed:`, err));

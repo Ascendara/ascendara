@@ -3,7 +3,6 @@ import { Loader } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 const SOURCE_LABELS = {
-  curated: "Curated",
   index: "Local index",
   steamgrid: "SteamGridDB",
 };

@@ -9,7 +9,6 @@
  * Shape: { gameID, sgdbGameId, gridId, gridUrl, heroId, heroUrl } or null.
  */
 import { API_URL } from "@/config/api";
-import { curatedArtworkOverride, findCuratedGameByID } from "@/data/curatedGames";
 
 const OVERRIDE_URL = `${API_URL}/app/artwork/override`;
 const LS_PREFIX = "ascendara_artwork_override::";
@@ -28,8 +27,6 @@ class ArtworkOverrideService {
    */
   peek(gameID) {
     if (!gameID) return undefined;
-    const curated = findCuratedGameByID(gameID);
-    if (curated) return curatedArtworkOverride(curated);
     const key = String(gameID);
     let entry = this.memoryCache.get(key);
     if (!entry) {
@@ -51,9 +48,6 @@ class ArtworkOverrideService {
    */
   async fetch(gameID) {
     if (!gameID) return null;
-    // Ascendara's own artwork for curated games needs no round trip
-    const curated = findCuratedGameByID(gameID);
-    if (curated) return curatedArtworkOverride(curated);
     const key = String(gameID);
     if (this.inflight.has(key)) return this.inflight.get(key);
 

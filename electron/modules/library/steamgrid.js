@@ -3,7 +3,6 @@ const fs = require("fs-extra");
 const path = require("path");
 const authHelper = require("../core/auth-helper");
 const { API_URL } = require("../core/config");
-const curatedGames = require("./curated-games.json");
 
 const PROXY_BASE_URL = `${API_URL}/api/proxy/steamgrid`;
 
@@ -117,18 +116,8 @@ const INSTALL_ASSETS = [
   { key: "logo", type: "logos", baseName: "logo.ascendara", styles: "white" },
 ];
 
-// Curated games keep the banner their game page shows (src/data/curatedGames.js)
-const curatedHeroes = new Map(
-  curatedGames
-    .filter(entry => entry.art?.sgdbGameId && entry.art.heroUrl)
-    .map(entry => [entry.art.sgdbGameId, entry.art.heroUrl])
-);
-
 // The SteamGridDB asset an install picks for one INSTALL_ASSETS item, or null
 async function pickInstallAsset(item, gameId, selectedLogoId, authHeaders) {
-  if (item.key === "hero" && curatedHeroes.has(gameId)) {
-    return { url: curatedHeroes.get(gameId) };
-  }
   let url = `${PROXY_BASE_URL}/${item.type}/game/${gameId}?styles=${item.styles}&sort=score`;
   if (item.dimensions) url += `&dimensions=${item.dimensions.join(",")}`;
   if (item.type !== "logos") url += `&mimes=image/jpeg,image/png`;

@@ -14,7 +14,6 @@ import {
   orderedSources,
 } from "@/lib/combinedSources";
 import { hydraHostKey } from "./hydraSource";
-import { findCuratedGame } from "@/data/curatedGames";
 
 const CACHE_KEY = "ascendara_games_cache";
 const CACHE_TIMESTAMP_KEY = "local_ascendara_games_timestamp";
@@ -477,17 +476,13 @@ const gameService = {
       const fileContent = await window.electron.readLocalFile(filePath);
       const data = JSON.parse(fileContent);
 
-      // Sanitize game titles, and use Ascendara's own name for curated games
-      // ("Grand Theft Auto VI / GTA 6" -> "Grand Theft Auto VI")
+      // Sanitize game titles
       if (data.games) {
-        data.games = data.games.map(game => {
-          const curatedName = findCuratedGame(game)?.details?.name;
-          return {
-            ...game,
-            name: sanitizeText(curatedName || game.name || game.game),
-            game: sanitizeText(curatedName || game.game),
-          };
-        });
+        data.games = data.games.map(game => ({
+          ...game,
+          name: sanitizeText(game.name || game.game),
+          game: sanitizeText(game.game),
+        }));
       }
 
       return {

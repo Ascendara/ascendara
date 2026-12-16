@@ -7,7 +7,6 @@
 import gameApiCache from "./gameInfoCacheService";
 import { API_URL } from "@/config/api";
 import i18n from "@/i18n";
-import { curatedGameDetails, findCuratedGame } from "@/data/curatedGames";
 
 // Constants for APIs
 const isDev = import.meta.env.DEV;
@@ -899,10 +898,6 @@ const findOtherPlatformGame = async gameName => {
  */
 const getGameDetails = async (gameName, config = {}) => {
   console.log("getGameDetails for:", gameName);
-
-  // Ascendara's own info for games Steam doesn't list or gets wrong
-  const curated = curatedGameDetails(findCuratedGame(gameName));
-  if (curated) return curated;
 
   // No API key needed - using proxy endpoints
   console.log("Using Steam proxy endpoints");

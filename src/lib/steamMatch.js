@@ -207,8 +207,6 @@ export async function findGameDetails(title, lookup) {
   } catch (error) {
     failure = error;
   }
-  // Curated details are matched by Ascendara itself, never by name similarity
-  if (details?.curated) return details;
   const matched =
     details?.name && isConfidentMatch(title, details.name, details.type) ? details : null;
   if (matched) return matched;

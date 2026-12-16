@@ -2,7 +2,6 @@
  * ImageCacheService - A simplified and robust image caching service
  */
 import gameService from "../games/gameService";
-import { curatedIndexImage } from "@/data/curatedGames";
 
 class ImageCacheService {
   constructor() {
@@ -234,10 +233,6 @@ class ImageCacheService {
    */
   async getImage(imgID, options = { priority: "normal", quality: "high" }) {
     if (!imgID) return null;
-    // Curated games show Ascendara's artwork instead of the source's banner
-    const curated = curatedIndexImage(imgID);
-    if (curated) return curated;
-
     // Check memory cache FIRST - no async needed, instant return
     if (this.memoryCache.has(imgID)) {
       const cached = this.memoryCache.get(imgID);

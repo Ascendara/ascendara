@@ -1,14 +1,12 @@
 /**
- * Games whose index entry needs Ascendara's own info and artwork: titles
- * Steam doesn't list, where the source's banner is a parody or watermark and
- * the name-matched lookups pick the wrong game. Each entry is matched by its
- * gameID, its index imgID or one of its titles, and supplies the details the
- * game pages show (in the same shape as Steam data) and pinned SteamGridDB art.
- * A `runtime` of "vodka" means the game is played through VODKA, the Xbox
- * Series compatibility layer (electron/modules/compat/vodka.js).
+ * Games that need special handling to run. Each entry is matched by its
+ * gameID, its index imgID or one of its titles. A `runtime` of "vodka" means
+ * the game is played through VODKA, the Xbox Series compatibility layer
+ * (electron/modules/compat/vodka.js). Game info and artwork are never kept
+ * here: they're fetched like any other game's.
  */
 
-// Shared with the main process, which uses it for install art and launching
+// Shared with the main process, which uses it for launching
 import CURATED_GAMES from "../../electron/modules/library/curated-games.json";
 
 // Letters and digits only, so "GTA VI / GTA 6", "GTA VI - GTA 6" and the
@@ -37,71 +35,6 @@ export function findCuratedGame(game) {
     byTitle.get(normalizeTitle(game.game || game.name)) ||
     null
   );
-}
-
-export const findCuratedGameByID = gameID =>
-  (gameID && byGameID.get(String(gameID))) || null;
-
-/** Card image to show in place of a curated game's index image, or null. */
-export const curatedIndexImage = imgID =>
-  (imgID && byImgID.get(String(imgID))?.art.headerUrl) || null;
-
-/** An artwork override, shaped like the API's approved corrections. */
-export function curatedArtworkOverride(entry) {
-  if (!entry?.art) return null;
-  return {
-    gameID: entry.gameIDs[0],
-    sgdbGameId: entry.art.sgdbGameId,
-    gridId: null,
-    gridUrl: entry.art.gridUrl,
-    heroId: null,
-    heroUrl: entry.art.heroUrl,
-    curated: true,
-  };
-}
-
-/** Details in the shape gameInfoService returns for Steam games. */
-export function curatedGameDetails(entry) {
-  if (!entry?.details) return null;
-  const { details, art } = entry;
-  const screenshots = (art?.screenshots || []).map((url, index) => ({
-    id: `ascendara-${entry.key}-${index}`,
-    image_id: `ascendara-${entry.key}-${index}`,
-    url,
-    formatted_url: url,
-  }));
-  return {
-    id: `ascendara-${entry.key}`,
-    appid: null,
-    name: details.name,
-    type: "game",
-    summary: details.description,
-    description: details.description,
-    short_description: details.description,
-    full_description: details.description,
-    about_the_game: null,
-    storyline: null,
-    cover: art?.gridUrl
-      ? { id: entry.key, url: art.gridUrl, formatted_url: art.gridUrl }
-      : null,
-    header_image: art?.headerUrl || null,
-    screenshots,
-    formatted_screenshots: screenshots,
-    videos: [],
-    similar_games: [],
-    genres: details.genres.map(name => ({ id: name, name })),
-    platforms: details.platforms.map(name => ({ id: name, name })),
-    platform: details.platforms[0] || null,
-    developers: details.developers,
-    publishers: details.publishers,
-    release_date: details.releaseDate,
-    site_detail_url: null,
-    system_requirements: null,
-    features: [],
-    source: "ascendara",
-    curated: true,
-    runtime: entry.runtime || null,
-  };
 }
 
 /** True when a game is played through VODKA. */
