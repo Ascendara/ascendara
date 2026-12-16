@@ -15,9 +15,20 @@
     "art": {
       "sgdbGameId": 5309313,
       "gridUrl": "https://cdn2.steamgriddb.com/grid/a55e72542860596de2ef8c0d847b6f03.png",
-      "heroUrl": "https://cdn2.steamgriddb.com/hero/2d5fb1ecd865bff5dd1b6afd6da8d2a4.png",
+      "heroUrl": "https://cdn2.steamgriddb.com/hero/648ccfeeecdd575d6c605a8acc6249c7.png",
       "headerUrl": "https://cdn2.steamgriddb.com/grid/52c4d0f352c1e37e35e198b29ee0565a.png",
-      "logoUrl": "https://cdn2.steamgriddb.com/logo/87dda7c05df2a2973a727719a46b246a.png"
+      "logoUrl": "https://cdn2.steamgriddb.com/logo/87dda7c05df2a2973a727719a46b246a.png",
+      "screenshots": [
+        "https://cdn2.steamgriddb.com/hero/b6d47af3f16e74c77a68d734daeba91d.png",
+        "https://cdn2.steamgriddb.com/hero/85ba9a953e1f4e5ddbe12047d89f8dfa.png",
+        "https://cdn2.steamgriddb.com/hero/81478370014e6075aea19486b7a0f032.png",
+        "https://cdn2.steamgriddb.com/hero/59e72aa72a7756d4fa63bb2ed45cdb24.png",
+        "https://cdn2.steamgriddb.com/hero/812f1266ee689a4afc59a5b8ff5f253f.png",
+        "https://cdn2.steamgriddb.com/hero/d7712f48d6565280f700cc90315ed923.png",
+        "https://cdn2.steamgriddb.com/hero/eaa42cbadae668c5640b6651ef54dbd1.png",
+        "https://cdn2.steamgriddb.com/hero/9976ae71b2d50b1eb0c4c2092d5751be.png",
+        "https://cdn2.steamgriddb.com/hero/bf2273b2b436510581ef0d75196f3291.png"
+      ]
     },
     "details": {
       "name": "Grand Theft Auto VI",

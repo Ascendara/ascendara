@@ -163,7 +163,7 @@ export default function GameOverview({
             Steam <ExternalLink className="ml-1 h-3 w-3" />
           </a>
         ) : (
-          <span>Steam</span>
+          <span>{steamData.curated ? "Ascendara" : "Steam"}</span>
         )}
         <span>. {t("download.infoMaybeInaccurate")}</span>
       </p>

@@ -64,6 +64,12 @@ export function curatedArtworkOverride(entry) {
 export function curatedGameDetails(entry) {
   if (!entry?.details) return null;
   const { details, art } = entry;
+  const screenshots = (art?.screenshots || []).map((url, index) => ({
+    id: `ascendara-${entry.key}-${index}`,
+    image_id: `ascendara-${entry.key}-${index}`,
+    url,
+    formatted_url: url,
+  }));
   return {
     id: `ascendara-${entry.key}`,
     appid: null,
@@ -79,8 +85,8 @@ export function curatedGameDetails(entry) {
       ? { id: entry.key, url: art.gridUrl, formatted_url: art.gridUrl }
       : null,
     header_image: art?.headerUrl || null,
-    screenshots: [],
-    formatted_screenshots: [],
+    screenshots,
+    formatted_screenshots: screenshots,
     videos: [],
     similar_games: [],
     genres: details.genres.map(name => ({ id: name, name })),
