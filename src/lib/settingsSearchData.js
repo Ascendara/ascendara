@@ -1020,15 +1020,11 @@ export const settingsSearchData = [
   {
     id: "vodka",
     title: "VODKA / Xbox Series Games",
-    description: "Set up and configure VODKA, which runs Grand Theft Auto VI",
+    description: "Set up and configure VODKA, the Xbox Series compatibility layer",
     keywords: [
       "vodka",
       "xbox",
       "series",
-      "gta",
-      "gta 6",
-      "gta vi",
-      "grand theft auto",
       "recomp",
       "compatibility",
       "runtimes",

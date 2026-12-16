@@ -20,7 +20,7 @@
       "key": "emulator",
       "type": "select",
       "label": "Play GTA VI with",
-      "description": "Where imported saves go and where saves are sent from. Ascendara runs GTA VI with VODKA.",
+      "description": "Where imported saves go and where saves are sent from.",
       "default": "vodka",
       "options": [
         { "value": "vodka", "label": "VODKA" },

@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   ExternalLink,
   FolderOpen,
-  Gamepad2,
   Loader,
   RefreshCw,
   Trash2,
@@ -14,13 +13,6 @@ import { Switch } from "@/components/ui/switch";
 import { OptionSelect } from "@/components/HighballSettings";
 import { useLanguage } from "@/context/LanguageContext";
 import useVodka from "@/hooks/useVodka";
-import curatedGames from "../../electron/modules/library/curated-games.json";
-import gtaViLogo from "@/assets/games/gta-vi-logo.svg";
-
-const VODKA_GAMES = curatedGames
-  .filter(game => game.runtime === "vodka")
-  .map(game => game.details?.name)
-  .filter(Boolean);
 
 const REPO_URL = "https://github.com/skuza-oss/vodka";
 
@@ -41,20 +33,13 @@ export default function VodkaSettings() {
 
   return (
     <div className="space-y-6">
-      <div className="group relative overflow-hidden rounded-xl border border-border/60 bg-card p-6 shadow-sm">
-        {/* Vice City dusk, kept faint so it reads on any theme */}
+      <div className="relative overflow-hidden rounded-xl border border-border/60 bg-card p-6 shadow-sm">
+        {/* Kept faint so it reads on any theme */}
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0 bg-gradient-to-br from-fuchsia-500/10 via-orange-400/[0.06] to-violet-600/10"
         />
-        <img
-          src={gtaViLogo}
-          alt=""
-          aria-hidden
-          draggable={false}
-          className="pointer-events-none absolute right-6 top-1/2 h-28 -translate-y-1/2 rotate-[-6deg] select-none opacity-20 transition-all duration-700 ease-out [mask-image:linear-gradient(to_left,black_60%,transparent)] group-hover:rotate-[-3deg] group-hover:scale-105 group-hover:opacity-30"
-        />
-        <div className="relative space-y-1 sm:pr-40">
+        <div className="relative space-y-1">
           <h3 className="mb-0 text-lg font-semibold tracking-tight text-foreground">
             {t("settings.vodka.title")}
           </h3>
@@ -64,22 +49,6 @@ export default function VodkaSettings() {
         </div>
       </div>
 
-      {VODKA_GAMES.length > 0 && (
-        <div className="space-y-2">
-          <label className="text-sm font-medium">{t("settings.vodka.games")}</label>
-          <div className="flex flex-wrap gap-2">
-            {VODKA_GAMES.map(name => (
-              <span
-                key={name}
-                className="flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary"
-              >
-                <Gamepad2 className="h-3 w-3" />
-                {name}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
 
       <div className="space-y-2">
         <label className="text-sm font-medium">{t("settings.vodka.howTitle")}</label>

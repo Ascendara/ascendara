@@ -1868,11 +1868,11 @@
     "gta6Warning": {
       "cancel": "Cancel",
       "continue": "Download anyway",
-      "description": "GTA 6 has no official PC release. This one runs through VODKA, a free and open source Xbox Series compatibility layer. Ascendara isn't affiliated with VODKA or Rockstar.",
+      "description": "This is an Xbox Series release. It runs through a compatibility layer that Ascendara sets up for you. Ascendara isn't affiliated with the layer's developers or the game's publisher.",
       "issues": "It's been reported to run well, but it isn't perfect yet. Expect some visual glitches and occasional light stuttering. The first launch translates the game's shaders, which can take several minutes.",
       "learnMore": "Read more",
       "requirements": "VODKA needs Windows 10 or 11, a CPU with AVX2 and a DirectX 12 GPU with Shader Model 6.6. NVIDIA RTX cards are tested; AMD Radeon RX 6000 and newer is experimental.",
-      "title": "Before you download GTA 6"
+      "title": "Before you download"
     },
     "hours": "hours",
     "infoMaybeInaccurate": "Game information may be inaccurate.",
@@ -4905,8 +4905,7 @@
   "settings": {
     "vodka": {
       "title": "VODKA",
-      "description": "VODKA is a free and open source Xbox Series compatibility layer. It's what lets Ascendara run Xbox Series releases on PC, starting with Grand Theft Auto VI. Ascendara installs, verifies and updates it for you; these settings are here if you want to set it up early or change how it runs.",
-      "games": "Games that use VODKA",
+      "description": "VODKA is a free and open source Xbox Series compatibility layer. It's what lets Ascendara run Xbox Series releases on PC. Ascendara installs, verifies and updates it for you; these settings are here if you want to set it up early or change how it runs.",
       "howTitle": "How it works",
       "howDownload": "Download the game from Ascendara like any other.",
       "howPlay": "Press Play. Ascendara downloads VODKA and its runtimes (DirectX 12 Agility SDK, DLSS, FSR, XeSS and more), checks every file, and starts the game through it.",
@@ -5042,7 +5041,7 @@
       "compatibility": {
         "description": "Run Windows games on Linux with Proton and UMU.",
         "descriptionMac": "Run Windows games on your Mac with Highball.",
-        "descriptionWindows": "Run Xbox Series games like Grand Theft Auto VI with VODKA.",
+        "descriptionWindows": "Run Xbox Series games with VODKA.",
         "title": "Compatibility"
       },
       "debrid": {
