@@ -163,6 +163,8 @@ const TESTIMONIAL_MIN_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 // Startup dialogs that show even during the welcome flow or a tour
 const URGENT_STARTUP_DIALOGS = new Set(["repair", "brokenVersion"]);
 const REPLAY_SNOOZE_MS = 2 * 24 * 60 * 60 * 1000;
+// Brand new installs have too little history for a replay worth offering
+const REPLAY_MIN_AGE_MS = 21 * 24 * 60 * 60 * 1000;
 // Pause between one startup dialog closing and the next opening
 const STARTUP_DIALOG_GAP_MS = 400;
 
@@ -1730,7 +1732,8 @@ const AppRoutes = () => {
 
   // Each launch snapshots the library's totals, which next year's replay
   // counts from. In replay season the year's replay is offered once, or again
-  // after a snooze runs out. It can also be opened on request.
+  // after a snooze runs out, to installs at least three weeks old. It can also
+  // be opened on request.
   const [replayOffer, setReplayOffer] = useState(null);
   const [requestedReplay, setRequestedReplay] = useState(null);
   useEffect(() => {
@@ -1739,6 +1742,8 @@ const AppRoutes = () => {
     (async () => {
       await recordReplaySnapshot();
       if (!isReplaySeason()) return;
+      const installedAt = await window.electron.getTimestampValue("timestamp");
+      if (!installedAt || Date.now() - installedAt < REPLAY_MIN_AGE_MS) return;
       const year = replayYear();
       const { prompt } = await window.electron.replay.getState(year);
       const offer =
