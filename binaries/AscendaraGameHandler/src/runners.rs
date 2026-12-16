@@ -187,9 +187,20 @@ fn apply_online_fix(env: &mut BTreeMap<String, String>, config: &RunnerConfig) {
     }
     if let Some(overrides) = set(&config.winedlloverrides) {
         let existing = env.get("WINEDLLOVERRIDES").cloned().unwrap_or_default();
-        let merged: Vec<&str> = [existing.as_str(), overrides].into_iter().filter(|s| !s.is_empty()).collect();
-        env.insert("WINEDLLOVERRIDES".into(), merged.join(";"));
+        env.insert("WINEDLLOVERRIDES".into(), merge_dll_overrides(&existing, overrides));
     }
+}
+
+/// Joins two WINEDLLOVERRIDES values, keeping the first entry for each DLL.
+fn merge_dll_overrides(existing: &str, extra: &str) -> String {
+    let mut seen = std::collections::HashSet::new();
+    existing
+        .split(';')
+        .chain(extra.split(';'))
+        .map(str::trim)
+        .filter(|e| !e.is_empty() && seen.insert(e.split('=').next().unwrap_or(e).trim().to_lowercase()))
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 fn env_or_none(env: &BTreeMap<String, String>, key: &str) -> String {
@@ -444,6 +455,11 @@ pub fn launch_with_wine_isolated(exe_path: &str, config: &RunnerConfig, launch_c
     let launch = split_env_and_args(launch_cmd)?;
     env.extend(launch.env.clone());
 
+    apply_online_fix(&mut env, config);
+    if set(&config.winedlloverrides).is_some() {
+        info!("[Wine] WINEDLLOVERRIDES={}", env_or_none(&env, "WINEDLLOVERRIDES"));
+    }
+
     let mut cmd = vec![wine_path.to_string(), exe_path.to_string()];
     cmd.extend(launch.args.iter().cloned());
     let cmd = launch.wrap(cmd);
@@ -659,6 +675,15 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn dll_overrides_merge_by_name() {
+        assert_eq!(
+            merge_dll_overrides("winemenubuilder.exe=d", "WinMM=n,b;winemenubuilder.exe=d;steam_api64=n"),
+            "winemenubuilder.exe=d;WinMM=n,b;steam_api64=n"
+        );
+        assert_eq!(merge_dll_overrides("", "winhttp=n,b"), "winhttp=n,b");
     }
 
     #[test]
