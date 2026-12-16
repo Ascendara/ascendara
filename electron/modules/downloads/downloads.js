@@ -125,6 +125,37 @@ async function safekeepStash(game, gameDirectory) {
   );
 }
 
+// Games with Ascendara's own artwork (see src/data/curatedGames.js)
+const findCuratedArt = (gameID, imgID) =>
+  curatedGames.find(
+    entry =>
+      (gameID && entry.gameIDs.includes(String(gameID))) ||
+      (imgID && entry.imgIDs.includes(String(imgID)))
+  )?.art;
+
+/**
+ * The header an install would save, without downloading it: the curated
+ * header, else the local index image, else SteamGridDB's. Mirrors
+ * saveHeaderImage in download-file.
+ */
+async function previewInstallHeader(game, gameID, imgID, localIndex) {
+  const curatedArt = findCuratedArt(gameID, imgID);
+  if (curatedArt?.headerUrl) return { source: "curated", url: curatedArt.headerUrl };
+  if (!imgID) return { source: null, url: null };
+  if (localIndex) {
+    const localImagePath = path.join(localIndex, "imgs", `${imgID}.jpg`);
+    if (fs.existsSync(localImagePath)) {
+      const data = await fs.promises.readFile(localImagePath);
+      return {
+        source: "index",
+        url: `data:image/jpeg;base64,${data.toString("base64")}`,
+      };
+    }
+  }
+  const { url } = await steamgrid.getHeaderUrl(game);
+  return { source: url ? "steamgrid" : null, url: url || null };
+}
+
 /**
  * Register download-related IPC handlers
  */
@@ -142,6 +173,28 @@ function registerDownloadHandlers() {
     }
     return env;
   };
+
+  // Development only: the artwork an install of this game would save
+  ipcMain.handle(
+    "preview-install-artwork",
+    async (_, game, gameID, imgID, browserAssetGameId) => {
+      if (!isDev) return null;
+      const sgdbGameId = browserAssetGameId ?? findCuratedArt(gameID, imgID)?.sgdbGameId;
+      const [header, assets] = await Promise.all([
+        previewInstallHeader(
+          game,
+          gameID,
+          imgID,
+          settingsManager.getSettings().localIndex
+        ),
+        // A null game id means the download skips these, as download-file does
+        browserAssetGameId === null
+          ? { gameId: null, grid: null, hero: null, logo: null }
+          : steamgrid.previewInstallAssets(game, sgdbGameId),
+      ]);
+      return { header, ...assets };
+    }
+  );
 
   ipcMain.handle("extraction-recovery-action", async (_, game, requestId, action) => {
     if (!["retry", "cancel"].includes(action)) {
@@ -481,12 +534,7 @@ function registerDownloadHandlers() {
         ) {
           throw new Error("Invalid artwork logo selection");
         }
-        // Games with Ascendara's own artwork (see src/data/curatedGames.js)
-        const curatedArt = curatedGames.find(
-          entry =>
-            (gameID && entry.gameIDs.includes(String(gameID))) ||
-            (imgID && entry.imgIDs.includes(String(imgID)))
-        )?.art;
+        const curatedArt = findCuratedArt(gameID, imgID);
         if (browserDirect === true && !fileList) {
           const parsed = new URL(link);
           if (
@@ -727,7 +775,7 @@ function registerDownloadHandlers() {
                   console.log(
                     `No local header image found, trying SteamGridDB fallback for: ${game}`
                   );
-                  const steamGridHeader = await steamgrid.fetchGameHeader(game);
+                  const steamGridHeader = await steamgrid.getHeaderUrl(game);
                   if (steamGridHeader && steamGridHeader.url) {
                     const response = await axios({
                       url: steamGridHeader.url,

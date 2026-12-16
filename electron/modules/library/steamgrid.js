@@ -3,6 +3,7 @@ const fs = require("fs-extra");
 const path = require("path");
 const authHelper = require("../core/auth-helper");
 const { API_URL } = require("../core/config");
+const curatedGames = require("./curated-games.json");
 
 const PROXY_BASE_URL = `${API_URL}/api/proxy/steamgrid`;
 
@@ -97,6 +98,72 @@ async function downloadAsset(url, finalFilePath) {
   }
 }
 
+// The art an install saves, besides the header
+const INSTALL_ASSETS = [
+  {
+    key: "grid",
+    type: "grids",
+    dimensions: ["600x900"],
+    baseName: "grid.ascendara",
+    styles: "alternate",
+  },
+  {
+    key: "hero",
+    type: "heroes",
+    dimensions: ["1920x620", "3840x1240"],
+    baseName: "hero.ascendara",
+    styles: "alternate",
+  },
+  { key: "logo", type: "logos", baseName: "logo.ascendara", styles: "white" },
+];
+
+// Curated games keep the banner their game page shows (src/data/curatedGames.js)
+const curatedHeroes = new Map(
+  curatedGames
+    .filter(entry => entry.art?.sgdbGameId && entry.art.heroUrl)
+    .map(entry => [entry.art.sgdbGameId, entry.art.heroUrl])
+);
+
+// The SteamGridDB asset an install picks for one INSTALL_ASSETS item, or null
+async function pickInstallAsset(item, gameId, selectedLogoId, authHeaders) {
+  if (item.key === "hero" && curatedHeroes.has(gameId)) {
+    return { url: curatedHeroes.get(gameId) };
+  }
+  let url = `${PROXY_BASE_URL}/${item.type}/game/${gameId}?styles=${item.styles}&sort=score`;
+  if (item.dimensions) url += `&dimensions=${item.dimensions.join(",")}`;
+  if (item.type !== "logos") url += `&mimes=image/jpeg,image/png`;
+
+  const res = await throttledGet(url, authHeaders);
+  let assets = res.data?.success && Array.isArray(res.data.data) ? res.data.data : [];
+
+  // Prefer English logos even when the white-style results contain other languages.
+  if (
+    item.type === "logos" &&
+    (selectedLogoId || !assets.some(asset => asset.language === "en"))
+  ) {
+    try {
+      const official = await throttledGet(
+        `${PROXY_BASE_URL}/${item.type}/game/${gameId}?styles=official&sort=score`,
+        authHeaders
+      );
+      if (official.data?.success && Array.isArray(official.data.data)) {
+        assets = [...assets, ...official.data.data];
+      }
+    } catch (error) {
+      if (!assets.length) throw error;
+    }
+  }
+
+  return (
+    (item.type === "logos"
+      ? assets.find(asset => asset.id === selectedLogoId) ||
+        assets.find(asset => asset.language === "en") ||
+        assets.find(asset => !asset.language) ||
+        assets[0]
+      : assets[0]) || null
+  );
+}
+
 async function fetchGameAssets(gameName, gameDir, selectedGameId, selectedLogoId) {
   if (
     selectedGameId != null &&
@@ -129,58 +196,16 @@ async function fetchGameAssets(gameName, gameDir, selectedGameId, selectedLogoId
     if (!gameId) return false;
     console.log(`[SteamGrid] Found GameID ${gameId} for "${gameName}"`);
 
-    // Definition of types (without extension in the filename for now)
-    const downloads = [
-      {
-        type: "grids",
-        dimensions: ["600x900"],
-        baseName: "grid.ascendara",
-        styles: "alternate",
-      },
-      {
-        type: "heroes",
-        dimensions: ["1920x620", "3840x1240"],
-        baseName: "hero.ascendara",
-        styles: "alternate",
-      },
-      { type: "logos", baseName: "logo.ascendara", styles: "white" },
-    ];
-
-    for (const item of downloads) {
+    for (const item of INSTALL_ASSETS) {
       if (findAsset(gameDir, item.baseName)) continue;
 
-      let url = `${PROXY_BASE_URL}/${item.type}/game/${gameId}?styles=${item.styles}&sort=score`;
-      if (item.dimensions) url += `&dimensions=${item.dimensions.join(",")}`;
-      if (item.type !== "logos") url += `&mimes=image/jpeg,image/png`;
-
       try {
-        const res = await throttledGet(url, authHeaders);
-        let assets = res.data?.success && Array.isArray(res.data.data) ? res.data.data : [];
-
-        // Prefer English logos even when the white-style results contain other languages.
-        if (
-          item.type === "logos" &&
-          (selectedLogoId || !assets.some(asset => asset.language === "en"))
-        ) {
-          try {
-            const official = await throttledGet(
-              `${PROXY_BASE_URL}/${item.type}/game/${gameId}?styles=official&sort=score`,
-              authHeaders
-            );
-            if (official.data?.success && Array.isArray(official.data.data)) {
-              assets = [...assets, ...official.data.data];
-            }
-          } catch (error) {
-            if (!assets.length) throw error;
-          }
-        }
-
-        const selected = item.type === "logos"
-          ? assets.find(asset => asset.id === selectedLogoId) ||
-            assets.find(asset => asset.language === "en") ||
-            assets.find(asset => !asset.language) ||
-            assets[0]
-          : assets[0];
+        const selected = await pickInstallAsset(
+          item,
+          gameId,
+          selectedLogoId,
+          authHeaders
+        );
         if (selected?.url) {
           let ext = path.extname(selected.url).split("?")[0];
           if (!ext) ext = ".jpg"; // Fallback
@@ -199,6 +224,30 @@ async function fetchGameAssets(gameName, gameDir, selectedGameId, selectedLogoId
     console.error(`[SteamGrid] Error:`, error.message);
     return false;
   }
+}
+
+/**
+ * The grid, hero and logo an install of this game would save, without
+ * downloading them. Returns { gameId, grid, hero, logo } where any may be null.
+ */
+async function previewInstallAssets(gameName, selectedGameId) {
+  const authHeaders = authHelper.generateAuthHeaders();
+  const gameId = selectedGameId ?? (await resolveGameId(gameName, authHeaders, true));
+  const result = { gameId, grid: null, hero: null, logo: null };
+  if (!gameId) return result;
+  for (const item of INSTALL_ASSETS) {
+    try {
+      result[item.key] =
+        (await pickInstallAsset(item, gameId, null, authHeaders))?.url || null;
+    } catch (e) {
+      console.warn(
+        `[SteamGrid] Preview failed (${item.key}) for "${gameName}":`,
+        e.message
+      );
+      if (e.response?.status === 429) break;
+    }
+  }
+  return result;
 }
 
 /**
@@ -430,6 +479,7 @@ async function getGameArtwork(gameId) {
 
 module.exports = {
   fetchGameAssets,
+  previewInstallAssets,
   getImageUrls,
   getGridUrl,
   getHeaderUrl,

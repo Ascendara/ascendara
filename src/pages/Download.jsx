@@ -32,6 +32,7 @@ import TorznabResults, {
 } from "@/components/download/TorznabResults";
 import { ModsSection } from "@/components/gamescreen/ModsTrainersTab";
 import ModDetailsDialog from "@/components/gamescreen/ModDetailsDialog";
+import DevArtworkPreview from "@/components/download/DevArtworkPreview";
 import { useNexusMods } from "@/hooks/useNexusMods";
 import { verifyAscendAccess } from "@/services/firebase/firebaseService";
 import {
@@ -2304,6 +2305,15 @@ function PublicDownloadPage() {
               downloadSize={parseSize(gameData.size)}
               downloadDirectory={settings.downloadDirectory}
             />
+            {isDev && (
+              <DevArtworkPreview
+                key={downloadGameData.gameID || downloadGameData.game}
+                gameName={sanitizeText(downloadGameData.game)}
+                gameID={downloadGameData.gameID}
+                imgID={downloadGameData.imgID}
+                browserAssetGameId={downloadGameData.browserAssetGameId}
+              />
+            )}
             <ProtonDbCard
               steamAppId={steamData?.appid}
               controllerSupport={steamData?.controller_support}
