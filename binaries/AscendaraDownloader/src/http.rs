@@ -34,6 +34,16 @@ const READ_STALL: Duration = Duration::from_secs(30);
 /// Consecutive failures without progress before a connection gives up.
 const MAX_FAILURES: u32 = 8;
 const STATE_SAVE_INTERVAL: Duration = Duration::from_secs(5);
+/// Network chunks are a few KB; gathering them into larger writes cuts the
+/// system calls and thread handoffs that limit fast connections. Must stay
+/// under `MIN_SPLIT`: a split lands at least that far past a piece's saved
+/// position, so it never falls inside data a connection still holds.
+const WRITE_BUFFER: usize = 512 * 1024;
+const _: () = assert!((WRITE_BUFFER as u64) < MIN_SPLIT);
+/// Write sooner than that on slow connections, so progress stays smooth.
+const WRITE_BUFFER_AGE: Duration = Duration::from_millis(250);
+/// How long after a connection was dropped for failing before another takes its place.
+const REPLACE_AFTER: Duration = Duration::from_secs(45);
 
 pub fn build_client(cookies: Option<Arc<reqwest::cookie::Jar>>) -> Result<Client> {
     let mut headers = HeaderMap::new();
@@ -148,6 +158,10 @@ struct Shared {
     stop: StopFlag,
     /// Set when one connection fails for good, to end the others.
     aborted: std::sync::atomic::AtomicBool,
+    /// Connections that gave up after repeated network failures rather than
+    /// a refusal; each is replaced after a while so a long download does not
+    /// slowly fall to one connection.
+    dropped: AtomicUsize,
 }
 
 impl Shared {
@@ -676,7 +690,7 @@ impl Transfer {
                         return Err(network_context(error, "Download could not start"));
                     }
                     let wait = error.downcast_ref::<Busy>().map(|b| b.1).unwrap_or(Duration::from_secs(1 << attempt.min(4)));
-                    log::warn!("Download request failed ({error}); retrying in {}s", wait.as_secs());
+                    log::warn!("Download request failed ({error:#}); retrying in {}s", wait.as_secs());
                     self.counter.retrying.store(attempt as usize, Ordering::Relaxed);
                     self.stop.sleep_async(wait).await?;
                     continue;
@@ -834,6 +848,7 @@ impl Transfer {
             first_error: Mutex::new(None),
             stop: self.stop.clone(),
             aborted: std::sync::atomic::AtomicBool::new(false),
+            dropped: AtomicUsize::new(0),
         });
         let file = Arc::new(file);
         save_state(state_path, &self.url, &shared, &file);
@@ -843,9 +858,7 @@ impl Transfer {
             total,
             done
         );
-        let mut tasks = Vec::new();
-        let mut first = Some(first_response);
-        for index in 0..connections {
+        let spawn = |index: usize, opened: Option<Response>| {
             let worker = Worker {
                 index,
                 client: self.client.clone(),
@@ -855,8 +868,7 @@ impl Transfer {
                 file: file.clone(),
             };
             shared.active.fetch_add(1, Ordering::SeqCst);
-            let opened = first.take();
-            tasks.push(tokio::spawn(async move {
+            tokio::spawn(async move {
                 let _slot = WriterSlot::new();
                 let result = worker.run(opened).await;
                 worker.shared.active.fetch_sub(1, Ordering::SeqCst);
@@ -867,19 +879,47 @@ impl Transfer {
                     }
                     worker.shared.aborted.store(true, Ordering::Relaxed);
                 }
-            }));
+            })
+        };
+        let mut tasks = Vec::new();
+        let mut first = Some(first_response);
+        for index in 0..connections {
+            tasks.push(spawn(index, first.take()));
             // Stagger new connections slightly; some hosts refuse a burst.
             if index + 1 < connections {
                 tokio::time::sleep(Duration::from_millis(150)).await;
             }
         }
+        let mut next_index = connections;
         let mut last_save = Instant::now();
+        let mut last_replaced = Instant::now();
+        let mut seen_dropped = 0usize;
+        let mut done_at_drop = 0u64;
         let mut pacer = DrivePacer::new();
         loop {
             if tasks.iter().all(|t| t.is_finished()) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
+            let dropped = shared.dropped.load(Ordering::SeqCst);
+            if dropped > seen_dropped {
+                // Count the wait from the latest drop, not the previous replacement.
+                seen_dropped = dropped;
+                last_replaced = Instant::now();
+                done_at_drop = self.counter.done.load(Ordering::Relaxed);
+            }
+            // Only when the connections left kept downloading: if the host is
+            // refusing everyone, a new connection would just fail too.
+            let progressing = self.counter.done.load(Ordering::Relaxed) >= done_at_drop + 8 * 1024 * 1024;
+            if dropped > 0 && progressing && last_replaced.elapsed() >= REPLACE_AFTER && !shared.halted() {
+                shared.dropped.fetch_sub(1, Ordering::SeqCst);
+                seen_dropped = dropped - 1;
+                last_replaced = Instant::now();
+                done_at_drop = self.counter.done.load(Ordering::Relaxed);
+                log::info!("Opening download connection {next_index} to replace one that failed");
+                tasks.push(spawn(next_index, None));
+                next_index += 1;
+            }
             pacer.tick(self.counter.done.load(Ordering::Relaxed));
             if last_save.elapsed() >= STATE_SAVE_INTERVAL {
                 let shared = shared.clone();
@@ -1131,7 +1171,10 @@ impl Worker {
             // Hosts that cap connections refuse the extra ones: leave the piece
             // to the connections that work.
             if others && (rejected || failures >= 3) {
-                log::info!("Dropping download connection {} ({error})", self.index);
+                log::info!("Dropping download connection {} ({error:#})", self.index);
+                if !rejected {
+                    self.shared.dropped.fetch_add(1, Ordering::SeqCst);
+                }
                 return Ok(());
             }
             if rejected || failures >= MAX_FAILURES {
@@ -1147,7 +1190,7 @@ impl Worker {
                 .downcast_ref::<Busy>()
                 .map(|b| b.1)
                 .unwrap_or_else(|| Duration::from_secs((1u64 << failures.min(5)).min(30)));
-            log::warn!("Connection {} failed ({error}); retrying in {}s", self.index, wait.as_secs());
+            log::warn!("Connection {} failed ({error:#}); retrying in {}s", self.index, wait.as_secs());
             let deadline = tokio::time::Instant::now() + wait;
             while tokio::time::Instant::now() < deadline && !self.shared.halted() {
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -1200,56 +1243,84 @@ impl Worker {
         let mut stream = response.bytes_stream();
         let mut gained = 0u64;
         let mut first = start == 0;
+        let mut buffer = bytes::BytesMut::new();
+        let mut buffered_since = Instant::now();
         loop {
             if self.shared.halted() {
                 return Err((Cancelled.into(), gained));
             }
-            let chunk = match tokio::time::timeout(READ_STALL, stream.next()).await {
-                Err(_) => return Err((network_message("the connection stalled"), gained)),
-                Ok(None) => return Ok(gained),
-                Ok(Some(Err(error))) => return Err((error.into(), gained)),
-                Ok(Some(Ok(chunk))) => chunk,
+            let (ended, failure) = match tokio::time::timeout(READ_STALL, stream.next()).await {
+                Err(_) => (true, Some(network_message("the connection stalled"))),
+                Ok(None) => (true, None),
+                Ok(Some(Err(error))) => (true, Some(error.into())),
+                Ok(Some(Ok(chunk))) => {
+                    if first {
+                        first = false;
+                        if (html || self.shared.total < 64 * 1024) && looks_like_page(&chunk) {
+                            return Err((ErrorPage(page_excerpt(&chunk)).into(), gained));
+                        }
+                    }
+                    if buffer.is_empty() {
+                        buffered_since = Instant::now();
+                    }
+                    buffer.extend_from_slice(&chunk);
+                    (false, None)
+                }
             };
-            if first {
-                first = false;
-                if (html || self.shared.total < 64 * 1024) && looks_like_page(&chunk) {
-                    return Err((ErrorPage(page_excerpt(&chunk)).into(), gained));
+            // Keep what arrived before a failure: it is good data.
+            let flush = buffer.len() >= WRITE_BUFFER || (!buffer.is_empty() && (ended || buffered_since.elapsed() >= WRITE_BUFFER_AGE));
+            if flush {
+                let more = self.store(index, buffer.split().freeze(), &mut gained).await.map_err(|e| (e, gained))?;
+                if !more {
+                    return Ok(gained);
                 }
             }
-            let mut data = chunk;
-            while !data.is_empty() {
-                // The piece may have been split while this chunk was in flight.
-                let (pos, end) = {
-                    let pieces = self.shared.pieces.lock().unwrap();
-                    (pieces[*index].pos, pieces[*index].end)
+            if ended {
+                return match failure {
+                    Some(error) => Err((error, gained)),
+                    None => Ok(gained),
                 };
-                let take = (data.len() as u64).min(end.saturating_sub(pos)) as usize;
-                if take > 0 {
-                    let file = self.file.clone();
-                    let bytes = data.slice(..take);
-                    // Writing at the same offset twice is harmless: it is the same remote file.
-                    tokio::task::block_in_place(|| write_all_at(&file, &bytes, pos)).map_err(|e| (e.into(), gained))?;
-                    let added = {
-                        let mut pieces = self.shared.pieces.lock().unwrap();
-                        let piece = &mut pieces[*index];
-                        let new_pos = (pos + take as u64).min(piece.end).max(piece.pos);
-                        let added = new_pos - piece.pos;
-                        piece.pos = new_pos;
-                        added
-                    };
-                    gained += added;
-                    self.shared.counter.done.fetch_add(added, Ordering::Relaxed);
-                    self.shared.limiter.take(take as u64).await;
-                }
-                data = data.slice(take..);
-                if pos + take as u64 >= end {
-                    match self.claim_next(*index) {
-                        Some(next) => *index = next,
-                        None => return Ok(gained),
-                    }
+            }
+        }
+    }
+
+    /// Write data that continues `index` at its current position, moving on to
+    /// the next free piece when it fills. Returns false when the data ran past
+    /// every piece this connection may write.
+    async fn store(&self, index: &mut usize, mut data: bytes::Bytes, gained: &mut u64) -> Result<bool> {
+        while !data.is_empty() {
+            // The piece may have been split while this data was in flight.
+            let (pos, end) = {
+                let pieces = self.shared.pieces.lock().unwrap();
+                (pieces[*index].pos, pieces[*index].end)
+            };
+            let take = (data.len() as u64).min(end.saturating_sub(pos)) as usize;
+            if take > 0 {
+                let file = self.file.clone();
+                let bytes = data.slice(..take);
+                // Writing at the same offset twice is harmless: it is the same remote file.
+                tokio::task::block_in_place(|| write_all_at(&file, &bytes, pos))?;
+                let added = {
+                    let mut pieces = self.shared.pieces.lock().unwrap();
+                    let piece = &mut pieces[*index];
+                    let new_pos = (pos + take as u64).min(piece.end).max(piece.pos);
+                    let added = new_pos - piece.pos;
+                    piece.pos = new_pos;
+                    added
+                };
+                *gained += added;
+                self.shared.counter.done.fetch_add(added, Ordering::Relaxed);
+                self.shared.limiter.take(take as u64).await;
+            }
+            data = data.slice(take..);
+            if pos + take as u64 >= end {
+                match self.claim_next(*index) {
+                    Some(next) => *index = next,
+                    None => return Ok(false),
                 }
             }
         }
+        Ok(true)
     }
 }
 
