@@ -2437,7 +2437,7 @@ function PublicDownloadPage() {
               className="text-primary hover:underline"
               onClick={() =>
                 window.electron.openURL(
-                  "https://ascendara.app/news/gta-6-runs-on-ascendara-with-vodka"
+                  "https://ascendara.app/news/xbox-series-compatibility-layer-vodka"
                 )
               }
             >
