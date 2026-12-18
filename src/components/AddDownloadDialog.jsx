@@ -23,7 +23,7 @@ import {
   suggestManualName,
 } from "@/lib/manualDownload";
 
-const AddDownloadDialog = ({ open, onOpenChange }) => {
+const AddDownloadDialog = ({ open, onOpenChange, initialName = "" }) => {
   const { t } = useLanguage();
   const { settings } = useSettings();
   const navigate = useNavigate();
@@ -37,10 +37,11 @@ const AddDownloadDialog = ({ open, onOpenChange }) => {
   useEffect(() => {
     if (!open) return;
     setLink("");
-    setName("");
-    setNameEdited(false);
+    setName(initialName);
+    // A name passed in (e.g. the search text) is kept when a link is pasted
+    setNameEdited(!!initialName);
     setError("");
-  }, [open]);
+  }, [open, initialName]);
 
   const handleLinkChange = value => {
     setLink(value);

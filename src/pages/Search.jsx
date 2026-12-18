@@ -20,6 +20,7 @@ import { useAuth } from "@/context/AuthContext";
 import GameCard from "@/components/GameCard";
 import CategoryFilter from "@/components/CategoryFilter";
 import IndexInfoDialog from "@/components/IndexInfoDialog";
+import AddDownloadDialog from "@/components/AddDownloadDialog";
 import {
   Search as SearchIcon,
   SlidersHorizontal,
@@ -39,6 +40,7 @@ import {
   ArrowUpFromLine,
   Eye,
   Star,
+  Link2,
 } from "lucide-react";
 import gameService from "@/services/games/gameService";
 import { subscribeToStatus, getCurrentStatus } from "@/services/app/serverStatus";
@@ -242,6 +244,7 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
     return saved || "";
   });
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isAddDownloadOpen, setIsAddDownloadOpen] = useState(false);
   const [isIndexUpdating, setIsIndexUpdating] = useState(false);
   const [lastRefreshTime, setLastRefreshTime] = useState(null);
   const gamesPerPage = useWindowSize();
@@ -1310,8 +1313,22 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
                 ))}
               </div>
             ) : displayedGames.length === 0 ? (
-              <div className="py-12 text-center">
+              <div className="flex flex-col items-center gap-3 py-12 text-center">
                 <p className="text-lg text-muted-foreground">{t("search.noResults")}</p>
+                <p className="text-sm text-muted-foreground">{t("search.addLinkHint")}</p>
+                <Button
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() => setIsAddDownloadOpen(true)}
+                >
+                  <Link2 className="h-4 w-4" />
+                  {t("search.addLink")}
+                </Button>
+                <AddDownloadDialog
+                  open={isAddDownloadOpen}
+                  onOpenChange={setIsAddDownloadOpen}
+                  initialName={debouncedSearchQuery.trim()}
+                />
               </div>
             ) : (
               <div className="relative">
