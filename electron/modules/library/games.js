@@ -643,6 +643,9 @@ function registerGameHandlers() {
 
         let executable;
         let gameDirectory;
+        // Folder the DLL override scans read: differs from gameDirectory for
+        // launcher imports, whose gameDirectory only holds Ascendara's artwork
+        let compatScanDirectory = null;
         let allDirectories = getGameDirectories(settings);
         if (installation?._sourceDir) {
           const requested = path.resolve(installation._sourceDir);
@@ -701,7 +704,10 @@ function registerGameHandlers() {
               try {
                 fs.writeFileSync(gameInfoPath, JSON.stringify(gameInfo, null, 2));
               } catch (updateError) {
-                console.warn(`[Games] Could not save VODKA game executable:`, updateError);
+                console.warn(
+                  `[Games] Could not save VODKA game executable:`,
+                  updateError
+                );
               }
             }
           }
@@ -856,6 +862,15 @@ function registerGameHandlers() {
           gameDirectory =
             gameInfo.launcher || gameInfo.assetDirectory
               ? getCustomGameDirectory(gameInfo, settings)
+              : path.dirname(executable);
+          compatScanDirectory =
+            gameInfo.launcher &&
+            typeof gameInfo.installPath === "string" &&
+            path.isAbsolute(gameInfo.installPath) &&
+            !/^\.\.(?:[\\/]|$)|^[a-zA-Z]:|^[\\/]/.test(
+              path.relative(gameInfo.installPath, executable)
+            )
+              ? gameInfo.installPath
               : path.dirname(executable);
         }
 
@@ -1078,7 +1093,9 @@ function registerGameHandlers() {
             };
 
             try {
-              const scanned = await parseOnlineFix(gameDirectory, { executable });
+              const scanned = await parseOnlineFix(compatScanDirectory || gameDirectory, {
+                executable,
+              });
               if (scanned) {
                 // Preserve user's useProtonDirect choice if any
                 if (onlineFix && typeof onlineFix.useProtonDirect === "boolean") {
@@ -1111,7 +1128,9 @@ function registerGameHandlers() {
           // Rescanned every launch so mods added since the last one are loaded
           let modOverrides = "";
           try {
-            modOverrides = scanModLoaderOverrides(gameDirectory, { executable });
+            modOverrides = scanModLoaderOverrides(compatScanDirectory || gameDirectory, {
+              executable,
+            });
             if (modOverrides) {
               console.log(`[Games] Mod loader DLL overrides: ${modOverrides}`);
             }
