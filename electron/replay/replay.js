@@ -842,6 +842,10 @@
 
   /* ---------- Ambient canvases ---------- */
 
+  // Canvas motion is tuned per 60fps frame; scale it by the real frame time so
+  // high refresh rate monitors don't run it faster. Capped after a stall.
+  const frameScale = (now, last) => (last ? Math.min(3, (now - last) / (1000 / 60)) : 1);
+
   function startStars() {
     const canvas = $("stars");
     const ctx = canvas.getContext("2d");
@@ -866,10 +870,14 @@
       mx = event.clientX / innerWidth - 0.5;
       my = event.clientY / innerHeight - 0.5;
     });
+    const still = matchMedia("(prefers-reduced-motion: reduce)");
+    let last = 0;
     const draw = now => {
+      const k = frameScale(now, last);
+      last = now;
       ctx.clearRect(0, 0, innerWidth, innerHeight);
       for (const star of stars) {
-        star.y -= star.z * 0.12;
+        if (!still.matches) star.y -= star.z * 0.12 * k;
         if (star.y < -4) {
           star.y = innerHeight + 4;
           star.x = Math.random() * innerWidth;
@@ -929,19 +937,23 @@
     }
     if (confetti.running) return;
     confetti.running = true;
-    const draw = () => {
+    let last = 0;
+    const draw = now => {
+      const k = frameScale(now, last);
+      last = now;
+      const drag = Math.pow(0.985, k);
       ctx.clearRect(0, 0, innerWidth, innerHeight);
       confetti.pieces = confetti.pieces.filter(
         p => p.y < innerHeight + 40 && p.life < 420
       );
       for (const p of confetti.pieces) {
-        p.life++;
-        p.vy += 0.22;
-        p.vx *= 0.985;
-        p.vy *= 0.985;
-        p.x += p.vx;
-        p.y += p.vy;
-        p.rot += p.vr;
+        p.life += k;
+        p.vy += 0.22 * k;
+        p.vx *= drag;
+        p.vy *= drag;
+        p.x += p.vx * k;
+        p.y += p.vy * k;
+        p.rot += p.vr * k;
         ctx.save();
         ctx.translate(p.x, p.y);
         ctx.rotate(p.rot);
