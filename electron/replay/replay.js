@@ -870,14 +870,13 @@
       mx = event.clientX / innerWidth - 0.5;
       my = event.clientY / innerHeight - 0.5;
     });
-    const still = matchMedia("(prefers-reduced-motion: reduce)");
     let last = 0;
     const draw = now => {
       const k = frameScale(now, last);
       last = now;
       ctx.clearRect(0, 0, innerWidth, innerHeight);
       for (const star of stars) {
-        if (!still.matches) star.y -= star.z * 0.12 * k;
+        star.y -= star.z * 0.12 * k;
         if (star.y < -4) {
           star.y = innerHeight + 4;
           star.x = Math.random() * innerWidth;
@@ -902,7 +901,6 @@
 
   const confetti = { pieces: [], running: false };
   function burst(amount) {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const canvas = $("confetti");
     const ctx = canvas.getContext("2d");
     const dpr = window.devicePixelRatio || 1;

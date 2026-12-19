@@ -1881,21 +1881,3 @@ body.capturing .summary-actions {
   opacity: 0;
   pointer-events: none;
 }
-
-/* Reduced motion holds the ambient loops still. Shortening them instead made
-   them loop every few milliseconds and flicker. Slide transitions run once,
-   so they stay. */
-@media (prefers-reduced-motion: reduce) {
-  .blob,
-  .grain,
-  .cta::after,
-  .logo-wrap img,
-  .logo-wrap .ring,
-  .orbit .spin,
-  .wall .col,
-  .trophy::after,
-  .gem.spin-soft svg,
-  .loading img {
-    animation-play-state: paused !important;
-  }
-}
