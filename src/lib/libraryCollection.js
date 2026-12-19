@@ -147,6 +147,26 @@ export const isInstalledGame = game =>
   !game._isQueued &&
   (!game._isStoreOwned || Boolean(game.installed));
 
+// The library's source filter options, in the order they're listed
+export const LIBRARY_SOURCES = [
+  "ascendara",
+  "steam",
+  "epic",
+  "gog",
+  "ubisoft",
+  "battlenet",
+  "hydra",
+  "playnite",
+  "custom",
+];
+
+// Where a game came from: the launcher it was imported from, the store account that
+// owns it, Ascendara's own downloads, or "custom" for games added by hand
+export const gameSource = game =>
+  game.launcher ||
+  (game._isStoreOwned && game.store) ||
+  (game.isCustom ? "custom" : "ascendara");
+
 // Not an Ascendara install: it has no install of its own to check for updates or covers
 export const isUninstalledEntry = game =>
   Boolean(game?._collection || game?._isStoreOwned);

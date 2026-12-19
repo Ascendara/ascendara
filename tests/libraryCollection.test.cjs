@@ -130,3 +130,15 @@ test("a damaged page order falls back to the default", async () => {
   store.set("library-tab-order", "{oops");
   assert.equal(readLibraryTabOrder()[0], "all");
 });
+
+test("each game is filed under the source it came from", async () => {
+  const { gameSource, LIBRARY_SOURCES } = await load();
+  assert.equal(gameSource({ game: "Downloaded" }), "ascendara");
+  assert.equal(gameSource({ game: "Imported", isCustom: true, launcher: "steam" }), "steam");
+  assert.equal(gameSource({ game: "Owned", _isStoreOwned: true, store: "epic" }), "epic");
+  assert.equal(gameSource({ game: "By hand", isCustom: true }), "custom");
+  assert.equal(gameSource({ game: "Removed", _collection: "history" }), "ascendara");
+  for (const source of ["ascendara", "steam", "epic", "custom"]) {
+    assert.ok(LIBRARY_SOURCES.includes(source));
+  }
+});

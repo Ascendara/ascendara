@@ -3336,6 +3336,12 @@
       "onlineGames": "Online Games",
       "showHistory": "Show Removed Games",
       "showPlayLater": "Show Play Later",
+      "source": {
+        "all": "All Sources",
+        "ascendara": "Ascendara",
+        "custom": "Added Manually",
+        "label": "Source"
+      },
       "vrGames": "VR Games"
     },
     "folderMenu": {

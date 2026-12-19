@@ -24,6 +24,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import {
@@ -88,6 +91,7 @@ import {
   PanelLeft,
   Info,
   X,
+  Store,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { displayPlayTime } from "@/lib/playTime";
@@ -145,6 +149,8 @@ import { storeGameKey, storeLibraryEntries, storeNames } from "@/lib/storeLibrar
 import {
   collectionEntries,
   collectionSource,
+  gameSource,
+  LIBRARY_SOURCES,
   isInstalledGame,
   isUninstalledEntry,
   resolveFolderItems,
@@ -384,6 +390,7 @@ const Library = () => {
     favorites: false,
     vrOnly: false,
     onlineGames: false,
+    source: null,
   });
   const [collectionDisplay, setCollectionDisplay] = useState(readCollectionDisplay);
   useEffect(() => {
@@ -749,6 +756,18 @@ const Library = () => {
     ...queuedStubs,
     ...filterGamesNotInFolders([...ownedStoreGames, ...collectionGames]),
   ];
+  // The sources the library holds games from, for the source filter
+  const presentSources = new Set(
+    gamesWithQueued
+      .flatMap(game => (game.isFolder ? folderItems(game) : [game]))
+      .map(gameSource)
+  );
+  if (filters.source) presentSources.add(filters.source);
+  const librarySources = LIBRARY_SOURCES.filter(source => presentSources.has(source));
+  const sourceLabel = source =>
+    source === "ascendara" || source === "custom"
+      ? t(`library.filters.source.${source}`)
+      : t(`library.launcherImport.launchers.${source}`);
 
   // Filter games based on search query
   const filteredGames = gamesWithQueued
@@ -765,6 +784,12 @@ const Library = () => {
         !filters.favorites || favorites.includes(game.game || game.name);
       const matchesVr = !filters.vrOnly || game.isVr;
       const matchesOnline = !filters.onlineGames || game.online;
+      // A folder stays when any of its games is from the chosen source
+      const matchesSource =
+        !filters.source ||
+        (game.isFolder
+          ? folderItems(game).some(item => gameSource(item) === filters.source)
+          : gameSource(game) === filters.source);
       const matchesInstalled =
         !isInstalledTab ||
         (game.isFolder ? folderItems(game).length > 0 : isInstalledGame(game));
@@ -773,6 +798,7 @@ const Library = () => {
         matchesFavorites &&
         matchesVr &&
         matchesOnline &&
+        matchesSource &&
         matchesInstalled
       );
     })
@@ -2256,6 +2282,7 @@ const Library = () => {
                         favorites: false,
                         vrOnly: false,
                         onlineGames: false,
+                        source: null,
                       }));
                     }
                   }}
@@ -2671,6 +2698,7 @@ const Library = () => {
                     const activeFilterCount = [
                       filters.vrOnly,
                       filters.onlineGames,
+                      filters.source,
                     ].filter(Boolean).length;
                     const hasActiveFilters =
                       activeFilterCount > 0 ||
@@ -2924,6 +2952,55 @@ const Library = () => {
                       <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
                     )}
                   </DropdownMenuItem>
+                  {librarySources.length > 1 && (
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger
+                        className={cn(
+                          "cursor-pointer",
+                          filters.source
+                            ? "bg-primary/10 font-medium text-primary"
+                            : "text-foreground"
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
+                            filters.source
+                              ? "bg-primary/20 text-primary"
+                              : "bg-muted/60 text-muted-foreground"
+                          )}
+                        >
+                          <Store className="h-4 w-4" />
+                        </span>
+                        <span className="truncate">
+                          {filters.source
+                            ? sourceLabel(filters.source)
+                            : t("library.filters.source.label")}
+                        </span>
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="min-w-44">
+                        {[null, ...librarySources].map(source => (
+                          <DropdownMenuItem
+                            key={source || "all"}
+                            onClick={() => setFilters(prev => ({ ...prev, source }))}
+                            className={cn(
+                              "cursor-pointer",
+                              filters.source === source
+                                ? "bg-primary/10 font-medium text-primary"
+                                : "text-foreground"
+                            )}
+                          >
+                            {source
+                              ? sourceLabel(source)
+                              : t("library.filters.source.all")}
+                            {filters.source === source && (
+                              <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
+                            )}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  )}
                   {activeTab !== "installed" && (
                     <>
                       <DropdownMenuItem
