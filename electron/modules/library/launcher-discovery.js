@@ -1,6 +1,7 @@
 const nodeFs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const { createSteamStats } = require("./steam-stats");
 
 const LAUNCHERS = Object.freeze(["steam", "epic", "gog", "ubisoft", "battlenet"]);
 const BATTLE_PRODUCTS = Object.freeze({
@@ -172,6 +173,7 @@ function createLauncherDiscovery(options = {}) {
   const platform = options.platform || process.platform;
   const registry = options.registry || createRegistryAdapter();
   const home = options.homedir || env.HOME || env.USERPROFILE || os.homedir();
+  const steamStats = createSteamStats({ fs, parseVdf });
 
   async function discoverLauncherGames(launcher) {
     if (!LAUNCHERS.includes(launcher)) throw new Error("Unsupported launcher");
@@ -402,7 +404,7 @@ function createLauncherDiscovery(options = {}) {
       return null;
     }
 
-    function add(game, id, installPath, exe, launchUri) {
+    function add(game, id, installPath, exe, launchUri, extra = {}) {
       if (
         !validName(game) ||
         SUPPORT_TITLE.test(game)
@@ -431,6 +433,7 @@ function createLauncherDiscovery(options = {}) {
           ? { executables: executableCandidates.get(pathKey) }
           : {}),
         ...(launchUri ? { launchUri } : {}),
+        ...extra,
       });
     }
 
@@ -470,11 +473,17 @@ function createLauncherDiscovery(options = {}) {
       }
       const libraries = new Set();
       const rootIds = new Set();
+      let stats = null;
       for (const candidate of roots.filter(Boolean)) {
         const root = await directory(candidate);
         if (!root || rootIds.has(identity(root))) continue;
         rootIds.add(identity(root));
         libraries.add(root);
+        // Playtime and achievements come from the first install with a signed-in account
+        if (!stats)
+          await isolate("Steam playtime", async () => {
+            stats = await steamStats.forRoot(root);
+          });
         for (const file of [
           path.join(root, "steamapps", "libraryfolders.vdf"),
           path.join(root, "config", "libraryfolders.vdf"),
@@ -534,13 +543,19 @@ function createLauncherDiscovery(options = {}) {
             if (!install) return;
             if (!inside(common, install))
               throw new Error("Steam install directory resolves outside its library");
+            let extra = {};
+            if (stats)
+              await isolate(data.name, async () => {
+                extra = await stats.game(data.appid);
+              });
             add(
               data.name,
               data.appid,
               install,
               (await metadataExecutable(install, data)) ||
                 (await fallbackExecutable(install, data.name)),
-              buildLauncherUri("steam", data.appid)
+              buildLauncherUri("steam", data.appid),
+              extra
             );
           });
         }

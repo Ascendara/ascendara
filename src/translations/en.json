@@ -3425,7 +3425,7 @@
         "found": "Found",
         "skipped": "Skipped"
       },
-      "description": "Pick the launchers you use. Ascendara finds the games you have installed with them and adds them to your library, along with their artwork.",
+      "description": "Pick the launchers you use. Ascendara finds the games you have installed with them and adds them to your library, along with their artwork. Steam games also bring their playtime and achievements.",
       "emptyDescription": "Open a selected launcher and finish installing a game, then scan again. Games you own but have not installed are not imported.",
       "emptyTitle": "No installed games found",
       "errors": {

@@ -74,20 +74,70 @@ function sameGame(a, b) {
   );
 }
 
+// Gives a record the playtime, last played date and achievements its launcher
+// reported. Playtime only fills an unset adjustment, so hours the user edited
+// stay, and Ascendara's own tracked time isn't counted twice. Achievements are
+// replaced only when the launcher wrote them. Returns whether anything changed.
+function mergeLauncherStats(record, candidate) {
+  let changed = false;
+  const launcherSeconds = Math.floor(Number(candidate.playTimeAdjustment) || 0);
+  if (launcherSeconds > 0 && !Number(record.playTimeAdjustment)) {
+    const adjustment = launcherSeconds - Math.floor(Number(record.playTime) || 0);
+    if (adjustment > 0) {
+      record.playTimeAdjustment = adjustment;
+      changed = true;
+    }
+  }
+  const lastPlayed = Date.parse(candidate.lastPlayed);
+  if (lastPlayed && !(Date.parse(record.lastPlayed) >= lastPlayed)) {
+    record.lastPlayed = candidate.lastPlayed;
+    changed = true;
+  }
+  const achievements = candidate.achievementWatcher;
+  if (
+    achievements &&
+    (!record.achievementWatcher ||
+      record.achievementWatcher.source === achievements.source ||
+      !record.achievementWatcher.achievements?.length) &&
+    JSON.stringify(record.achievementWatcher?.achievements) !==
+      JSON.stringify(achievements.achievements)
+  ) {
+    record.achievementWatcher = achievements;
+    changed = true;
+  }
+  return changed;
+}
+
 function saveImportedGame(candidate, settings, io = fs, installedCache) {
   const existing = readExisting(settings, io, installedCache).find(game =>
     sameGame(game, candidate)
   );
   if (existing) {
-    if (existing._sourceDir && existing.launcher === candidate.launcher && candidate.executable &&
-      (!existing.executable || !io.existsSync(existing.executable)) &&
-      io.existsSync(candidate.executable) && io.statSync(candidate.executable).isFile()) {
-      const directory = existing._sourceDir;
+    const directory = existing._sourceDir;
+    if (directory && existing.launcher === candidate.launcher) {
       const data = readLibrary(directory, io);
       const record = data.games.find(game => !game._isDeleted && sameGame(game, existing));
-      if (record) {
+      let changed = false;
+      if (
+        record &&
+        candidate.executable &&
+        (!record.executable || !io.existsSync(record.executable)) &&
+        io.existsSync(candidate.executable) &&
+        io.statSync(candidate.executable).isFile()
+      ) {
         record.executable = candidate.executable;
         record.executables = candidate.executables || [candidate.executable];
+        changed = true;
+      }
+      // Running the import again picks up new playtime and unlocks
+      if (
+        record &&
+        record.launcherId &&
+        String(record.launcherId) === String(candidate.launcherId) &&
+        mergeLauncherStats(record, candidate)
+      )
+        changed = true;
+      if (changed) {
         writeLibrary(directory, data, io);
         return { status: "skipped", record };
       }
@@ -112,9 +162,13 @@ function saveImportedGame(candidate, settings, io = fs, installedCache) {
     )
     .digest("hex")
     .slice(0, 24);
+  // Added by mergeLauncherStats below, so a restored game keeps its own edits
+  const details = { ...candidate };
+  for (const key of ["playTimeAdjustment", "lastPlayed", "achievementWatcher"])
+    delete details[key];
   const record = {
     ...(stubIndex >= 0 ? data.games[stubIndex] : {}),
-    ...candidate,
+    ...details,
     game: gameName,
     online: false,
     dlc: false,
@@ -125,6 +179,7 @@ function saveImportedGame(candidate, settings, io = fs, installedCache) {
   delete record._isDeleted;
   delete record.deletedAt;
   delete record._sourceDir;
+  mergeLauncherStats(record, candidate);
   if (stubIndex >= 0) data.games[stubIndex] = record;
   else data.games.push(record);
   writeLibrary(settings.downloadDirectory, data, io);
