@@ -390,6 +390,12 @@ export const registerUser = async (email, password, displayName, hardwareId = nu
     // Register hardware ID if provided (non-blocking - don't fail registration if this fails)
     if (hardwareId) {
       try {
+        // A device whose account was removed keeps its record, so its trial is
+        // spent: the new account signs up without a trial and isn't linked to it.
+        const existing = await getDoc(doc(db, "hardwareIds", hardwareId));
+        if (existing.exists()) {
+          return { user, error: null, firestoreCreated: firestoreSuccess };
+        }
         const createdAt = new Date();
         const trialEndDate = new Date(createdAt.getTime() + 7 * 24 * 60 * 60 * 1000);
 
@@ -1721,6 +1727,10 @@ export const checkHardwareIdAccount = async hardwareId => {
     }
 
     const data = hwDoc.data();
+    // The account was removed for inactivity, so the device is free to sign up again.
+    if (data.accountRemoved === true) {
+      return { hasAccount: false, email: null, userId: null, error: null };
+    }
     const linkedUserId = data.userId || null;
 
     // Get the linked user's email (partially masked for privacy)
@@ -1876,8 +1886,10 @@ export const registerHardwareId = async (hardwareId, userId) => {
     // Check if hardware ID already exists (skip if already registered)
     const hwDoc = await getDoc(doc(db, "hardwareIds", hardwareId));
     if (hwDoc.exists()) {
-      // Already registered, just update user doc
-      await savePrivateHardwareId(userId, hardwareId);
+      // Linking another account's device would skip the trial check for it.
+      if (hwDoc.data().userId === userId) {
+        await savePrivateHardwareId(userId, hardwareId);
+      }
       return { success: true, error: null };
     }
 
