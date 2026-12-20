@@ -99,8 +99,6 @@ export default function AuthSection({
   accountExistsError,
   setAccountExistsError,
   setIsLogin,
-  deletedAccountWarning,
-  setDeletedAccountWarning,
   linkWithPC,
   setLinkWithPC,
   isSubmitting,
@@ -346,48 +344,6 @@ export default function AuthSection({
                   </motion.div>
                 )}
 
-                {/* Deleted Account Warning */}
-                {deletedAccountWarning && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="bg-destructive/10 rounded-xl p-3"
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className="bg-destructive/20 flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
-                        <Shield className="text-destructive h-4 w-4" />
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <h3 className="text-destructive text-sm font-semibold">
-                          {t("account.errors.accountDeleted")}
-                        </h3>
-                        <p className="text-xs text-muted-foreground">
-                          {t("account.errors.accountDeletedMessage")}
-                        </p>
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 text-xs"
-                            onClick={() =>
-                              window.electron?.openURL("https://discord.gg/ascendara")
-                            }
-                          >
-                            {t("account.errors.getSupport")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-xs"
-                            onClick={() => setDeletedAccountWarning(false)}
-                          >
-                            {t("common.dismiss")}
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
 
                 {/* Checkboxes - only on signup (moved to top) */}
                 <AnimatePresence mode="wait">

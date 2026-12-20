@@ -83,7 +83,6 @@ const Ascend = () => {
     isSubmitting,
     handleGoogleDisplayNameSubmit,
     ascendAccess,
-    deletedAccountWarning,
     handleSubscribe,
     handleLogout,
     showPlanDialog,
@@ -239,7 +238,6 @@ const Ascend = () => {
     accountExistsError,
     setAccountExistsError,
     setIsLogin,
-    setDeletedAccountWarning,
     linkWithPC,
     setLinkWithPC,
     startFreeTrial,
@@ -509,18 +507,10 @@ const Ascend = () => {
                     <p className="mt-1 text-sm">{ascendAccess.noTrialReason}</p>
                   </div>
                 )}
-                {!deletedAccountWarning && (
-                  <Button onClick={handleSubscribe} className="w-full text-secondary">
-                    <BadgeDollarSign className="mr-2 h-4 w-4" />
-                    {t("ascend.settings.subscribe")}
-                  </Button>
-                )}
-                {deletedAccountWarning && (
-                  <div className="bg-destructive/10 border-destructive/30 text-destructive rounded-lg border p-4 text-sm">
-                    {t("account.errors.cannotSubscribeDeleted") ||
-                      "Cannot subscribe - account deleted"}
-                  </div>
-                )}
+                <Button onClick={handleSubscribe} className="w-full text-secondary">
+                  <BadgeDollarSign className="mr-2 h-4 w-4" />
+                  {t("ascend.settings.subscribe")}
+                </Button>
                 <button
                   onClick={handleLogout}
                   className="text-sm text-muted-foreground hover:text-foreground"
@@ -618,20 +608,12 @@ const Ascend = () => {
                         })
                       : t("ascend.access.subscriptionExpiredMessage")}
               </p>
-              {!deletedAccountWarning && (
-                <div className="space-y-3">
-                  <Button onClick={handleSubscribe} className="w-full text-secondary">
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    {t("ascend.access.renewSubscription")}
-                  </Button>
-                </div>
-              )}
-              {deletedAccountWarning && (
-                <div className="bg-destructive/10 border-destructive/30 text-destructive rounded-lg border p-4 text-sm">
-                  {t("account.errors.cannotSubscribeDeleted") ||
-                    "Cannot subscribe - account deleted"}
-                </div>
-              )}
+              <div className="space-y-3">
+                <Button onClick={handleSubscribe} className="w-full text-secondary">
+                  <RefreshCw className="mr-2 h-4 w-4" />
+                  {t("ascend.access.renewSubscription")}
+                </Button>
+              </div>
               <button
                 onClick={handleLogout}
                 className="text-sm text-muted-foreground hover:text-foreground"
@@ -813,7 +795,6 @@ const Ascend = () => {
               purchaseView={purchaseView}
               handleViewInvoices={handleViewInvoices}
               handleManageSubscription={handleManageSubscription}
-              deletedAccountWarning={deletedAccountWarning}
               handleSubscribe={handleSubscribe}
               handleLogout={handleLogout}
               showDeleteDialog={showDeleteDialog}
@@ -1049,8 +1030,6 @@ const Ascend = () => {
         accountExistsError={accountExistsError}
         setAccountExistsError={setAccountExistsError}
         setIsLogin={setIsLogin}
-        deletedAccountWarning={deletedAccountWarning}
-        setDeletedAccountWarning={setDeletedAccountWarning}
         linkWithPC={linkWithPC}
         setLinkWithPC={setLinkWithPC}
         isSubmitting={isSubmitting}

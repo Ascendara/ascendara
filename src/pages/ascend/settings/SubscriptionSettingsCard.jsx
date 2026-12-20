@@ -45,7 +45,6 @@ export default function SubscriptionSettingsCard({
   userData,
   handleViewInvoices,
   handleManageSubscription,
-  deletedAccountWarning,
   handleSubscribe,
 }) {
   return (
@@ -160,7 +159,7 @@ export default function SubscriptionSettingsCard({
                     defaultValue: "Keep Ascend forever with a one-time payment. Your current subscription will stop renewing after your lifetime purchase succeeds.",
                   })}
                 </p>
-                <Button onClick={handleSubscribe} disabled={deletedAccountWarning} className="gap-2 text-secondary">
+                <Button onClick={handleSubscribe} className="gap-2 text-secondary">
                   <InfinityIcon className="h-4 w-4" />
                   {t("ascend.settings.upgradeToLifetime", { defaultValue: "Upgrade to Lifetime" })}
                 </Button>
@@ -391,20 +390,13 @@ export default function SubscriptionSettingsCard({
               ))}
             </div>
 
-            {!deletedAccountWarning ? (
-              <Button
-                className="h-12 w-full gap-2 text-secondary"
-                onClick={handleSubscribe}
-              >
-                <Crown className="h-4 w-4" />
-                {t("ascend.settings.keepAscendForever") || "Keep Ascend Forever"}
-              </Button>
-            ) : (
-              <div className="bg-destructive/10 border-destructive/30 text-destructive rounded-lg border p-4 text-center text-sm">
-                {t("account.errors.cannotSubscribeDeleted") ||
-                  "Cannot subscribe - account deleted"}
-              </div>
-            )}
+            <Button
+              className="h-12 w-full gap-2 text-secondary"
+              onClick={handleSubscribe}
+            >
+              <Crown className="h-4 w-4" />
+              {t("ascend.settings.keepAscendForever") || "Keep Ascend Forever"}
+            </Button>
           </div>
         ) : (
           // No Access / Trial Expired - Premium Features Showcase
@@ -540,20 +532,13 @@ export default function SubscriptionSettingsCard({
               ))}
             </div>
 
-            {!deletedAccountWarning ? (
-              <Button
-                className="h-12 w-full gap-2 text-secondary"
-                onClick={handleSubscribe}
-              >
-                <Crown className="h-4 w-4" />
-                {t("ascend.settings.subscribeToPro") || "Subscribe to Ascend"}
-              </Button>
-            ) : (
-              <div className="bg-destructive/10 border-destructive/30 text-destructive rounded-lg border p-4 text-center text-sm">
-                {t("account.errors.cannotSubscribeDeleted") ||
-                  "Cannot subscribe - this device is associated with a deleted account"}
-              </div>
-            )}
+            <Button
+              className="h-12 w-full gap-2 text-secondary"
+              onClick={handleSubscribe}
+            >
+              <Crown className="h-4 w-4" />
+              {t("ascend.settings.subscribeToPro") || "Subscribe to Ascend"}
+            </Button>
           </div>
         )}
       </div>

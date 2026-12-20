@@ -106,7 +106,6 @@ export default function SettingsSection({
   purchaseView,
   handleViewInvoices,
   handleManageSubscription,
-  deletedAccountWarning,
   handleSubscribe,
   handleLogout,
   showDeleteDialog,
@@ -224,7 +223,6 @@ export default function SettingsSection({
         userData={userData}
         handleViewInvoices={handleViewInvoices}
         handleManageSubscription={handleManageSubscription}
-        deletedAccountWarning={deletedAccountWarning}
         handleSubscribe={handleSubscribe}
       />
     ),

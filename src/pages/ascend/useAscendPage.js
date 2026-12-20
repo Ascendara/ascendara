@@ -442,7 +442,6 @@ export default function useAscendPage({ cloudOnly = false } = {}) {
   }, [location.key]);
   const [isResendingEmail, setIsResendingEmail] = useState(false);
   const [accountExistsError, setAccountExistsError] = useState(null); // { email: string | null }
-  const [deletedAccountWarning, setDeletedAccountWarning] = useState(false);
   const [showEmailConfirmDialog, setShowEmailConfirmDialog] = useState(false);
   const [pendingSignupData, setPendingSignupData] = useState(null);
 
@@ -2094,26 +2093,6 @@ export default function useAscendPage({ cloudOnly = false } = {}) {
         return;
       }
 
-      // Check if hardware ID is associated with a deleted account
-      let hardwareId = null;
-      if (window.electron?.getHardwareId) {
-        hardwareId = await window.electron.getHardwareId();
-      }
-
-      // The dev preview never opens checkout, so a stale deleted-account flag on
-      // this machine's hardware ID shouldn't block it.
-      if (hardwareId && !(isDev && ownsLifetime)) {
-        const deletedCheck = await checkDeletedAccount(hardwareId);
-        if (deletedCheck.isDeleted) {
-          toast.error(
-            t("account.errors.cannotSubscribeDeleted") ||
-              "Cannot subscribe - this device is associated with a deleted account. Please contact support."
-          );
-          setDeletedAccountWarning(true);
-          return;
-        }
-      }
-
       // Require the signed-in user's Firebase credentials before checkout.
       try {
         const authHeaders = await getUserAuthHeaders(user);
@@ -2605,17 +2584,6 @@ export default function useAscendPage({ cloudOnly = false } = {}) {
       if (result.user && result.twoFactorPending) {
         // Not signed in yet: the two-step screen takes over until the code is entered
       } else if (result.user) {
-        // Check if this hardware ID belongs to a deleted account
-        let hardwareId = null;
-        if (window.electron?.getHardwareId) {
-          hardwareId = await window.electron.getHardwareId();
-        }
-        if (hardwareId) {
-          const deletedCheck = await checkDeletedAccount(hardwareId);
-          if (deletedCheck.isDeleted) {
-            setDeletedAccountWarning(true);
-          }
-        }
         toast.success(t("account.success.loggedIn"));
       } else if (result.error) {
         toast.error(result.error);
@@ -3049,7 +3017,6 @@ export default function useAscendPage({ cloudOnly = false } = {}) {
     isSubmitting,
     handleGoogleDisplayNameSubmit,
     ascendAccess,
-    deletedAccountWarning,
     handleSubscribe,
     handleLogout,
     showPlanDialog,
@@ -3214,7 +3181,6 @@ export default function useAscendPage({ cloudOnly = false } = {}) {
     accountExistsError,
     setAccountExistsError,
     setIsLogin,
-    setDeletedAccountWarning,
     linkWithPC,
     setLinkWithPC,
     startFreeTrial,
