@@ -41,7 +41,13 @@ const getParentPath = p => {
   parts.pop();
   return parts.join("/") || "/";
 };
-const isExecutable = name => /\.(exe|bat|cmd|sh|app)$/i.test(name || "");
+const IS_LINUX = window.electron?.getPlatform?.() === "linux";
+// Linux native games are often extensionless ELF binaries or .x86_64/.AppImage
+const isExecutable = name =>
+  /\.(exe|bat|cmd|sh|app)$/i.test(name || "") ||
+  (IS_LINUX &&
+    (/\.(x86_64|x86|amd64|arm64|aarch64|bin|appimage)$/i.test(name || "") ||
+      (!!name && !name.includes("."))));
 const isFolder = entry => entry.type === "directory" || entry.isDirectory;
 
 // Breadcrumb builder

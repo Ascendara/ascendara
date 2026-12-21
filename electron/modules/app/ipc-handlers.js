@@ -44,6 +44,35 @@ let has_launched = false;
 // IGDB functions removed - now using Steam API only
 
 const MAX_GAME_SCAN_ENTRIES = 10000;
+const isLinuxHost = process.platform === "linux";
+// Linux games ship as ELF binaries named Game, Game.x86_64 or Game.AppImage,
+// or as a start.sh wrapper; .exe stays listed for Proton/Wine
+const LINUX_EXECUTABLE_RE = /\.(x86_64|x86|amd64|arm64|aarch64|bin|appimage|sh)$/i;
+const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
+
+async function isElfBinary(filePath) {
+  let handle;
+  try {
+    handle = await fs.promises.open(filePath, "r");
+    const header = Buffer.alloc(4);
+    const { bytesRead } = await handle.read(header, 0, 4, 0);
+    return bytesRead === 4 && header.equals(ELF_MAGIC);
+  } catch {
+    return false;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+async function isGameExecutable(entryPath, name) {
+  if (/\.exe$/i.test(name)) return true;
+  if (!isLinuxHost) return false;
+  if (LINUX_EXECUTABLE_RE.test(name)) return true;
+  // Extensionless files are checked for the ELF header, which skips readmes
+  // and licenses; libraries (.so) have an extension and never get here
+  if (!path.extname(name) && !name.startsWith(".")) return isElfBinary(entryPath);
+  return false;
+}
 
 async function findFolderExecutables(folderPath) {
   const queue = [folderPath];
@@ -69,7 +98,7 @@ async function findFolderExecutables(folderPath) {
       if (entry.isSymbolicLink()) continue;
       const entryPath = path.join(directory, entry.name);
       if (entry.isDirectory()) queue.push(entryPath);
-      else if (entry.isFile() && /\.exe$/i.test(entry.name)) {
+      else if (entry.isFile() && (await isGameExecutable(entryPath, entry.name))) {
         executables.push({
           path: entryPath,
           relativePath: path.relative(folderPath, entryPath),

@@ -202,6 +202,18 @@ let libraryGamesCache = null;
 // Whether the library was last on its Installed page this session
 let returnToInstalled = false;
 
+// Linux games ship as ELF binaries (often extensionless), .x86_64, .AppImage
+// or a .sh wrapper; .exe stays accepted everywhere for Proton/Wine
+const IS_LINUX = window.electron?.getPlatform?.() === "linux";
+const GAME_EXECUTABLE_EXT_RE = /\.(exe|x86_64|x86|amd64|arm64|aarch64|bin|appimage|sh)$/i;
+const executableFileName = filePath => filePath.split(/[\\/]/).pop();
+const isDroppableExecutable = name => {
+  if (!name) return false;
+  if (/\.exe$/i.test(name)) return true;
+  if (!IS_LINUX) return false;
+  return GAME_EXECUTABLE_EXT_RE.test(name) || !name.includes(".");
+};
+
 // Warm the pages opened from here so the first open doesn't flash the Suspense fallback
 const preloadLibraryPages = () =>
   Promise.all([import("./GameScreen"), import("./FolderView")]);
@@ -558,7 +570,7 @@ const Library = () => {
       const file = e.dataTransfer.files?.[0];
       if (!file) return;
 
-      if (!file.name?.toLowerCase().endsWith(".exe")) {
+      if (!isDroppableExecutable(file.name)) {
         toast.error(t("library.addGame.dropInvalidFile"));
         return;
       }
@@ -7080,10 +7092,7 @@ const ManualAddGameForm = ({ onSuccess, onRestorePrompt, initialExecutablePath }
 
   // Shared by manual file picking and OS drag-and-drop of an .exe onto the library
   const applyExecutablePath = filePath => {
-    const gameName = filePath
-      .split("\\")
-      .pop()
-      .replace(/\.exe$/i, "");
+    const gameName = executableFileName(filePath).replace(GAME_EXECUTABLE_EXT_RE, "");
     setFormData(prev => ({
       ...prev,
       executable: filePath,
@@ -7285,7 +7294,7 @@ const ManualAddGameForm = ({ onSuccess, onRestorePrompt, initialExecutablePath }
           <FolderOpen className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <span className="truncate font-semibold text-muted-foreground">
             {formData.executable
-              ? formData.executable.split("\\").pop()
+              ? executableFileName(formData.executable)
               : t("library.chooseExecutableFile")}
           </span>
         </Button>

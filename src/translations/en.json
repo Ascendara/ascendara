@@ -2993,8 +2993,8 @@
     "addGame": {
       "compactTitle": "Add Game",
       "dropDescription": "Release to add it as a custom game",
-      "dropInvalidFile": "Please drop a valid .exe file",
-      "dropTitle": "Drop your game's .exe here",
+      "dropInvalidFile": "Please drop a game executable",
+      "dropTitle": "Drop your game's executable here",
       "duplicateError": "A game with this name already exists in your library. Please choose a different name.",
       "folderScan": {
         "chooseFolder": "Choose folder to scan",
