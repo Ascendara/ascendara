@@ -1,6 +1,9 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { stopHelpers } = require("../electron/modules/downloads/downloadControl");
+const {
+  stopHelpers,
+  createOperationLock,
+} = require("../electron/modules/downloads/downloadControl");
 
 const BOOTLOADER = 101;
 const CHILD = 102;
@@ -66,4 +69,30 @@ test("a helper that exits cooperatively is not killed", async () => {
   const list = async () => (++listings > 2 ? [] : helper.list());
   await stop(helper, { cooperative: true, list, graceMs: 2000 });
   assert.deepEqual(helper.kills, []);
+});
+
+test("an extraction retried during a stop starts once the stop is done", async () => {
+  const lock = createOperationLock();
+  const order = [];
+  const stopping = lock("Game", async () => {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    order.push("stopped");
+  });
+  const retry = lock.after("Game", async () => order.push("extracting"));
+  await assert.rejects(
+    lock("Game", async () => {}),
+    /still in progress/
+  );
+  await Promise.all([stopping, retry]);
+  assert.deepEqual(order, ["stopped", "extracting"]);
+});
+
+test("a failed stop does not block a later retry", async () => {
+  const lock = createOperationLock();
+  const stopping = lock("Game", async () => {
+    throw new Error("still running");
+  });
+  const retry = lock.after("Game", async () => "started");
+  await assert.rejects(stopping, /still running/);
+  assert.equal(await retry, "started");
 });

@@ -1583,7 +1583,11 @@ function registerDownloadHandlers() {
   });
 
   const extractionStarts = new Set();
-  const retryExtraction = async game => {
+  const retryExtraction = game =>
+    withDownloadOperation
+      .after(sanitizeGameName(sanitizeText(game)), () => startExtraction(game))
+      .catch(error => ({ success: false, error: error.message }));
+  const startExtraction = async game => {
     const running = downloadProcesses.get(game);
     if (
       extractionStarts.has(game) ||

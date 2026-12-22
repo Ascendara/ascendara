@@ -123,16 +123,25 @@ async function stopHelpers(name, directory, knownPids, options = {}) {
 
 function createOperationLock() {
   const pending = new Map();
-  return async (key, action) => {
+  const run = async (key, action) => {
     if (pending.has(key))
       throw new Error("Another download operation is still in progress.");
-    pending.set(key, true);
+    let release;
+    pending.set(key, new Promise(resolve => (release = resolve)));
     try {
       return await action();
     } finally {
       pending.delete(key);
+      release();
     }
   };
+  // Runs after the current operation instead of failing. A stop keeps killing
+  // every helper it finds for the game, so one started meanwhile would die too.
+  run.after = async (key, action) => {
+    while (pending.has(key)) await pending.get(key);
+    return run(key, action);
+  };
+  return run;
 }
 
 function waitForSpawn(child) {
