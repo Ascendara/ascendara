@@ -653,6 +653,7 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.invoke("run-elevated-installer", installerPath),
   completeManualInstall: game => ipcRenderer.invoke("complete-manual-install", game),
   resumeDownload: game => ipcRenderer.invoke("resume-download", game),
+  refreshDownloadLink: game => ipcRenderer.invoke("refresh-download-link", game),
   retryDownload: (link, game, online, dlc, version) =>
     ipcRenderer.invoke("retry-download", link, game, online, dlc, version),
   checkRetryExtract: game => ipcRenderer.invoke("check-retry-extract", game),

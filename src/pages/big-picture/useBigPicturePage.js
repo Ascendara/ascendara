@@ -870,6 +870,13 @@ function useBigPicturePage() {
 
   // Start a failed download over with the details it was started with
   const handleRetryDownload = async game => {
+    // An expired link is replaced and the download continues where it was
+    const refreshed = await window.electron.refreshDownloadLink(game.game);
+    if (refreshed?.success) return;
+    if (refreshed?.offline) {
+      toast.error(t("downloads.resumeError"), { description: refreshed.error });
+      return;
+    }
     const cached = getCachedDownloadData(game.game);
     // Checked before the failed download's files are deleted
     if (!cached?.isUpdating && blockGamePageNavigation(settings, t)) return;

@@ -191,7 +191,9 @@ const BigPictureDownloadCard = ({
                 <span>
                   {downloaded} / {total}
                 </span>
-                {isDownloading && !isPaused && data.checkingProgress != null ? (
+                {isDownloading && !isPaused && data.refreshingLink ? (
+                  <span>{t("downloads.card.refreshingLink")}</span>
+                ) : isDownloading && !isPaused && data.checkingProgress != null ? (
                   <span>
                     {t("downloads.card.checkingFile")}: {data.checkingProgress}%
                   </span>

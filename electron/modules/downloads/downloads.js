@@ -41,6 +41,7 @@ const {
   waitForSpawn,
   watchEarlyExit,
 } = require("./downloadControl");
+const megadb = require("./megadb");
 const withDownloadOperation = createOperationLock();
 const downloadProcesses = new Map();
 // Helpers the user stopped, so their exit is not reported as a failed start.
@@ -824,6 +825,8 @@ function registerDownloadHandlers() {
           const cachedDataPath = path.join(cacheDir, `${sanitizedGame}.json`);
           const cacheData = {
             link: link,
+            // Where to get a new link when this one stops working.
+            pageUrl: megadb.pageFor(link),
             fileList: Boolean(fileList),
             transferId: fileList?.transferId,
             browserDirect: browserDirect === true,
@@ -930,6 +933,7 @@ function registerDownloadHandlers() {
               );
             }
           });
+          refreshLinkOnFailure(downloadProcess, sanitizedGame);
           downloadProcesses.set(sanitizedGame, downloadProcess);
           downloadProcess.unref();
           saveHeaderImage().catch(error =>
@@ -1881,6 +1885,8 @@ function registerDownloadHandlers() {
             timeUntilComplete: "0s",
           };
           delete gameInfo.downloadingData.ownerPid;
+          delete gameInfo.downloadingData.refreshingLink;
+          delete gameInfo.downloadingData.checkingProgress;
           fs.writeFileSync(jsonFile, JSON.stringify(gameInfo, null, 2));
           let downloadProcess;
           try {
@@ -1908,6 +1914,7 @@ function registerDownloadHandlers() {
             if (downloadProcesses.get(sanitizedGame) === downloadProcess)
               downloadProcesses.delete(sanitizedGame);
           });
+          refreshLinkOnFailure(downloadProcess, sanitizedGame);
           const analyticsParams = { game: sanitizedGame, game_id: gameInfo.gameID };
           sendAnalyticsEvent("download_resume", analyticsParams);
           trackDownloadOutcome(downloadProcess, path.dirname(jsonFile), analyticsParams);
@@ -1926,6 +1933,38 @@ function registerDownloadHandlers() {
   };
   ipcMain.handle("resume-download", (_, game) => resumeDownload(game));
 
+  const linkRefresher = megadb.createLinkRefresher({
+    resume: resumeDownload,
+    locate: async game => {
+      const settings = settingsManager.getSettings();
+      for (const directory of [
+        settings.downloadDirectory,
+        ...(settings.additionalDirectories || []),
+      ].filter(Boolean)) {
+        const metadata = path.join(directory, game, `${game}.ascendara.json`);
+        if (await fs.pathExists(metadata))
+          return {
+            metadata,
+            cacheFile: path.join(
+              app.getPath("userData"),
+              "downloadCache",
+              `${game}.json`
+            ),
+          };
+      }
+      return null;
+    },
+  });
+  // Continue with a new link when the host's link stopped working.
+  const refreshLinkOnFailure = (child, game) => {
+    child.once("exit", () => {
+      if (!stoppedProcesses.has(child)) linkRefresher.refresh(game, { automatic: true });
+    });
+  };
+  ipcMain.handle("refresh-download-link", (_, game) =>
+    linkRefresher.refresh(sanitizeGameName(sanitizeText(game)))
+  );
+
   startDownloadWatchdog({
     getDirectories: () => {
       const settings = settingsManager.getSettings();
@@ -1936,6 +1975,7 @@ function registerDownloadHandlers() {
     },
     retryExtraction,
     resumeDownload,
+    isRefreshingLink: linkRefresher.isRefreshing,
   });
   ipcMain.handle("get-download-stalls", () => getDownloadStalls());
 

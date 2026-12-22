@@ -2299,6 +2299,7 @@
       "read": "Read",
       "reconnecting": "Reconnecting",
       "checkingFile": "Checking the downloaded file",
+      "refreshingLink": "The download link expired. Getting a new one...",
       "speed": "Speed",
       "starting": "Connecting to the download...",
       "timeLeft": "Time left",

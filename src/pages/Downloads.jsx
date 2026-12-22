@@ -1194,6 +1194,13 @@ const Downloads = () => {
   };
 
   const handleRetryDownload = async game => {
+    // An expired link is replaced and the download continues where it was
+    const refreshed = await window.electron.refreshDownloadLink(game.game);
+    if (refreshed?.success) return;
+    if (refreshed?.offline) {
+      toast.error(t("downloads.resumeError"), { description: refreshed.error });
+      return;
+    }
     if (blockGamePageNavigation(settings, t)) return;
     // Try to get cached download data for this game
     const cachedData = getCachedDownloadData(game.game);
@@ -2385,7 +2392,9 @@ const DownloadCard = ({
             </div>
             <ProgressBar value={progress} />
             <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-              {downloadingData.checkingProgress != null ? (
+              {downloadingData.refreshingLink ? (
+                <span>{t("downloads.card.refreshingLink")}</span>
+              ) : downloadingData.checkingProgress != null ? (
                 <span className="tabular-nums">
                   {t("downloads.card.checkingFile")}:{" "}
                   <span className="font-semibold text-foreground">

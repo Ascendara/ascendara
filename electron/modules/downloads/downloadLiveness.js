@@ -185,7 +185,12 @@ async function activeMetadata(directories) {
   return found;
 }
 
-async function check({ getDirectories, retryExtraction, resumeDownload }) {
+async function check({
+  getDirectories,
+  retryExtraction,
+  resumeDownload,
+  isRefreshingLink = () => false,
+}) {
   if (checking) return;
   checking = true;
   try {
@@ -206,6 +211,8 @@ async function check({ getDirectories, retryExtraction, resumeDownload }) {
           const info = await fs.readJson(file);
           const data = info.downloadingData;
           if (!isActive(data)) continue;
+          // No helper runs while a new download link is fetched.
+          if (isRefreshingLink(folder)) continue;
           const privateRunning =
             (info.privateSource && require("./privateSources").active.has(folder)) ||
             (info.usenet && require("./usenet").active.has(folder));

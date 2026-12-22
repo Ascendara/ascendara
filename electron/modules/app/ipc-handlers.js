@@ -32,6 +32,7 @@ const steamgrid = require("../library/steamgrid");
 const soundPacks = require("./soundPacks");
 const { searchAchievementFolders } = require("../library/achievementFolderSearch");
 const { isSafeExternalUrl, isTrustedIpcSender } = require("../core/security");
+const megadb = require("../downloads/megadb");
 const {
   completeOnboarding,
   hasCompletedOnboarding,
@@ -315,73 +316,17 @@ function registerMiscHandlers() {
   const authHelper = require("../core/auth-helper");
   ipcMain.handle("get-auth-headers", () => authHelper.generateAuthHeaders());
 
-  // Resolve a MegaDB page to its file link without opening it: read the final
-  // link from the page, wait out the countdown (the server checks it against
-  // the session cookie), then follow the link with that cookie and the page
-  // as referrer to the file server's redirect. Resolves { url } or { error },
-  // and the renderer falls back to the provider window on an error.
+  // Resolve a MegaDB page to its file link without opening it. Resolves { url }
+  // or { error }, and the renderer falls back to the provider window on an error.
+  megadb.setWaitSeconds(async () => (await getProviderWatch()).megadbWaitSeconds);
   ipcMain.handle("resolve-megadb-link", async (ipcEvent, pageUrl) => {
-    const isMegaDbHost = host =>
-      ["megadb.net", "megadb.xyz"].some(
-        domain => host === domain || host.endsWith(`.${domain}`)
-      );
     try {
-      if (!isSafeExternalUrl(pageUrl)) throw new Error("Invalid link");
-      if (!isMegaDbHost(new URL(pageUrl).hostname.toLowerCase())) {
-        throw new Error("Not a MegaDB link");
-      }
-      const userAgent =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
-      const page = await axios.get(pageUrl, {
-        timeout: 20000,
-        responseType: "text",
-        headers: { "User-Agent": userAgent, Referer: "https://steamrip.com/" },
+      const url = await megadb.resolveLink(pageUrl, progress => {
+        const sender = ipcEvent.sender;
+        if (sender && !sender.isDestroyed())
+          sender.send("external-window-progress", { url: pageUrl, ...progress });
       });
-      const html = String(page.data || "");
-      const finalUrl = html.match(/finalDownloadUrl\s*=\s*'([^']+)'/)?.[1];
-      if (!finalUrl || !isMegaDbHost(new URL(finalUrl).hostname.toLowerCase())) {
-        throw new Error("Download link not found on page");
-      }
-      const { megadbWaitSeconds } = await getProviderWatch();
-      const pageSeconds = Number(html.match(/var\s+seconds\s*=\s*(\d+)/)?.[1]);
-      const seconds =
-        (Number.isFinite(pageSeconds) && pageSeconds <= 120
-          ? pageSeconds
-          : megadbWaitSeconds) + 1;
-      const cookie = (page.headers["set-cookie"] || [])
-        .map(entry => entry.split(";")[0])
-        .join("; ");
-
-      const sender = ipcEvent.sender;
-      if (sender && !sender.isDestroyed()) {
-        sender.send("external-window-progress", {
-          url: pageUrl,
-          stage: "countdown",
-          endsAt: Date.now() + seconds * 1000,
-        });
-      }
-      await new Promise(resolve => setTimeout(resolve, seconds * 1000));
-      if (sender && !sender.isDestroyed()) {
-        sender.send("external-window-progress", { url: pageUrl, stage: "resolving" });
-      }
-
-      const redirect = await axios.get(finalUrl, {
-        timeout: 20000,
-        maxRedirects: 0,
-        responseType: "text",
-        validateStatus: status => status >= 200 && status < 400,
-        headers: {
-          "User-Agent": userAgent,
-          Referer: pageUrl,
-          ...(cookie ? { Cookie: cookie } : {}),
-        },
-      });
-      const location = redirect.headers.location;
-      const fileUrl = location ? new URL(location, finalUrl).href : null;
-      if (!fileUrl || !isSafeExternalUrl(fileUrl)) {
-        throw new Error("MegaDB did not return a download link");
-      }
-      return { url: fileUrl };
+      return { url };
     } catch (error) {
       console.error("Failed to resolve MegaDB link:", error.message);
       return { error: error.message };

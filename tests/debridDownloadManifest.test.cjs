@@ -70,6 +70,7 @@ function loadDownloadHandlers(root, settings, spawns) {
     },
     "./downloadControl": control,
     "./downloadLiveness": { startDownloadWatchdog() {} },
+    "./megadb": require("../electron/modules/downloads/megadb"),
     "./torrentLink": require("../electron/modules/downloads/torrentLink"),
     "./privateSources": { resume: async () => null },
     "./usenet": { stop: async () => false, resume: async () => null },
