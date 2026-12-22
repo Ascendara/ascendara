@@ -1,4 +1,4 @@
-"""Translate Ascendara JSON using Bing, with Google fallback.
+"""Translate Ascendara JSON using Google, with Bing fallback.
 
 The provider flow follows the locally installed jsontt workflow, while keeping
 the shipped helper independent of Node/npm. Failed runs never replace a language.
@@ -159,20 +159,19 @@ class Translator:
                                  data={"fromLang": "en", "to": aliases.get(language, language), "text": text,
                                        "key": config["key"], "token": config["token"]},
                                  cookies=config["cookies"], headers=HEADERS, timeout=20)
-        response.raise_for_status()
-        data = response.json()
+        data = response.json() if response.ok else None
         if not isinstance(data, list) or not data:
             with self.bing_lock:
                 self.bing_config = None
                 self.bing_retry_at = time.monotonic() + 60
-            raise ValueError("Bing rejected the translation request")
+            raise ValueError(f"Bing rejected the translation request (HTTP {response.status_code})")
         return data[0]["translations"][0]["text"]
 
     def google(self, text, language):
         aliases = {"zh-Hans": "zh-CN", "zh-Hant": "zh-TW", "iw": "he", "jv": "jw", "fil": "tl"}
         self.limiter.wait()
-        response = requests.post("https://translate.google.com/translate_a/single",
-                                 params={"client": "at", "dt": ["t", "rm"], "dj": "1"},
+        response = requests.post("https://translate.googleapis.com/translate_a/single",
+                                 params={"client": "gtx", "dt": ["t", "rm"], "dj": "1"},
                                  data={"sl": "en", "tl": aliases.get(language, language), "q": text},
                                  headers=HEADERS, timeout=20)
         response.raise_for_status()
@@ -202,9 +201,9 @@ class Translator:
                 chunk += part
             chunks.append(chunk)
             return "".join(self.translate(part, language) for part in chunks)
-        last_error = None
+        errors = {}
         for attempt in range(3):
-            for provider in (self.bing, self.google):
+            for provider in (self.google, self.bing):
                 try:
                     translated = provider(masked, language)
                     if not isinstance(translated, str) or not translated.strip():
@@ -218,10 +217,11 @@ class Translator:
                     trailing = text[len(text.rstrip()):]
                     return leading + translated.strip() + trailing
                 except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as error:
-                    last_error = error
+                    errors.setdefault(provider.__name__, error)
             if attempt < 2:
                 time.sleep(2 ** attempt)
-        raise RuntimeError(f"Translation failed for {language}: {last_error}")
+        details = "; ".join(f"{name}: {error}" for name, error in errors.items())
+        raise RuntimeError(f"Translation failed for {language}: {details}")
 
 
 def leaves(value, path=()):
