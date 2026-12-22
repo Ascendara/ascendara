@@ -2385,12 +2385,21 @@ const DownloadCard = ({
             </div>
             <ProgressBar value={progress} />
             <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-              <span className="tabular-nums">
-                {t("downloads.card.timeLeft")}:{" "}
-                <span className="font-semibold text-foreground">
-                  {downloadingData.timeUntilComplete || "--:--"}
+              {downloadingData.checkingProgress != null ? (
+                <span className="tabular-nums">
+                  {t("downloads.card.checkingFile")}:{" "}
+                  <span className="font-semibold text-foreground">
+                    {downloadingData.checkingProgress}%
+                  </span>
                 </span>
-              </span>
+              ) : (
+                <span className="tabular-nums">
+                  {t("downloads.card.timeLeft")}:{" "}
+                  <span className="font-semibold text-foreground">
+                    {downloadingData.timeUntilComplete || "--:--"}
+                  </span>
+                </span>
+              )}
               {downloadingData.retryAttempt > 0 && (
                 <span className="inline-flex items-center gap-1 text-amber-600">
                   <RefreshCcw className="h-3 w-3 animate-spin" />

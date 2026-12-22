@@ -191,9 +191,17 @@ const BigPictureDownloadCard = ({
                 <span>
                   {downloaded} / {total}
                 </span>
-                {isDownloading && !isPaused && <span>{speed}</span>}
-                {isDownloading && !isPaused && data.timeUntilComplete && (
-                  <span>{data.timeUntilComplete} left</span>
+                {isDownloading && !isPaused && data.checkingProgress != null ? (
+                  <span>
+                    {t("downloads.card.checkingFile")}: {data.checkingProgress}%
+                  </span>
+                ) : (
+                  <>
+                    {isDownloading && !isPaused && <span>{speed}</span>}
+                    {isDownloading && !isPaused && data.timeUntilComplete && (
+                      <span>{data.timeUntilComplete} left</span>
+                    )}
+                  </>
                 )}
               </>
             )}

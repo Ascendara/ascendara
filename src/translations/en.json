@@ -2298,6 +2298,7 @@
       "phaseVerify": "Verify",
       "read": "Read",
       "reconnecting": "Reconnecting",
+      "checkingFile": "Checking the downloaded file",
       "speed": "Speed",
       "starting": "Connecting to the download...",
       "timeLeft": "Time left",
