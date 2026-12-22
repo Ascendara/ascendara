@@ -315,6 +315,7 @@ impl Job {
         batch_done: u64,
         batch_total: Option<u64>,
     ) -> Result<()> {
+        let mut checked = 0;
         loop {
             tokio::select! {
                 result = &mut task => {
@@ -328,6 +329,17 @@ impl Job {
                         self.state.data().insert("retryAttempt".into(), json!(retrying));
                     } else {
                         self.state.data().remove("retryAttempt");
+                    }
+                    let checking = counter.checking.load(Ordering::Relaxed);
+                    if checking > 0 {
+                        // Every byte arrived; say what is happening instead of sitting at 100%.
+                        self.state.data().insert("checkingProgress".into(), json!((checking - 1) / 10));
+                        if checking != checked {
+                            checked = checking;
+                            self.state.data().insert("lastProgress".into(), json!(crate::state::unix_now()));
+                        }
+                    } else {
+                        self.state.data().remove("checkingProgress");
                     }
                     if let Err(error) = self.download_meter.update(&mut self.state, done, total) {
                         // A stop request ends the transfer through the shared flag.
@@ -345,6 +357,7 @@ impl Job {
     fn finish_download_phase(&mut self, total: Option<u64>) -> Result<()> {
         let data = self.state.data();
         data.remove("retryAttempt");
+        data.remove("checkingProgress");
         self.state.set(json!({
             "downloading": false,
             "progressCompleted": "100.00",

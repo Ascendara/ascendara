@@ -30,7 +30,11 @@ const MAX_PIECE: u64 = 64 * 1024 * 1024;
 /// Smallest remainder worth splitting off a slow connection near the end.
 const MIN_SPLIT: u64 = 2 * 1024 * 1024;
 /// A socket that delivers nothing for this long is reconnected.
-const READ_STALL: Duration = Duration::from_secs(30);
+const READ_STALL: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+/// A connection must bring at least this much per `READ_STALL` spent waiting on
+/// it. One that only trickles never trips the timeout, and near the end no other
+/// connection can take over what it holds, so the download would sit at 100%.
+const MIN_TRICKLE: u64 = 32 * 1024;
 /// Consecutive failures without progress before a connection gives up.
 const MAX_FAILURES: u32 = 8;
 const STATE_SAVE_INTERVAL: Duration = Duration::from_secs(5);
@@ -63,12 +67,24 @@ pub fn build_client(cookies: Option<Arc<reqwest::cookie::Jar>>) -> Result<Client
     Ok(builder.build()?)
 }
 
+/// Send a request, giving up when the host accepts the connection but never
+/// answers. Without this a silent host holds its piece forever.
+async fn send(request: reqwest::RequestBuilder) -> Result<Response> {
+    match tokio::time::timeout(READ_STALL, request.send()).await {
+        Ok(response) => Ok(response?),
+        Err(_) => Err(network_message("the server did not answer")),
+    }
+}
+
 /// Shared counters a reporter reads while a transfer runs.
 #[derive(Default)]
 pub struct Counter {
     pub done: AtomicU64,
     pub total: AtomicU64,
     pub retrying: AtomicUsize,
+    /// 0 while transferring; once every byte arrived, how much of the finished
+    /// file was checked, in thousandths plus one.
+    pub checking: AtomicU64,
 }
 
 impl Counter {
@@ -617,7 +633,7 @@ impl Transfer {
     }
 
     async fn open(&self, start: u64, validator: Option<&str>) -> Result<Opened> {
-        let response = self.request(start, validator).send().await?;
+        let response = send(self.request(start, validator)).await?;
         let status = response.status();
         if status == StatusCode::RANGE_NOT_SATISFIABLE {
             bail!(RangeProblem("Download server rejected the saved range".into()));
@@ -797,6 +813,7 @@ impl Transfer {
         if written == 0 && self.options.expected_size != Some(0) {
             bail!("Download server returned an empty file");
         }
+        self.counter.checking.store(1, Ordering::Relaxed);
         file.sync_all()?;
         drop(file);
         self.counter.total.store(written, Ordering::Relaxed);
@@ -946,6 +963,7 @@ impl Transfer {
         if !complete {
             bail!(network_message("Download stopped after repeated connection failures; partial data was retained"));
         }
+        self.counter.checking.store(1, Ordering::Relaxed);
         file.sync_all()?;
         drop(file);
         self.finish(data_path, state_path, total).await
@@ -959,6 +977,7 @@ impl Transfer {
         }
         self.counter.total.store(total, Ordering::Relaxed);
         self.counter.done.store(total, Ordering::Relaxed);
+        self.counter.checking.store(1, Ordering::Relaxed);
         // Sniff the start: a host can serve an error page with a 206 too.
         let mut head = vec![0u8; 4096.min(total as usize)];
         File::open(data_path)?.read_exact(&mut head)?;
@@ -971,7 +990,14 @@ impl Transfer {
             let stop = self.stop.clone();
             let md5 = self.options.md5.clone();
             let sha = self.options.sha256.clone();
-            tokio::task::spawn_blocking(move || verify_hashes(&path, md5.as_deref(), sha.as_deref(), &stop)).await??;
+            let counter = self.counter.clone();
+            log::info!("Checking the finished download ({total} bytes)");
+            tokio::task::spawn_blocking(move || {
+                verify_hashes(&path, md5.as_deref(), sha.as_deref(), &stop, |read| {
+                    counter.checking.store(1 + read.saturating_mul(1000) / total.max(1), Ordering::Relaxed);
+                })
+            })
+            .await??;
         }
         let dest = self.dest.clone();
         let data = data_path.to_path_buf();
@@ -996,11 +1022,20 @@ impl std::fmt::Display for ChecksumMismatch {
 
 impl std::error::Error for ChecksumMismatch {}
 
-pub fn verify_hashes(path: &Path, md5: Option<&str>, sha256: Option<&str>, stop: &StopFlag) -> Result<()> {
+/// `progress` is told how many bytes were read so far; a large file on a slow
+/// drive takes many minutes.
+pub fn verify_hashes(
+    path: &Path,
+    md5: Option<&str>,
+    sha256: Option<&str>,
+    stop: &StopFlag,
+    progress: impl Fn(u64),
+) -> Result<()> {
     let mut file = File::open(path)?;
     let mut md5_hasher = md5.map(|_| Md5::new());
     let mut sha_hasher = sha256.map(|_| Sha256::new());
     let mut buffer = vec![0u8; 4 * 1024 * 1024];
+    let mut done = 0u64;
     loop {
         stop.check()?;
         let read = file.read(&mut buffer)?;
@@ -1013,6 +1048,8 @@ pub fn verify_hashes(path: &Path, md5: Option<&str>, sha256: Option<&str>, stop:
         if let Some(hasher) = sha_hasher.as_mut() {
             hasher.update(&buffer[..read]);
         }
+        done += read as u64;
+        progress(done);
     }
     if let (Some(expected), Some(hasher)) = (md5, md5_hasher) {
         if !hex::encode(hasher.finalize()).eq_ignore_ascii_case(expected.trim()) {
@@ -1215,7 +1252,7 @@ impl Worker {
                 if let Some(referer) = &self.referer {
                     request = request.header("Referer", referer);
                 }
-                let response = request.send().await.map_err(|e| (e.into(), 0))?;
+                let response = send(request).await.map_err(|e| (e, 0))?;
                 let status = response.status();
                 if matches!(status.as_u16(), 408 | 429) || status.is_server_error() {
                     let wait = retry_after(&response).unwrap_or(Duration::from_secs(2));
@@ -1245,11 +1282,17 @@ impl Worker {
         let mut first = start == 0;
         let mut buffer = bytes::BytesMut::new();
         let mut buffered_since = Instant::now();
+        // Only time spent waiting on the network counts, not the speed limit or the drive.
+        let mut waited = Duration::ZERO;
+        let mut received = 0u64;
         loop {
             if self.shared.halted() {
                 return Err((Cancelled.into(), gained));
             }
-            let (ended, failure) = match tokio::time::timeout(READ_STALL, stream.next()).await {
+            let asked = Instant::now();
+            let next = tokio::time::timeout(READ_STALL, stream.next()).await;
+            waited += asked.elapsed();
+            let (ended, failure) = match next {
                 Err(_) => (true, Some(network_message("the connection stalled"))),
                 Ok(None) => (true, None),
                 Ok(Some(Err(error))) => (true, Some(error.into())),
@@ -1264,7 +1307,16 @@ impl Worker {
                         buffered_since = Instant::now();
                     }
                     buffer.extend_from_slice(&chunk);
-                    (false, None)
+                    received += chunk.len() as u64;
+                    if waited < READ_STALL {
+                        (false, None)
+                    } else if received < MIN_TRICKLE {
+                        (true, Some(network_message("the connection slowed to a trickle")))
+                    } else {
+                        waited = Duration::ZERO;
+                        received = 0;
+                        (false, None)
+                    }
                 }
             };
             // Keep what arrived before a failure: it is good data.
@@ -1355,6 +1407,75 @@ mod tests {
         let (_, data) = write("half.rar", vec![[0, 5, 5], [5, 7, 10]]);
         assert_eq!(adopt_complete_partial(&data).unwrap(), None);
         assert!(data.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Serves 64 bytes over ranges. The first answer breaks off halfway; the
+    /// second request is never answered, or answered a byte at a time.
+    async fn quiet_host(listener: tokio::net::TcpListener, trickle: bool) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut requests = 0;
+        let mut held = Vec::new();
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = vec![0u8; 4096];
+            let read = socket.read(&mut head).await.unwrap();
+            let head = String::from_utf8_lossy(&head[..read]).to_lowercase();
+            let start: usize = head.split("range: bytes=").nth(1).unwrap().split('-').next().unwrap().parse().unwrap();
+            requests += 1;
+            if requests == 2 && !trickle {
+                held.push(socket);
+                continue;
+            }
+            let end = if requests == 1 { 32 } else { 64 };
+            let header = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-63/64\r\nConnection: close\r\n\r\n",
+                64 - start
+            );
+            socket.write_all(header.as_bytes()).await.unwrap();
+            if requests == 2 {
+                tokio::spawn(async move {
+                    while socket.write_all(&[7u8]).await.is_ok() {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    }
+                });
+                continue;
+            }
+            socket.write_all(&vec![7u8; end - start]).await.unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn recovers_from_a_host_that_never_answers() {
+        finishes_despite_quiet_host(false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn recovers_from_a_connection_that_trickles() {
+        finishes_despite_quiet_host(true).await;
+    }
+
+    async fn finishes_despite_quiet_host(trickle: bool) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/game.rar", listener.local_addr().unwrap());
+        let host = tokio::spawn(quiet_host(listener, trickle));
+        let dir = std::env::temp_dir().join(format!("ascendara-quiet-test-{trickle}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut options = TransferOptions::new(1, 0);
+        options.md5 = Some(hex::encode(Md5::digest([7u8; 64])));
+        let counter = Arc::new(Counter::default());
+        let transfer = Transfer {
+            client: build_client(None).unwrap(),
+            url,
+            dest: dir.join("game.rar"),
+            options,
+            counter: counter.clone(),
+            stop: StopFlag::default(),
+        };
+        tokio::time::timeout(READ_STALL * 6, transfer.run()).await.expect("the download hung").unwrap();
+        assert_eq!(std::fs::read(dir.join("game.rar")).unwrap(), [7u8; 64]);
+        assert_eq!(counter.checking.load(Ordering::Relaxed), 1001);
+        host.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
