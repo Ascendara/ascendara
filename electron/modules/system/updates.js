@@ -431,6 +431,7 @@ async function checkReferenceLanguage() {
         await runTranslation(file.slice(0, -5), {
           updateKeys: true,
           source: reference.data,
+          version,
         });
       } catch (error) {
         allSucceeded = false;

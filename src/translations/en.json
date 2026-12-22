@@ -5171,15 +5171,11 @@
     "extraGameOptions": "Extra Game Options",
     "extraGameOptionsDescription": "Show additional options on the game screen, such as editing a game's entry data.",
     "extraLanguagesPanel": {
-      "additionalLangListDesc": "Choose from an additional 93 languages. These languages will be translated on your computer.",
+      "additionalLangDownloadDesc": "Choose a language to download it. This only takes a few seconds.",
       "additionalLanguagesList": "Additional Languages",
       "availableLanguagesList": "Your Available Languages",
-      "downloadTool": "Download Translation Tool",
-      "downloadToolDesc": "You need to have the Ascendara Translation Tool installed in order to select more languages. Click Continue to download the tool automatically.",
       "searchLanguages": "Search languages...",
-      "title": "Ascendara Languages",
-      "translatingDialog": "Don't Close Ascendara",
-      "translatingDialogDesc": "Ascendara is translating the selected language. This may take a few minutes, you can leave this but do not close Ascendara."
+      "title": "Ascendara Languages"
     },
     "gameBackup": {
       "backupFormat": "Backup Format",

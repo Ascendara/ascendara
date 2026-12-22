@@ -1,9 +1,16 @@
 /** Translation process ownership, progress, and installed language files. */
 const fs = require("fs-extra");
 const path = require("path");
+const axios = require("axios");
 const { spawn } = require("child_process");
 const { ipcMain, BrowserWindow } = require("electron");
-const { LANG_DIR, getHelperPath, getPythonPath, isDev } = require("../core/config");
+const {
+  API_URL,
+  LANG_DIR,
+  getHelperPath,
+  getPythonPath,
+  isDev,
+} = require("../core/config");
 
 let activeJob = null;
 const LANGUAGE_CODE = /^[a-z]{2,8}(?:-[a-z0-9]{2,8})*$/i;
@@ -30,12 +37,57 @@ function isTranslationRunning() {
   return activeJob !== null;
 }
 
-async function runTranslation(languageCode, { updateKeys = false, source } = {}) {
+/**
+ * Download a finished language file from the Ascendara API.
+ * @returns {Promise<boolean>} false when the language has not been published
+ */
+async function downloadHostedLanguage(languageCode, { version, signal, onProgress }) {
+  const response = await axios.get(
+    `${API_URL}/language/${encodeURIComponent(languageCode)}`,
+    {
+      // The version keeps a cached copy of the previous release from being used.
+      params: version === undefined ? undefined : { v: version },
+      timeout: 60000,
+      signal,
+      validateStatus: status => status === 200 || status === 404,
+      onDownloadProgress: event => onProgress(event.progress || 0),
+    }
+  );
+  if (response.status === 404) return false;
+  const translation = response.data;
+  if (
+    !translation ||
+    typeof translation !== "object" ||
+    Array.isArray(translation) ||
+    !Object.keys(translation).length
+  )
+    throw new Error("The downloaded language file is invalid");
+  const target = path.join(LANG_DIR, `${languageCode}.json`);
+  const temporary = path.join(LANG_DIR, `.translation-${process.pid}-${Date.now()}.part`);
+  try {
+    await fs.writeJson(temporary, translation);
+    if (signal.aborted) throw new Error("Translation cancelled");
+    await fs.move(temporary, target, { overwrite: true });
+  } finally {
+    await fs.remove(temporary).catch(console.error);
+  }
+  return true;
+}
+
+/**
+ * Install or update a language. Published languages are downloaded; the local
+ * translation tool only runs for a language the API does not have.
+ */
+async function runTranslation(
+  languageCode,
+  { updateKeys = false, source, version } = {}
+) {
   validateLanguageCode(languageCode);
   if (activeJob) throw new Error("A translation is already in progress");
   const job = {
     cancelled: false,
     process: null,
+    abort: new AbortController(),
     progress: { languageCode, phase: "starting", progress: 0, timestamp: Date.now() },
   };
   // Reserve the slot before async filesystem work, including background updates.
@@ -47,6 +99,28 @@ async function runTranslation(languageCode, { updateKeys = false, source } = {})
   const sourcePath = path.join(LANG_DIR, `.translation-${id}.source`);
   try {
     await fs.ensureDir(LANG_DIR);
+    const downloaded = await downloadHostedLanguage(languageCode, {
+      version,
+      signal: job.abort.signal,
+      onProgress: progress => {
+        job.progress = {
+          languageCode,
+          phase: "downloading",
+          progress,
+          timestamp: Date.now(),
+        };
+        sendProgress(job.progress);
+      },
+    });
+    if (downloaded) {
+      job.progress = {
+        languageCode,
+        phase: "completed",
+        progress: 1,
+        timestamp: Date.now(),
+      };
+      return true;
+    }
     let executable = getHelperPath("AscendaraLanguageTranslation");
     const args = [];
     if (isDev) {
@@ -58,7 +132,7 @@ async function runTranslation(languageCode, { updateKeys = false, source } = {})
         )
       );
     } else if (!fs.existsSync(executable))
-      throw new Error("Translation tool is not installed");
+      throw new Error("This language is not available to download yet");
     args.push(
       languageCode,
       "--output",
@@ -117,10 +191,12 @@ async function runTranslation(languageCode, { updateKeys = false, source } = {})
     };
     return true;
   } catch (error) {
-    let detail = error.message;
-    try {
-      detail = (await fs.readJson(progressPath)).error || detail;
-    } catch {}
+    let detail = job.cancelled ? "Translation cancelled" : error.message;
+    if (!job.cancelled) {
+      try {
+        detail = (await fs.readJson(progressPath)).error || detail;
+      } catch {}
+    }
     job.progress = {
       languageCode,
       phase: job.cancelled ? "cancelled" : "error",
@@ -145,6 +221,7 @@ function registerTranslationHandlers() {
   ipcMain.handle("cancel-translation", () => {
     if (!activeJob) return false;
     activeJob.cancelled = true;
+    activeJob.abort.abort();
     activeJob.process?.kill();
     return true;
   });

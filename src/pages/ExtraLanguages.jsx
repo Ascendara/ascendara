@@ -18,17 +18,6 @@ import {
   cancelTranslation,
   onLanguageListChange,
 } from "@/services/app/languageService";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-
 import { extraLanguages } from "@/lib/extraLanguages";
 import { baseLanguages } from "@/i18n";
 import { toast } from "sonner";
@@ -40,10 +29,6 @@ function ExtraLanguages() {
   const [downloadProgress, setDownloadProgress] = useState(null);
   const navigate = useNavigate();
   const [availableLanguages, setAvailableLanguages] = useState([]);
-  const [selectedLangId, setSelectedLangId] = useState(null);
-  const [showDownloadDialog, setShowDownloadDialog] = useState(false);
-  const [isDownloading, setIsDownloading] = useState(false);
-  const [toolsReady, setToolsReady] = useState(false);
   const loadLanguages = useCallback(async () => {
     const languages = await getAvailableLanguages();
     setAvailableLanguages(languages);
@@ -54,14 +39,6 @@ function ExtraLanguages() {
     return onLanguageListChange(loadLanguages);
   }, [loadLanguages]);
 
-  useEffect(() => {
-    const getInstalledTools = async () => {
-      const tools = await window.electron.getInstalledTools();
-      setShowDownloadDialog(!tools.includes("translator"));
-      setToolsReady(true);
-    };
-    getInstalledTools().catch(error => toast.error(error.message));
-  }, []);
   // Subscribe to download progress updates
   useEffect(() => {
     const unsubscribe = onTranslationProgress(progress => {
@@ -86,9 +63,7 @@ function ExtraLanguages() {
     [changeLanguage]
   );
 
-  const handleDownload = async () => {
-    const code = selectedLangId;
-    setSelectedLangId(null);
+  const handleDownload = async code => {
     try {
       await downloadLanguage(code);
       await loadLanguages();
@@ -194,7 +169,7 @@ function ExtraLanguages() {
           {t("settings.extraLanguagesPanel.additionalLanguagesList")}
         </h2>
         <p className="mb-4 text-sm text-muted-foreground">
-          {t("settings.extraLanguagesPanel.additionalLangListDesc")}&nbsp;
+          {t("settings.extraLanguagesPanel.additionalLangDownloadDesc")}&nbsp;
           <a
             onClick={() =>
               window.electron.openURL(
@@ -229,16 +204,8 @@ function ExtraLanguages() {
                 key={lang.id}
                 variant={language === lang.id ? "default" : "outline"}
                 className="relative w-full justify-start gap-2 overflow-hidden"
-                onClick={() =>
-                  !isAvailable && !downloadProgress && setSelectedLangId(lang.id)
-                }
-                disabled={
-                  Boolean(downloadProgress) ||
-                  isAvailable ||
-                  isDownloading ||
-                  showDownloadDialog ||
-                  !toolsReady
-                }
+                onClick={() => handleDownload(lang.id)}
+                disabled={Boolean(downloadProgress) || isAvailable}
               >
                 <div className="z-10 flex items-center gap-2">
                   {isTranslating ? (
@@ -268,78 +235,6 @@ function ExtraLanguages() {
           })}
         </div>
       </Card>
-
-      <AlertDialog
-        open={!!selectedLangId}
-        onOpenChange={open => !open && setSelectedLangId(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="text-2xl font-bold text-foreground">
-              {t("settings.extraLanguagesPanel.translatingDialog")}
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-muted-foreground">
-              {t("settings.extraLanguagesPanel.translatingDialogDesc")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className="text-primary">
-              {t("common.cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-primary text-secondary"
-              onClick={handleDownload}
-            >
-              {t("welcome.continue")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog open={showDownloadDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="text-2xl font-bold text-foreground">
-              {t("settings.extraLanguagesPanel.downloadTool")}
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-muted-foreground">
-              {t("settings.extraLanguagesPanel.downloadToolDesc")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel
-              disabled={isDownloading}
-              onClick={() => navigate(-1)}
-              className="text-primary"
-            >
-              {t("common.cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-primary text-secondary"
-              onClick={async event => {
-                event.preventDefault();
-                try {
-                  setIsDownloading(true);
-                  const result = await window.electron.installTool("translator");
-                  if (!result?.success)
-                    throw new Error(
-                      result?.message || "Failed to install translator tool"
-                    );
-                  setShowDownloadDialog(false);
-                } catch (error) {
-                  console.error("Failed to install translator tool:", error);
-                  toast.error(error.message);
-                } finally {
-                  setIsDownloading(false);
-                }
-              }}
-              disabled={isDownloading}
-            >
-              {isDownloading ? t("common.downloading") : t("welcome.continue")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
