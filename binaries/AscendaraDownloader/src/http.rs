@@ -1291,6 +1291,12 @@ impl Worker {
                 if status.is_client_error() {
                     return Err((Rejected(status.as_u16()).into(), 0));
                 }
+                // An expired link, or one opened too often, answers with a page.
+                if status == StatusCode::OK && is_html(&response) {
+                    let page = tokio::time::timeout(READ_STALL, response.bytes()).await;
+                    let page = page.ok().and_then(|body| body.ok()).unwrap_or_default();
+                    return Err((ErrorPage(page_excerpt(&page)).into(), 0));
+                }
                 if status != StatusCode::PARTIAL_CONTENT {
                     return Err((RangeProblem(format!("Server did not honor the byte range (HTTP {})", status.as_u16())).into(), 0));
                 }
@@ -1590,6 +1596,23 @@ mod tests {
         assert_eq!(counter.checking.load(Ordering::Relaxed), 1001);
         host.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn link_expiring_midway_is_reported_as_a_page() {
+        // Resuming works, then the connection breaks and the link is gone.
+        let answers = std::sync::atomic::AtomicUsize::new(0);
+        let (error, _) = resume_against("midway", move |_| {
+            if answers.fetch_add(1, Ordering::Relaxed) == 0 {
+                return "HTTP/1.1 206 Partial Content\r\nETag: \"game\"\r\nContent-Length: 100000\r\nContent-Range: bytes 900000-999999/1000000\r\nConnection: close\r\n\r\nabc".into();
+            }
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{EXPIRED}",
+                EXPIRED.len()
+            )
+        })
+        .await;
+        assert!(error.is::<ErrorPage>() && error.to_string().contains("Error - Host"), "{error:#}");
     }
 
     #[test]
