@@ -27,6 +27,21 @@ fn is_archive_like(name: &str) -> bool {
         || Regex::new(r"(?i)\.[r-z]\d{2}$").unwrap().is_match(name)
 }
 
+/// How long a rename blocked by another program is retried before copying instead.
+const RENAME_PATIENCE: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
+
+/// Move an extracted file, tolerating one that is gone since extraction, usually
+/// quarantined by antivirus. Verification reports it so the person can recover.
+fn move_unless_removed(source: &Path, target: &Path) -> Result<()> {
+    if let Err(error) = install_file(source, target) {
+        if fs::symlink_metadata(source).is_ok() {
+            return Err(error);
+        }
+        log::warn!("{} was removed before it could be moved into place: {error:#}", source.display());
+    }
+    Ok(())
+}
+
 /// Remove wrapper folders ("Game/", "Game v1.2/") so the game sits at the root,
 /// keeping any folder the game itself needs by name.
 pub fn flatten_payload(root: &Path, mut manifest: Manifest, game: &str) -> Result<Manifest> {
@@ -77,7 +92,20 @@ pub fn flatten_payload(root: &Path, mut manifest: Manifest, game: &str) -> Resul
             .ok_or_else(|| anyhow!("Payload has no parent folder"))?
             .join(format!(".flatten-{}", std::process::id()));
         remove_path(&aside);
-        replace_file(&member_path(root, &wrapper)?, &aside, Duration::from_secs(10))?;
+        let folder = member_path(root, &wrapper)?;
+        if let Err(error) = replace_file(&folder, &aside, RENAME_PATIENCE) {
+            // One open file (usually an antivirus scan) blocks renaming the whole
+            // folder; its files can still be moved one by one.
+            log::warn!("Game folder rename blocked; moving its files instead: {error:#}");
+            for name in &wrapped {
+                let relative = &name[prefix.len()..];
+                let target = member_path(&aside, relative)?;
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                move_unless_removed(&member_path(&folder, relative)?, &target)?;
+            }
+        }
         let mut mapped: Manifest = loose.iter().map(|n| ((*n).clone(), manifest[*n])).collect();
         for name in &wrapped {
             let relative = &name[prefix.len()..];
@@ -86,14 +114,7 @@ pub fn flatten_payload(root: &Path, mut manifest: Manifest, game: &str) -> Resul
                 fs::create_dir_all(parent)?;
             }
             let source = member_path(&aside, relative)?;
-            if let Err(error) = replace_file(&source, &target, Duration::from_secs(10)) {
-                // Gone since extraction, usually quarantined by antivirus.
-                // Verification reports it so the person can recover instead of failing here.
-                if fs::symlink_metadata(&source).is_ok() {
-                    return Err(error);
-                }
-                log::warn!("{relative} was removed before it could be moved into place: {error:#}");
-            }
+            move_unless_removed(&source, &target)?;
             mapped.insert(relative.to_string(), manifest[name]);
         }
         remove_path(&aside);
@@ -272,8 +293,9 @@ pub fn install_payload(
 }
 
 fn install_file(source: &Path, target: &Path) -> Result<()> {
-    match replace_file(source, target, Duration::from_secs(10)) {
+    match replace_file(source, target, RENAME_PATIENCE) {
         Ok(()) => Ok(()),
+        Err(error) if fs::symlink_metadata(source).is_err() => Err(error),
         Err(error) => {
             // A reader holding the staged file open blocks renames, not copies.
             log::warn!("Staged file rename blocked; copying instead: {error:#}");
@@ -547,6 +569,23 @@ mod tests {
         let manifest = make(&payload2, &[("Data/a.pak", 5)]);
         let kept = flatten_payload(&payload2, manifest, "Game").unwrap();
         assert!(kept.contains_key("Data/a.pak"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn flattens_while_a_file_is_being_scanned() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let base = std::env::temp_dir().join(format!("ascendara-flatten-locked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let payload = base.join("payload");
+        let manifest = make(&payload, &[("Game/Game.exe", 10), ("Game/bin/ucrtbase.dll", 5)]);
+        // A scanner reading the file blocks renaming it and every folder above it.
+        let scanner = fs::OpenOptions::new().read(true).share_mode(1).open(payload.join("Game/bin/ucrtbase.dll")).unwrap();
+        let flat = flatten_payload(&payload, manifest, "Game").unwrap();
+        assert!(verify_manifest(&payload, &flat, &StopFlag::default()).unwrap().is_empty());
+        assert!(payload.join("bin/ucrtbase.dll").is_file() && payload.join("Game.exe").is_file());
+        drop(scanner);
         let _ = fs::remove_dir_all(&base);
     }
 
