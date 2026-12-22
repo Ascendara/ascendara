@@ -106,15 +106,26 @@ def tokens_match(source, translated):
     return sorted(TOKEN_RE.findall(source)) == sorted(TOKEN_RE.findall(translated))
 
 
-def translate_batch(client, language, items):
+def match_spacing(source, translated):
+    """Give the translation the source's leading and trailing whitespace."""
+    text = translated.strip()
+    if not text:
+        return ""
+    return source[: len(source) - len(source.lstrip())] + text + source[len(source.rstrip()) :]
+
+
+def request_params(language, items):
     payload = [{"id": i, "key": key, "text": text} for i, (key, text) in enumerate(items)]
-    response = client.messages.create(
-        model=MODEL,
-        max_tokens=16000,
-        system=SYSTEM.format(language=language),
-        output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
-        messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-    )
+    return {
+        "model": MODEL,
+        "max_tokens": 16000,
+        "system": SYSTEM.format(language=language),
+        "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
+        "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+    }
+
+
+def parse_response(response, items):
     if response.stop_reason != "end_turn":
         raise RuntimeError(f"stopped with {response.stop_reason}")
     text = next(b.text for b in response.content if b.type == "text")
@@ -122,8 +133,14 @@ def translate_batch(client, language, items):
     for entry in json.loads(text)["translations"]:
         i = entry["id"]
         if 0 <= i < len(items):
-            results[items[i][0]] = entry["text"]
-    return results, response.usage
+            key, source = items[i]
+            results[key] = match_spacing(source, entry["text"])
+    return results
+
+
+def translate_batch(client, language, items):
+    response = client.messages.create(**request_params(language, items))
+    return parse_response(response, items), response.usage
 
 
 def process_language(client, code, en_flat, en_data, dry_run):
@@ -152,7 +169,7 @@ def process_language(client, code, en_flat, en_data, dry_run):
         tokens_in += usage.input_tokens
         tokens_out += usage.output_tokens
         for key, source in batch:
-            translated = results.get(key, "").strip()
+            translated = results.get(key, "")
             if not translated:
                 skipped.append(f"{key} (no result)")
             elif not tokens_match(source, translated):

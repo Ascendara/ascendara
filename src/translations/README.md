@@ -18,10 +18,12 @@ Built-in translated languages:
 - German (de)
 - French (fr)
 
-Ascendara also supports 93 extra languages. These are not included by
-default. Instead when you select a language in the app, Ascendara will
-translate it locally on your computer using the same script and Google Translate.
-You can read more about how that works here: https://ascendara.app/docs/binary-tool/language-translator
+Ascendara also supports about 90 extra languages. These are not included by
+default. When you select one in the app, Ascendara downloads the finished file
+from the Ascendara API. Maintainers create and publish those files with
+`scripts/extra_languages.py`. If a language has not been published yet, the app
+falls back to translating it on your computer:
+https://ascendara.app/docs/binary-tool/language-translator
 
 Since every translation is based on the English file, accuracy isn’t perfect.
 And because translations are regenerated whenever new UI text is added, manual
