@@ -37,6 +37,8 @@ const READ_STALL: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 }
 const MIN_TRICKLE: u64 = 32 * 1024;
 /// Consecutive failures without progress before a connection gives up.
 const MAX_FAILURES: u32 = 8;
+/// A busy host (HTTP 429 or 5xx) usually recovers, so it gets about five minutes.
+const MAX_BUSY: u32 = 10;
 const STATE_SAVE_INTERVAL: Duration = Duration::from_secs(5);
 /// Network chunks are a few KB; gathering them into larger writes cuts the
 /// system calls and thread handoffs that limit fast connections. Must stay
@@ -366,6 +368,11 @@ fn retry_after(response: &Response) -> Option<Duration> {
     value.trim().parse::<u64>().ok().map(|s| Duration::from_secs(s.min(120)))
 }
 
+/// How long to leave a busy host alone: longer each time, and never less than it asked for.
+fn busy_wait(failures: u32, asked: Duration) -> Duration {
+    asked.max(Duration::from_secs((1u64 << failures.min(6)).min(60)))
+}
+
 fn is_html(response: &Response) -> bool {
     response
         .headers()
@@ -679,6 +686,9 @@ impl Transfer {
             }
         }
         let mut attempt = 0u32;
+        // The answer did not fit the saved progress. An expired link's error page
+        // looks just like a changed file, so check before throwing progress away.
+        let mut suspect = false;
         loop {
             self.stop.check()?;
             let resume_from = saved
@@ -690,22 +700,23 @@ impl Transfer {
                     return self.finish(&data_path, &state_path, state.total).await;
                 }
             }
-            let start = resume_from.unwrap_or(0);
+            let start = resume_from.filter(|_| !suspect).unwrap_or(0);
             let validator = saved.as_ref().and_then(|s| s.validator.clone());
             let opened = match self.open(start, validator.as_deref().filter(|_| start > 0)).await {
                 Ok(opened) => opened,
-                Err(error) if error.is::<RangeProblem>() && saved.is_some() => {
-                    log::warn!("Discarding saved download progress: {error}");
-                    discard_partials(&self.dest);
-                    saved = None;
+                Err(error) if error.is::<RangeProblem>() && saved.is_some() && !suspect => {
+                    log::warn!("The saved download progress was refused: {error}");
+                    suspect = true;
                     continue;
                 }
                 Err(error) => {
                     attempt += 1;
-                    if error.is::<Rejected>() || attempt >= 6 {
+                    let busy = error.downcast_ref::<Busy>().map(|b| b.1);
+                    let limit = if busy.is_some() { MAX_BUSY } else { 6 };
+                    if error.is::<Rejected>() || attempt >= limit {
                         return Err(network_context(error, "Download could not start"));
                     }
-                    let wait = error.downcast_ref::<Busy>().map(|b| b.1).unwrap_or(Duration::from_secs(1 << attempt.min(4)));
+                    let wait = busy.map_or(Duration::from_secs(1 << attempt.min(4)), |asked| busy_wait(attempt, asked));
                     log::warn!("Download request failed ({error:#}); retrying in {}s", wait.as_secs());
                     self.counter.retrying.store(attempt as usize, Ordering::Relaxed);
                     self.stop.sleep_async(wait).await?;
@@ -713,6 +724,14 @@ impl Transfer {
                 }
             };
             self.counter.retrying.store(0, Ordering::Relaxed);
+            if suspect {
+                self.ensure_not_page(opened).await?;
+                log::warn!("The remote file changed since the download started; starting over");
+                discard_partials(&self.dest);
+                saved = None;
+                suspect = false;
+                continue;
+            }
             match opened {
                 Opened::Ranged(response, total, validator_now) => {
                     if let Some(expected) = self.options.expected_size {
@@ -724,32 +743,42 @@ impl Transfer {
                         let changed = state.total != total
                             || matches!((&state.validator, &validator_now), (Some(a), Some(b)) if a != b);
                         if changed {
-                            log::warn!("The remote file changed since the download started; starting over");
-                            drop(response);
-                            discard_partials(&self.dest);
-                            saved = None;
+                            suspect = true;
                             continue;
                         }
                     }
                     return self.run_pieces(response, total, validator_now, saved.take(), &data_path, &state_path).await;
                 }
                 Opened::Whole(response, total) => {
-                    if start > 0 && validator.is_some() {
-                        // If-Range answered with the whole file: it changed since last time.
-                        log::warn!("The remote file changed since the download started; starting over");
-                        drop(response);
-                        discard_partials(&self.dest);
-                        saved = None;
+                    if saved.is_some() {
+                        // The file changed, or the server stopped honoring byte ranges.
+                        suspect = true;
                         continue;
-                    }
-                    if start > 0 {
-                        log::warn!("Server no longer honors byte ranges; restarting the download");
                     }
                     discard_partials(&self.dest);
                     return self.run_single(response, total, &data_path, &state_path).await;
                 }
             }
         }
+    }
+
+    /// Fails when the host now serves a web page where the file used to be.
+    async fn ensure_not_page(&self, opened: Opened) -> Result<()> {
+        let (mut response, total) = match opened {
+            Opened::Ranged(response, total, _) => (response, Some(total)),
+            Opened::Whole(response, total) => (response, total),
+        };
+        if !is_html(&response) && total.is_some_and(|t| t >= 256 * 1024) {
+            return Ok(());
+        }
+        let first = match tokio::time::timeout(READ_STALL, response.chunk()).await {
+            Err(_) => bail!(network_message("the connection stalled")),
+            Ok(chunk) => chunk.map_err(|e| network_context(e.into(), "Download could not start"))?.unwrap_or_default(),
+        };
+        if looks_like_page(&first) {
+            return Err(ErrorPage(page_excerpt(&first)).into());
+        }
+        Ok(())
     }
 
     async fn sniff_page(&self, first: &[u8], response_was_html: bool) -> Result<()> {
@@ -1214,7 +1243,8 @@ impl Worker {
                 }
                 return Ok(());
             }
-            if rejected || failures >= MAX_FAILURES {
+            let busy = error.downcast_ref::<Busy>().map(|b| b.1);
+            if rejected || failures >= if busy.is_some() { MAX_BUSY } else { MAX_FAILURES } {
                 return Err(network_context(
                     error,
                     "Download stopped after repeated connection failures; partial data was retained",
@@ -1223,10 +1253,10 @@ impl Worker {
             if !others {
                 self.shared.counter.retrying.store(failures as usize, Ordering::Relaxed);
             }
-            let wait = error
-                .downcast_ref::<Busy>()
-                .map(|b| b.1)
-                .unwrap_or_else(|| Duration::from_secs((1u64 << failures.min(5)).min(30)));
+            let wait = busy.map_or_else(
+                || Duration::from_secs((1u64 << failures.min(5)).min(30)),
+                |asked| busy_wait(failures, asked),
+            );
             log::warn!("Connection {} failed ({error:#}); retrying in {}s", self.index, wait.as_secs());
             let deadline = tokio::time::Instant::now() + wait;
             while tokio::time::Instant::now() < deadline && !self.shared.halted() {
@@ -1408,6 +1438,89 @@ mod tests {
         assert_eq!(adopt_complete_partial(&data).unwrap(), None);
         assert!(data.is_file());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn busy_hosts_get_minutes() {
+        let asked = Duration::from_secs(2);
+        let total: Duration = (1..MAX_BUSY).map(|n| busy_wait(n, asked)).sum();
+        assert!(total >= Duration::from_secs(240) && total <= Duration::from_secs(420), "{total:?}");
+        assert_eq!(busy_wait(1, Duration::from_secs(90)), Duration::from_secs(90));
+    }
+
+    /// Answers every request with `answer`, like a link that expired.
+    async fn resume_against(name: &str, answer: impl Fn(bool) -> String + Send + 'static) -> (anyhow::Error, bool) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/game.rar", listener.local_addr().unwrap());
+        let host = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut head = vec![0u8; 4096];
+                let read = socket.read(&mut head).await.unwrap();
+                let from_start = String::from_utf8_lossy(&head[..read]).to_lowercase().contains("range: bytes=0-");
+                socket.write_all(answer(from_start).as_bytes()).await.unwrap();
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("ascendara-expired-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("game.rar");
+        let (data, state) = part_paths(&dest);
+        std::fs::write(&data, vec![7u8; 1_000_000]).unwrap();
+        let saved = SavedState {
+            version: 1,
+            url: url.clone(),
+            total: 1_000_000,
+            validator: Some("\"game\"".into()),
+            pieces: vec![[0, 900_000, 1_000_000]],
+        };
+        let saved = serde_json::to_vec(&saved).unwrap();
+        std::fs::write(&state, &saved).unwrap();
+        let transfer = Transfer {
+            client: build_client(None).unwrap(),
+            url,
+            dest,
+            options: TransferOptions::new(1, 0),
+            counter: Arc::new(Counter::default()),
+            stop: StopFlag::default(),
+        };
+        let error = transfer.run().await.unwrap_err();
+        let kept = std::fs::read(&state).ok() == Some(saved) && std::fs::read(&data).unwrap()[0] == 7;
+        host.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+        (error, kept)
+    }
+
+    const EXPIRED: &str = "<html><title>Error - Host</title></html>";
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn expired_link_page_keeps_progress() {
+        let (error, kept) = resume_against("page", |_| {
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{EXPIRED}",
+                EXPIRED.len()
+            )
+        })
+        .await;
+        assert!(error.is::<ErrorPage>(), "{error:#}");
+        assert!(kept);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn expired_link_refusing_the_range_keeps_progress() {
+        let (error, kept) = resume_against("range", |from_start| {
+            if !from_start {
+                return "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into();
+            }
+            let n = EXPIRED.len();
+            format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Type: text/html\r\nContent-Length: {n}\r\nContent-Range: bytes 0-{}/{n}\r\nConnection: close\r\n\r\n{EXPIRED}",
+                n - 1
+            )
+        })
+        .await;
+        assert!(error.is::<ErrorPage>(), "{error:#}");
+        assert!(kept);
     }
 
     /// Serves 64 bytes over ranges. The first answer breaks off halfway; the
