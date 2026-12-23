@@ -88,6 +88,13 @@ class ExtraLanguages(unittest.TestCase):
         self.assertEqual(self.translate(FakeClient(lambda text: text.replace("{{", "{"))), 1)
         self.assertFalse([k for k, (en, _) in extra.load_language("ko").items() if "{{" in en])
 
+    def test_wrong_alphabet_is_dropped(self):
+        entries = {str(i): ["Open", "Открыть"] for i in range(5)}
+        entries.update(ok=["Use DLL", "DLL"], thai=["Hi", "สวัสดี"], same=["日本語 pack", "日本語 пакет"])
+        self.assertEqual(set(entries) - set(extra.drop_wrong_alphabet(entries)), {"thai"})
+        latin = {**{str(i): ["Open", "Öppna"] for i in range(9)}, "mixed": ["Colour", "Auraкleur"]}
+        self.assertEqual(set(latin) - set(extra.drop_wrong_alphabet(latin)), {"mixed"})
+
     def test_local_repairs_retries_and_leaves_bad_strings_out(self):
         strings = {"tag": "Hi <strong>{{name}}</strong>", "percent": "{{n}}% done", "flaky": "Go {{x}}", "bad": "Stop {{y}}"}
         calls = []

@@ -33,6 +33,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import unicodedata
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -48,6 +49,16 @@ LOCAL_BATCH = 20
 LOCAL_WORKERS = 4
 LOCAL_RETRIES = 3
 ENTRY = re.compile(r'^\s*"?([A-Za-z-]+)"?: \{ name: "([^"]+)"', re.M)
+
+
+# More exact names for the model, matching how the app labels these languages.
+PROMPT_NAMES = {
+    "ku": "Kurdish (Kurmanji, Latin script)",
+    "sr": "Serbian (Cyrillic script)",
+    "zh-TW": "Traditional Chinese (Taiwan)",
+}
+# Letters that can appear in any language.
+SHARED_SCRIPTS = {"LATIN", "MODIFIER", "MICRO", "FEMININE", "MASCULINE", "FULLWIDTH", "SUPERSCRIPT"}
 
 
 def extra_languages():
@@ -77,8 +88,26 @@ def load_language(code):
     return read_json(WORK / f"{code}.json", {})
 
 
+def scripts_in(text):
+    return {unicodedata.name(c, "?").split()[0] for c in text if c.isalpha()} - SHARED_SCRIPTS
+
+
+def drop_wrong_alphabet(entries):
+    """Drop strings with letters from an alphabet the language does not use.
+
+    Models sometimes slip a Russian or Thai word into another language. The
+    language's own alphabet is the one found in most of its strings.
+    """
+    counts = Counter(script for _, text in entries.values() for script in scripts_in(text))
+    main, uses = counts.most_common(1)[0] if counts else ("", 0)
+    allowed = {main} if uses > len(entries) / 3 else set()
+    return {k: v for k, v in entries.items() if not scripts_in(v[1]) - scripts_in(v[0]) - allowed}
+
+
 def current_entries(saved, en_flat):
-    return {k: saved[k] for k, text in en_flat.items() if k in saved and saved[k][0] == text}
+    return drop_wrong_alphabet(
+        {k: saved[k] for k, text in en_flat.items() if k in saved and saved[k][0] == text}
+    )
 
 
 def build_requests(languages, en_flat):
@@ -90,7 +119,7 @@ def build_requests(languages, en_flat):
         for start in range(0, len(missing), base.BATCH_SIZE):
             items = missing[start : start + base.BATCH_SIZE]
             custom_id = f"{code}_{start}"
-            requests.append({"custom_id": custom_id, "params": base.request_params(name, items)})
+            requests.append({"custom_id": custom_id, "params": base.request_params(PROMPT_NAMES.get(code, name), items)})
             jobs[custom_id] = [code, items]
     return requests, jobs
 
@@ -122,7 +151,9 @@ def apply_results(jobs, results, en_flat):
             else:
                 problems.append(f"{code} {key}: missing or changed placeholders")
     for code, entries in saved.items():
-        write_json(WORK / f"{code}.json", entries)
+        kept = drop_wrong_alphabet(entries)
+        problems += [f"{code} {key}: letters from another alphabet" for key in entries.keys() - kept.keys()]
+        write_json(WORK / f"{code}.json", kept)
     return added, problems, (tokens_in, tokens_out)
 
 
@@ -245,7 +276,7 @@ def translate_local(url, languages, en_flat):
             size = LOCAL_BATCH if attempt == 0 else 1
             groups = [missing[i : i + size] for i in range(0, len(missing), size)]
             with ThreadPoolExecutor(LOCAL_WORKERS) as pool:
-                jobs = [pool.submit(ask_local, url, name, g, 0.2 + 0.2 * attempt) for g in groups]
+                jobs = [pool.submit(ask_local, url, PROMPT_NAMES.get(code, name), g, 0.2 + 0.2 * attempt) for g in groups]
                 try:
                     for count, job in enumerate(as_completed(jobs), 1):
                         saved.update(job.result())
@@ -256,6 +287,8 @@ def translate_local(url, languages, en_flat):
                 except BaseException:
                     pool.shutdown(cancel_futures=True)
                     raise
+            saved = drop_wrong_alphabet(saved)
+            write_json(WORK / f"{code}.json", saved)
             missing = [item for item in missing if item[0] not in saved]
         failed += len(missing)
         minutes = (time.time() - started) / 60
