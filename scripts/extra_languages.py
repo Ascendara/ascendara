@@ -10,11 +10,15 @@ Usage:
     python scripts/extra_languages.py translate --dry-run   # count strings, no API calls
     python scripts/extra_languages.py translate ko          # one language first
     python scripts/extra_languages.py translate             # every extra language
+    python scripts/extra_languages.py translate ko --local  # free, with a model on this PC
     python scripts/extra_languages.py publish --dry-run     # show what would be uploaded
     python scripts/extra_languages.py publish
 
 `translate` uses the Message Batches API (half price, usually done within an hour).
 It is safe to stop: the next run picks the same batch up again.
+`translate --local` uses a llama.cpp server instead of Claude. It saves after every
+group of strings, so it is safe to stop too. Start the server first, for example:
+    llama-server -m gemma-4-E4B.gguf --port 8099 -c 20480 -np 4 --jinja --reasoning-budget 0
 `publish` needs ASCENDARA_API_SSH=user@host:/path/to/api and SSH access. It uploads
 the files first and raises the language version last, which tells apps to update.
 """
@@ -29,6 +33,9 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.request
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import translate as base
@@ -36,6 +43,10 @@ import translate as base
 WORK = base.ROOT / ".cache" / "extra-languages"
 BATCH_FILE = WORK / "batch.json"
 MIN_COVERAGE = 0.98
+LOCAL_URL = "http://127.0.0.1:8099"
+LOCAL_BATCH = 20
+LOCAL_WORKERS = 4
+LOCAL_RETRIES = 3
 ENTRY = re.compile(r'^\s*"?([A-Za-z-]+)"?: \{ name: "([^"]+)"', re.M)
 
 
@@ -133,6 +144,9 @@ def translate(args, languages):
             print(f"Batch {pending['id']} is unfinished; the next run collects it first.")
         return 0
 
+    if args.local:
+        return translate_local(args.local.rstrip("/"), languages, en_flat)
+
     client = base.anthropic.Anthropic()
     if pending:
         print(f"Resuming batch {pending['id']}; run again afterwards for anything it did not cover.")
@@ -165,6 +179,90 @@ def translate(args, languages):
     if problems:
         print(f"{len(problems)} problem(s); run again to retry them.")
     return 1 if problems else 0
+
+
+def tidy(source, text):
+    """Undo small formatting slips local models make."""
+    text = re.sub(r"<\s*(/?)\s*([a-zA-Z][\w-]*)\s*>", r"<\1\2>", text)
+    text = re.sub(r"\{\{\s*([^{}]+?)\s*\}\}", r"{{\1}}", text)
+    if "%%" not in source:
+        text = re.sub(r"%{2,}", "%", text)
+    return base.match_spacing(source, text)
+
+
+def looks_right(source, text):
+    """Stricter than tokens_match: also catches lost links and runaway output."""
+    def extras(value):
+        return Counter(re.findall(r"https?://[^\s<>\"']+|\n", value))
+
+    return (
+        bool(text)
+        and base.tokens_match(source, text)
+        and extras(source) == extras(text)
+        and len(text) <= 4 * len(source) + 40
+    )
+
+
+def ask_local(url, language, items, temperature=0.2):
+    """Translate [[key, text], ...]; returns only the strings that pass the checks."""
+    params = base.request_params(language, items)
+    body = {
+        "messages": [{"role": "system", "content": params["system"]}, *params["messages"]],
+        "temperature": temperature,
+        "max_tokens": 3000,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "translations", "schema": base.SCHEMA},
+        },
+    }
+    request = urllib.request.Request(
+        f"{url}/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=600) as response:
+        reply = json.load(response)["choices"][0]["message"]["content"]
+    try:
+        entries = json.loads(reply)["translations"]
+    except (ValueError, KeyError):  # cut off part-way; the caller retries
+        return {}
+    good = {}
+    for entry in entries:
+        if 0 <= entry["id"] < len(items):
+            key, source = items[entry["id"]]
+            text = tidy(source, entry["text"])
+            if looks_right(source, text):
+                good[key] = [source, text]
+    return good
+
+
+def translate_local(url, languages, en_flat):
+    failed = 0
+    for code, name in languages.items():
+        started = time.time()
+        saved = current_entries(load_language(code), en_flat)
+        missing = [[k, text] for k, text in en_flat.items() if k not in saved]
+        for attempt in range(1 + LOCAL_RETRIES):
+            size = LOCAL_BATCH if attempt == 0 else 1
+            groups = [missing[i : i + size] for i in range(0, len(missing), size)]
+            with ThreadPoolExecutor(LOCAL_WORKERS) as pool:
+                jobs = [pool.submit(ask_local, url, name, g, 0.2 + 0.2 * attempt) for g in groups]
+                try:
+                    for count, job in enumerate(as_completed(jobs), 1):
+                        saved.update(job.result())
+                        if count % 5 == 0 or count == len(jobs):
+                            write_json(WORK / f"{code}.json", saved)
+                        if count % 50 == 0:
+                            print(f"  {time.strftime('%H:%M:%S')} {code} {len(saved)}/{len(en_flat)}", flush=True)
+                except BaseException:
+                    pool.shutdown(cancel_futures=True)
+                    raise
+            missing = [item for item in missing if item[0] not in saved]
+        failed += len(missing)
+        minutes = (time.time() - started) / 60
+        print(f"{code:6} {len(saved)}/{len(en_flat)} translated in {minutes:.0f} min", flush=True)
+        for key, _ in missing[:10]:
+            print(f"  - {key}: left in English", flush=True)
+    return 1 if failed else 0
 
 
 def ssh(host, command, **kwargs):
@@ -223,6 +321,8 @@ def main():
     parser.add_argument("action", choices=["translate", "publish"])
     parser.add_argument("languages", nargs="*", help="language codes (default: every extra language)")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--local", nargs="?", const=LOCAL_URL, metavar="URL",
+                        help=f"translate with a llama.cpp server (default {LOCAL_URL})")
     args = parser.parse_args()
     available = extra_languages()
     unknown = [c for c in args.languages if c not in available]

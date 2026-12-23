@@ -21,7 +21,8 @@ Built-in translated languages:
 Ascendara also supports about 90 extra languages. These are not included by
 default. When you select one in the app, Ascendara downloads the finished file
 from the Ascendara API. Maintainers create and publish those files with
-`scripts/extra_languages.py`. If a language has not been published yet, the app
+`scripts/extra_languages.py`, using Claude or a free model on their own PC
+(`--local`). If a language has not been published yet, the app
 falls back to translating it on your computer:
 https://ascendara.app/docs/binary-tool/language-translator
 

@@ -63,7 +63,7 @@ class ExtraLanguages(unittest.TestCase):
 
     def translate(self, client):
         with mock.patch.object(base.anthropic, "Anthropic", lambda: client), redirect_stdout(io.StringIO()):
-            return extra.translate(argparse.Namespace(dry_run=False), {"ko": "Korean"})
+            return extra.translate(argparse.Namespace(dry_run=False, local=None), {"ko": "Korean"})
 
     def test_language_list(self):
         languages = extra.extra_languages()
@@ -87,6 +87,28 @@ class ExtraLanguages(unittest.TestCase):
     def test_broken_placeholders_are_not_saved(self):
         self.assertEqual(self.translate(FakeClient(lambda text: text.replace("{{", "{"))), 1)
         self.assertFalse([k for k, (en, _) in extra.load_language("ko").items() if "{{" in en])
+
+    def test_local_repairs_retries_and_leaves_bad_strings_out(self):
+        strings = {"tag": "Hi <strong>{{name}}</strong>", "percent": "{{n}}% done", "flaky": "Go {{x}}", "bad": "Stop {{y}}"}
+        calls = []
+
+        def urlopen(request, timeout):
+            items = json.loads(json.loads(request.data)["messages"][1]["content"])
+            calls.append(len(items))
+            out = []
+            for item in items:
+                text = item["text"].replace("<strong>", "<strong >").replace("%", "%%")
+                if item["key"] == "bad" or (item["key"] == "flaky" and len(items) > 1):
+                    text = "lost it"
+                out.append({"id": item["id"], "text": text})
+            content = json.dumps({"translations": out})
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+
+        with mock.patch.object(extra.urllib.request, "urlopen", urlopen), redirect_stdout(io.StringIO()):
+            self.assertEqual(extra.translate_local("http://x", {"ko": "Korean"}, strings), 1)
+        saved = extra.load_language("ko")
+        self.assertEqual({k: v[1] for k, v in saved.items()}, {k: v for k, v in strings.items() if k != "bad"})
+        self.assertEqual(calls, [4, 1, 1, 1, 1])
 
     def test_publish_uploads_files_and_raises_version(self):
         self.translate(FakeClient())
