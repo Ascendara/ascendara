@@ -5171,11 +5171,13 @@
     "extraGameOptions": "Extra Game Options",
     "extraGameOptionsDescription": "Show additional options on the game screen, such as editing a game's entry data.",
     "extraLanguagesPanel": {
-      "additionalLangDownloadDesc": "Choose a language to download it. This only takes a few seconds.",
-      "additionalLanguagesList": "Additional Languages",
-      "availableLanguagesList": "Your Available Languages",
-      "searchLanguages": "Search languages...",
-      "title": "Ascendara Languages"
+      "searchLanguages": "Search languages..."
+    },
+    "languagePicker": {
+      "change": "Change",
+      "suggested": "Suggested",
+      "aiNote": "Most languages are translated by AI, so some wording may be off.",
+      "changeFailed": "Couldn't switch to {{language}}. Check your internet connection and try again."
     },
     "gameBackup": {
       "backupFormat": "Backup Format",
@@ -5631,7 +5633,6 @@
     "reinstallError": "Error reinstalling dependencies",
     "reinstallSuccess": "Dependencies reinstalled successfully",
     "selectDirectory": "Select Directory",
-    "selectMoreLanguages": "See entire list of languages",
     "showOldDownloadLinksDescription": "Use the Ascendara Timemachine to fetch old download links for games. Some game versions may not work or be available.",
     "sideScrollBar": "Side Scroll Bar",
     "sideScrollBarDescription": "Show a scroll bar on the side of the application window.",
@@ -6234,7 +6235,6 @@
     "requiredForModernGames": "Required for modern games",
     "runtimeComponents": "Runtime components",
     "sayHelloTo": "Say Hello to",
-    "seeEntireList": "See the entire list of 105 languages",
     "seeWhatsNew": "See What's New",
     "selectADirectory": "Select a directory...",
     "setup": {

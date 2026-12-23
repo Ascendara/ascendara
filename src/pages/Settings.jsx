@@ -81,10 +81,15 @@ import gameService from "@/services/games/gameService";
 import { useAppIcon } from "@/hooks/useAppIcon";
 import { isReplaySeason, replayYear } from "@/services/replay/replayService";
 import { useNavigate } from "react-router-dom";
+import { getLanguageInfo } from "@/lib/languages";
+import LanguagePicker from "@/components/LanguagePicker";
 import {
-  getAvailableLanguages,
-  handleLanguageChange,
-} from "@/services/app/languageService";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import GameInfoLanguageBadge from "@/components/GameInfoLanguageBadge";
 import {
   AlertDialog,
@@ -277,7 +282,8 @@ function Settings() {
   const [branchVersions, setBranchVersions] = useState(null);
   const [showAscendPromoDialog, setShowAscendPromoDialog] = useState(false);
   const { theme, setTheme } = useTheme();
-  const { language, changeLanguage, t } = useLanguage();
+  const { language, t } = useLanguage();
+  const currentLanguage = getLanguageInfo(language);
   const { settings, setSettings, setSettingsLocal } = useSettings();
   const navigate = useNavigate();
   const location = useLocation();
@@ -297,7 +303,7 @@ function Settings() {
   const [isDownloaderRunning, setIsDownloaderRunning] = useState(false);
   const [showTorrentWarning, setShowTorrentWarning] = useState(false);
   const [showNoLudusaviDialog, setShowNoLudusaviDialog] = useState(false);
-  const [availableLanguages, setAvailableLanguages] = useState([]);
+  const [showLanguagePicker, setShowLanguagePicker] = useState(false);
   const [isExperiment, setIsExperiment] = useState(false);
   const [isPublicTesting, setIsPublicTesting] = useState(false);
   const [isDev, setIsDev] = useState(false);
@@ -911,14 +917,6 @@ function Settings() {
     }
   };
 
-  useEffect(() => {
-    const loadLanguages = async () => {
-      const languages = await getAvailableLanguages();
-      setAvailableLanguages(languages);
-    };
-    loadLanguages();
-  }, []);
-
   // Settings are grouped into categories; each category's icon is used only
   // in the side list so it never doubles up with an icon inside the page
   const settingsCategories = [
@@ -1492,8 +1490,7 @@ function Settings() {
                     <div className="space-y-0.5">
                       <Label>
                         {t("settings.disableGameDownloadPages", {
-                          defaultValue:
-                            "Disable Home, Search, Downloads, and game pages",
+                          defaultValue: "Disable Home, Search, Downloads, and game pages",
                         })}
                       </Label>
                       <p className="text-sm text-muted-foreground">
@@ -1509,9 +1506,9 @@ function Settings() {
                       </p>
                     </div>
                     <Switch
-                      checked={
-                        Boolean(settings.disableGameDownloadPages || settings.compatMode)
-                      }
+                      checked={Boolean(
+                        settings.disableGameDownloadPages || settings.compatMode
+                      )}
                       disabled={Boolean(settings.compatMode)}
                       onCheckedChange={value =>
                         handleSettingChange("disableGameDownloadPages", value)
@@ -1767,42 +1764,41 @@ function Settings() {
                 id="language"
                 title={t("settings.languageSettings")}
                 description={t("settings.languageSettingsDescription")}
-                action={
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="gap-2 text-primary"
-                    onClick={() => navigate("/extralanguages")}
-                  >
-                    <Languages className="h-4 w-4" />
-                    {t("settings.selectMoreLanguages")}
-                  </Button>
-                }
               >
                 <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
-                    {availableLanguages.map(lang => (
-                      <button
-                        key={lang.id}
-                        type="button"
-                        onClick={() => {
-                          handleLanguageChange(lang.id);
-                          changeLanguage(lang.id);
-                        }}
-                        className={`flex items-center gap-3 rounded-lg border p-3 text-left transition-all hover:bg-accent/50 ${
-                          language === lang.id
-                            ? "border-primary bg-primary/5"
-                            : "border-border"
-                        }`}
-                      >
-                        <span className="text-xl leading-none">{lang.icon}</span>
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                          {lang.name}
-                        </span>
-                        <GameInfoLanguageBadge code={lang.id} />
-                      </button>
-                    ))}
+                  <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Languages className="h-5 w-5 shrink-0 text-primary" />
+                      <div className="min-w-0">
+                        <p className="truncate font-medium" lang={language}>
+                          {currentLanguage.nativeName}
+                        </p>
+                        {currentLanguage.name !== currentLanguage.nativeName && (
+                          <p className="truncate text-sm text-muted-foreground">
+                            {currentLanguage.name}
+                          </p>
+                        )}
+                      </div>
+                      <GameInfoLanguageBadge code={language} />
+                    </div>
+                    <Button variant="outline" onClick={() => setShowLanguagePicker(true)}>
+                      {t("settings.languagePicker.change")}
+                    </Button>
                   </div>
+                  <Dialog open={showLanguagePicker} onOpenChange={setShowLanguagePicker}>
+                    <DialogContent className="flex h-[80vh] max-h-[640px] max-w-2xl flex-col">
+                      <DialogHeader>
+                        <DialogTitle>{t("settings.languageSettings")}</DialogTitle>
+                        <DialogDescription>
+                          {t("settings.languageSettingsDescription")}
+                        </DialogDescription>
+                      </DialogHeader>
+                      <LanguagePicker
+                        className="flex-1"
+                        onSelected={() => setShowLanguagePicker(false)}
+                      />
+                    </DialogContent>
+                  </Dialog>
 
                   <p className="flex items-center gap-2 text-xs text-muted-foreground">
                     <Info className="h-3.5 w-3.5 shrink-0" />

@@ -151,13 +151,9 @@ const Navigation = memo(({ items }) => {
       }
       if (
         path === "/settings" &&
-        [
-          "/settings",
-          "/themes",
-          "/extralanguages",
-          "/sidecaranddependencies",
-          "/sources",
-        ].includes(activePath)
+        ["/settings", "/themes", "/sidecaranddependencies", "/sources"].includes(
+          activePath
+        )
       ) {
         return true;
       }
@@ -244,8 +240,7 @@ const Navigation = memo(({ items }) => {
       .map(path => itemsByPath.get(path))
       .filter(Boolean)
       .filter(
-        item =>
-          !settings.compatMode || ["/library", "/settings"].includes(item.path)
+        item => !settings.compatMode || ["/library", "/settings"].includes(item.path)
       )
       .map(item => ({
         ...item,
@@ -524,9 +519,7 @@ const Navigation = memo(({ items }) => {
                     className="relative flex shrink-0 items-center justify-center"
                     initial={{
                       ...DOCK_ITEM_HIDDEN,
-                      height: compact
-                        ? NAVIGATION_COMPACT_ITEM_HEIGHT_PX
-                        : itemHeight,
+                      height: compact ? NAVIGATION_COMPACT_ITEM_HEIGHT_PX : itemHeight,
                     }}
                     animate={
                       compact
@@ -537,9 +530,7 @@ const Navigation = memo(({ items }) => {
                     }
                     exit={{
                       ...DOCK_ITEM_HIDDEN,
-                      height: compact
-                        ? NAVIGATION_COMPACT_ITEM_HEIGHT_PX
-                        : itemHeight,
+                      height: compact ? NAVIGATION_COMPACT_ITEM_HEIGHT_PX : itemHeight,
                     }}
                     transition={DOCK_ITEM_TRANSITION}
                   >

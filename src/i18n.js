@@ -14,22 +14,9 @@ import de from "./translations/de.json";
 import fr from "./translations/fr.json";
 import realDebridResources from "./i18n/realDebridResources";
 import featureCenterResources from "./i18n/featureCenterResources";
+import { baseLanguages } from "./lib/languages";
 
-// Base languages that come with the app
-export const baseLanguages = {
-  en: { name: "English", nativeName: "English" },
-  ar: { name: "Arabic", nativeName: "العربية" },
-  bn: { name: "Bengali", nativeName: "বাংলা" },
-  es: { name: "Spanish", nativeName: "Español" },
-  hi: { name: "Hindi", nativeName: "हिन्दी" },
-  ja: { name: "Japanese", nativeName: "日本語" },
-  pt: { name: "Portuguese", nativeName: "Português" },
-  ru: { name: "Russian", nativeName: "Русский" },
-  "zh-CN": { name: "Chinese (Simplified)", nativeName: "简体中文" },
-  it: { name: "Italian", nativeName: "Italiano" },
-  de: { name: "German", nativeName: "Deutsch" },
-  fr: { name: "French", nativeName: "Français" },
-};
+export { baseLanguages };
 
 // All available languages, including downloaded ones
 export const languages = { ...baseLanguages };
@@ -90,7 +77,13 @@ i18n.use(initReactI18next).init({
   },
 });
 
-i18n.addResourceBundle("en", "translation", { realDebrid: realDebridResources }, true, true);
+i18n.addResourceBundle(
+  "en",
+  "translation",
+  { realDebrid: realDebridResources },
+  true,
+  true
+);
 
 // Feature Center copy lives in its own bundle to keep the base translation files smaller.
 for (const [language, resources] of Object.entries(featureCenterResources)) {

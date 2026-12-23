@@ -63,9 +63,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { useLanguage } from "@/context/LanguageContext";
-import { languages } from "@/i18n";
 import { useTheme } from "@/context/ThemeContext";
 import { useSettings } from "@/context/SettingsContext";
 import {
@@ -75,7 +74,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
 import { validateInput } from "@/services/ascend/profanityFilterService";
-import GameInfoLanguageBadge from "@/components/GameInfoLanguageBadge";
+import LanguagePicker from "@/components/LanguagePicker";
 import ImportGamesDialog from "@/components/ImportGamesDialog";
 import ImportFromLaunchersDialog from "@/components/ImportFromLaunchersDialog";
 import StoreAccountsDialog from "@/components/StoreAccountsDialog";
@@ -167,32 +166,6 @@ const stepItemVariants = {
   hidden: { opacity: 0, y: 10 },
   visible: { opacity: 1, y: 0, transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] } },
 };
-
-const SUPPORTED_LANGUAGES = Object.entries(languages).map(
-  ([id, { name, nativeName }]) => ({
-    id,
-    name: nativeName,
-    icon: getLanguageFlag(id),
-  })
-);
-
-function getLanguageFlag(langId) {
-  const flagMap = {
-    en: "🇺🇸",
-    es: "🇪🇸",
-    "zh-CN": "🇨🇳",
-    ar: "🇸🇦",
-    hi: "🇮🇳",
-    bn: "🇧🇩",
-    pt: "🇵🇹",
-    ru: "🇷🇺",
-    ja: "🇯🇵",
-    it: "🇮🇹",
-    de: "🇩🇪",
-    fr: "🇫🇷",
-  };
-  return flagMap[langId] || "🌐";
-}
 
 const themes = [
   // Light themes
@@ -487,7 +460,6 @@ const Welcome = ({ welcomeData, onComplete }) => {
   const [isDownloadingUmuProton, setIsDownloadingUmuProton] = useState(false);
   const { t } = useTranslation();
   const { language, changeLanguage } = useLanguage();
-  const navigate = useNavigate();
   const location = useLocation();
   const { setTheme } = useTheme();
   const { settings: appSettings, updateSetting } = useSettings();
@@ -981,9 +953,8 @@ const Welcome = ({ welcomeData, onComplete }) => {
 
   const handleLanguageSelect = useCallback(
     async value => {
+      await changeLanguage(value);
       try {
-        changeLanguage(value);
-
         // Get current settings first
         const currentSettings = await window.electron.getSettings();
         const updatedSettings = {
@@ -1573,8 +1544,8 @@ const Welcome = ({ welcomeData, onComplete }) => {
                   animate="visible"
                   exit="exit"
                 >
-                  <motion.div className="mb-12 text-center" variants={itemVariants}>
-                    <h1 className="mb-4 grid min-h-[1.5em] items-center text-4xl font-bold text-foreground/80">
+                  <motion.div className="mb-6 text-center" variants={itemVariants}>
+                    <h1 className="grid min-h-[1.5em] items-center text-4xl font-bold text-foreground/80">
                       <span
                         ref={languagePromptRef}
                         className="col-start-1 row-start-1 block leading-normal"
@@ -1587,26 +1558,13 @@ const Welcome = ({ welcomeData, onComplete }) => {
                   </motion.div>
 
                   <motion.div
-                    className="mb-12 grid w-full max-w-5xl grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3"
+                    className="mb-8 w-full max-w-3xl rounded-2xl border border-border bg-card/40 p-4"
                     variants={itemVariants}
                   >
-                    {SUPPORTED_LANGUAGES.map(lang => (
-                      <motion.button
-                        key={lang.id}
-                        onClick={() => handleLanguageSelect(lang.id)}
-                        className={`flex items-center space-x-4 rounded-2xl p-6 transition-all duration-300 ${
-                          language === lang.id
-                            ? "scale-105 border-2 border-primary bg-gradient-to-br from-primary/15 via-primary/10 to-transparent shadow-lg shadow-primary/10"
-                            : "hover:scale-102 border border-primary/10 bg-card/40 hover:border-primary/30 hover:bg-card/60"
-                        }`}
-                        whileHover={{ scale: language === lang.id ? 1.05 : 1.02 }}
-                        whileTap={{ scale: 0.98 }}
-                      >
-                        <div className="text-3xl">{lang.icon}</div>
-                        <span className="text-xl font-medium">{lang.name}</span>
-                        <GameInfoLanguageBadge code={lang.id} className="!ml-auto" />
-                      </motion.button>
-                    ))}
+                    <LanguagePicker
+                      onSelect={handleLanguageSelect}
+                      listClassName="h-[45vh] flex-none"
+                    />
                   </motion.div>
 
                   <motion.div className="flex justify-center" variants={itemVariants}>
@@ -1624,14 +1582,7 @@ const Welcome = ({ welcomeData, onComplete }) => {
                     className="mt-6 text-sm text-muted-foreground"
                     variants={itemVariants}
                   >
-                    {t("welcome.youCanChangeThisLater")}&nbsp;
-                    <a
-                      className="cursor-pointer hover:underline"
-                      onClick={() => navigate("/extralanguages")}
-                    >
-                      {t("welcome.seeEntireList")}
-                      <ArrowRight className="ml-1 inline-block h-3 w-3" />
-                    </a>
+                    {t("welcome.youCanChangeThisLater")}
                   </motion.p>
                 </motion.div>
               )}

@@ -17,7 +17,8 @@ import {
 import { useSettings } from "@/context/SettingsContext";
 import { useAuth } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { baseLanguages, getAvailableLanguages } from "@/services/app/languageService";
+import { languageCatalog, suggestedLanguages } from "@/lib/languages";
+import { toast } from "sonner";
 import { SurfaceButton, useSurface } from "./Surface";
 import { BigPictureShell } from "./BigPictureShell";
 
@@ -165,19 +166,36 @@ export function PreferencesSurface({
   profile = false,
 }) {
   const { settings, updateSetting } = useSettings();
-  const { language, changeLanguage } = useLanguage();
+  const { language, changeLanguage, t } = useLanguage();
   const { user, userData, isAuthenticated, loading } = useAuth();
   const [category, setCategory] = useState("General");
-  const [languages, setLanguages] = useState(() =>
-    Object.entries(baseLanguages).map(([id, info]) => ({ id, ...info }))
-  );
+  // Suggested languages first; kept from opening so rows stay put under the focus
+  const [languages] = useState(() => [
+    ...new Set([
+      ...suggestedLanguages(language, navigator.languages),
+      ...languageCatalog,
+    ]),
+  ]);
+  const [pendingLanguage, setPendingLanguage] = useState(null);
+  const chooseLanguage = async id => {
+    if (pendingLanguage || id === language) return;
+    setPendingLanguage(id);
+    try {
+      await changeLanguage(id);
+    } catch {
+      toast.error(
+        t("settings.languagePicker.changeFailed", {
+          language: languages.find(lang => lang.id === id).nativeName,
+        })
+      );
+    } finally {
+      setPendingLanguage(null);
+    }
+  };
   // Unknown until asked: portable and some Linux builds can not update themselves
   const [canAutoUpdate, setCanAutoUpdate] = useState(null);
   useEffect(() => {
     let cancelled = false;
-    getAvailableLanguages()
-      .then(list => !cancelled && setLanguages(list))
-      .catch(() => {});
     Promise.resolve(window.electron?.getAutomaticUpdateCapability?.())
       .then(capability => !cancelled && setCanAutoUpdate(capability || null))
       .catch(() => !cancelled && setCanAutoUpdate({ supported: false }));
@@ -190,8 +208,12 @@ export function PreferencesSurface({
     category === "Language"
       ? languages.map(lang => [
           `lang-${lang.id}`,
-          lang.name,
-          lang.nativeName !== lang.name ? lang.nativeName : "",
+          lang.nativeName,
+          pendingLanguage === lang.id
+            ? t("common.loading")
+            : lang.nativeName !== lang.name
+              ? lang.name
+              : "",
         ])
       : selected.options;
   // Options start on the selected category's row, so Right always lands on the first
@@ -232,7 +254,7 @@ export function PreferencesSurface({
     locked(key)
       ? undefined
       : isLanguage(key)
-        ? changeLanguage(key.slice(5)).catch(() => {})
+        ? chooseLanguage(key.slice(5))
         : key === "bigPictureHomeStyle"
           ? updateSetting(key, settings[key] === "classic" ? "ascendara" : "classic")
           : key === "bigPictureSoundsVolume"

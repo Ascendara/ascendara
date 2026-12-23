@@ -199,7 +199,6 @@ function lazyPage(load) {
 const pageLoaders = {
   download: () => import("./pages/Download"),
   downloads: () => import("./pages/Downloads"),
-  extraLanguages: () => import("./pages/ExtraLanguages"),
   workshopDownloader: () => import("./pages/WorkshopDownloader"),
   sidecarAndDependencies: () => import("./pages/SidecarAndDependencies"),
   debridDownloads: () => import("./pages/DebridDownloads"),
@@ -217,7 +216,6 @@ const pageLoaders = {
 
 const DownloadPage = lazyPage(pageLoaders.download);
 const Downloads = lazyPage(pageLoaders.downloads);
-const ExtraLanguages = lazyPage(pageLoaders.extraLanguages);
 const WorkshopDownloader = lazyPage(pageLoaders.workshopDownloader);
 const SidecarAndDependencies = lazyPage(pageLoaders.sidecarAndDependencies);
 const DebridDownloads = lazyPage(pageLoaders.debridDownloads);
@@ -2037,7 +2035,6 @@ const AppRoutes = () => {
       "/retro",
       "/settings",
       "/themes",
-      "/extralanguages",
       "/sidecaranddependencies",
       "/sources",
     ]);
@@ -2285,7 +2282,6 @@ const AppRoutes = () => {
             transition={{ duration: 0.2, ease: "easeOut" }}
           >
             <Routes>
-              <Route path="/extralanguages" element={<ExtraLanguages />} />
               <Route
                 path="*"
                 element={
@@ -2341,7 +2337,6 @@ const AppRoutes = () => {
                 />
               }
             />
-            <Route path="extralanguages" element={<ExtraLanguages />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

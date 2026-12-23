@@ -1,7 +1,6 @@
 import i18n from "i18next";
 import { addLanguage } from "@/i18n";
-import { extraLanguages } from "@/lib/extraLanguages";
-import { toast } from "sonner";
+import { baseLanguages, getLanguageInfo } from "@/lib/languages";
 
 const { electron } = window;
 const progressListeners = new Set();
@@ -30,7 +29,7 @@ async function loadLanguage(code) {
     throw new Error("The language file is missing or invalid");
   }
   i18n.addResourceBundle(code, "translation", translation, true, true);
-  const info = extraLanguages[code] || { name: code, nativeName: code };
+  const info = getLanguageInfo(code);
   addLanguage(code, info.name, info.nativeName);
   notifyLanguageListChange();
   return translation;
@@ -99,11 +98,7 @@ export const downloadLanguage = languageCode => {
         if (!success) throw new Error("Failed to start translation");
       }
       const translation = await loadLanguage(languageCode);
-      if (!cached) toast.success(i18n.t("Language downloaded successfully"));
       return translation;
-    } catch (error) {
-      if (!error.message.toLowerCase().includes("cancelled")) toast.error(error.message);
-      throw error;
     } finally {
       if (pendingDownload === request) pendingDownload = null;
       if (currentTranslation?.languageCode === languageCode) publishProgress(null);
@@ -113,7 +108,7 @@ export const downloadLanguage = languageCode => {
 };
 
 export const cancelTranslation = async () => {
-  if (await electron.cancelTranslation()) toast.info(i18n.t("Translation cancelled"));
+  await electron.cancelTranslation();
   // Keep the controls locked until the process actually exits.
 };
 
@@ -128,33 +123,6 @@ export const changeLanguage = async code => {
   await i18n.changeLanguage(code);
 };
 
-export const handleLanguageChange = async languageValue => {
-  const code = String(languageValue);
-  try {
-    await changeLanguage(code);
-    const success = await electron.updateSetting("language", code);
-    if (!success) throw new Error("Failed to save language setting");
-  } catch (error) {
-    toast.error(error.message);
-    throw error;
-  }
-};
-
-const baseLanguages = {
-  en: { name: "English", nativeName: "English", icon: "🇺🇸" },
-  es: { name: "Español", nativeName: "Español", icon: "🇪🇸" },
-  fr: { name: "Français", nativeName: "Français", icon: "🇫🇷" },
-  it: { name: "Italiano", nativeName: "Italiano", icon: "🇮🇹" },
-  de: { name: "Deutsch", nativeName: "Deutsch", icon: "🇩🇪" },
-  pt: { name: "Português", nativeName: "Português", icon: "🇵🇹" },
-  ru: { name: "Русский", nativeName: "Русский", icon: "🇷🇺" },
-  "zh-CN": { name: "中文", nativeName: "中文", icon: "🇨🇳" },
-  ar: { name: "العربية", nativeName: "العربية", icon: "🇸🇦" },
-  hi: { name: "हिन्दी", nativeName: "हिन्दी", icon: "🇮🇳" },
-  bn: { name: "বাংলা", nativeName: "বাংলা", icon: "🇧🇩" },
-  ja: { name: "日本語", nativeName: "日本語", icon: "🇯🇵" },
-};
-
 export const getDownloadedLanguages = async () => {
   try {
     return await electron.getDownloadedLanguages();
@@ -164,18 +132,10 @@ export const getDownloadedLanguages = async () => {
   }
 };
 
+/** Languages that work offline: the bundled ones and those already downloaded. */
 export const getAvailableLanguages = async () => {
-  const base = Object.entries(baseLanguages).map(([id, info]) => ({ id, ...info }));
   const downloaded = await getDownloadedLanguages();
-  const extra = downloaded
-    .filter(id => !baseLanguages[id])
-    .map(id => ({
-      id,
-      ...(extraLanguages[id] || { name: id.toUpperCase(), nativeName: id.toUpperCase() }),
-      icon: "🌐",
-      downloaded: true,
-    }));
-  return [...base, ...extra];
+  return [...new Set([...Object.keys(baseLanguages), ...downloaded])].map(
+    getLanguageInfo
+  );
 };
-
-export { baseLanguages };
