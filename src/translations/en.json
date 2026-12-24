@@ -5054,11 +5054,12 @@
       },
       "location": "Location",
       "notAvailable": "Not available",
+      "official": "Ascendara index",
       "onlinePlay": "Online Play",
       "open": "Index information",
       "openFolder": "Open Folder",
       "version": "v{{version}}",
-      "withDlc": "Include DLC"
+      "withDlc": "With DLC"
     },
     "indexedInformation": "Indexed Information",
     "indexedInformationDescription": "Ascendara uses a custom developed database to store game links and information. Indexed information is refreshed every couple days or if a request is made. No game files are ever stored on Ascendara servers.",

@@ -13,17 +13,15 @@ import {
   Puzzle,
   RefreshCw,
   Tags,
-  X,
 } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { useLanguage } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
 
@@ -52,6 +50,15 @@ function parseIndexDate(lastRefreshTime, getDate) {
   return isNaN(parsed) ? null : parsed;
 }
 
+// Ascendara's own index names itself after the job that built it
+function sourceLabel(metadata, t) {
+  const name = metadata.sourceName || metadata.source;
+  return /^local(_|$)/i.test(name || "") ? t("search.indexInfo.official") : name;
+}
+
+const capitalize = (text, language) =>
+  text.charAt(0).toLocaleUpperCase(language || "en") + text.slice(1);
+
 function formatRelative(date, language) {
   const diff = date.getTime() - Date.now();
   const abs = Math.abs(diff);
@@ -65,15 +72,15 @@ function formatRelative(date, language) {
 
 function StatTile({ icon: Icon, label, value }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-border/60 bg-muted/30 px-3 py-2.5">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+    <div className="flex items-center gap-3 rounded-xl bg-card p-3">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
         <Icon className="h-4 w-4" />
       </div>
       <div className="min-w-0">
-        <p className="text-lg font-semibold tabular-nums leading-tight text-foreground">
+        <p className="mb-0 text-lg font-semibold tabular-nums leading-tight text-foreground">
           {value}
         </p>
-        <p className="truncate text-xs text-muted-foreground">{label}</p>
+        <p className="mb-0 truncate text-xs text-muted-foreground">{label}</p>
       </div>
     </div>
   );
@@ -81,14 +88,10 @@ function StatTile({ icon: Icon, label, value }) {
 
 function DetailRow({ icon: Icon, label, children }) {
   return (
-    <div className="flex items-start gap-3 py-2.5">
-      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          {label}
-        </p>
-        <div className="mt-0.5 text-sm text-foreground">{children}</div>
-      </div>
+    <div className="flex items-start gap-3 py-3">
+      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+      <dt className="w-24 shrink-0 text-sm text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 flex-1 text-sm text-foreground">{children}</dd>
     </div>
   );
 }
@@ -174,60 +177,55 @@ export default function IndexInfoDialog({
 
   const gameCount = Number(metadata.games) || 0;
   const isEmpty = isLocal && gameCount === 0;
-  const sourceName = metadata.sourceName || metadata.source;
+  const sourceName = sourceLabel(metadata, t);
   const fmt = n => Number(n || 0).toLocaleString(language);
 
   return (
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger asChild>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
         <button
           type="button"
           aria-label={t("search.indexInfo.open")}
-          className="rounded-full text-muted-foreground transition-colors hover:text-foreground"
+          className="rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           <InfoIcon className="h-4 w-4" />
         </button>
-      </AlertDialogTrigger>
-      <AlertDialogContent className="max-w-md gap-0 border-border p-0">
-        <AlertDialogCancel className="absolute right-3 top-3 z-10 mt-0 h-8 w-8 border-none bg-transparent p-0 text-muted-foreground hover:bg-muted hover:text-foreground sm:mt-0">
-          <X className="h-4 w-4" />
-        </AlertDialogCancel>
-
-        {/* Header */}
-        <div className="border-b border-border/60 bg-gradient-to-br from-primary/10 via-transparent to-transparent px-6 pb-5 pt-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+      </DialogTrigger>
+      <DialogContent
+        // Focus on the dialog, so the close button doesn't open with a ring
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          event.currentTarget.focus();
+        }}
+        className="flex max-h-[85vh] max-w-md flex-col gap-0 overflow-hidden p-0 focus:outline-none"
+      >
+        <div className="px-6 pt-6">
+          <div className="flex items-center gap-3 pr-8">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
               {isLocal ? <Database className="h-5 w-5" /> : <Globe className="h-5 w-5" />}
             </div>
-            <div className="min-w-0 pr-8">
-              <AlertDialogTitle className="text-xl font-bold text-foreground">
+            <div className="min-w-0 space-y-1.5">
+              <DialogTitle className="text-xl font-bold leading-tight text-foreground">
                 {isLocal
                   ? t("search.localIndexedInformation")
                   : t("search.indexedInformation")}
-              </AlertDialogTitle>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
-                {sourceName && (
-                  <span className="rounded-md border border-border/60 bg-background/60 px-1.5 py-0.5 font-medium text-foreground">
-                    {sourceName}
-                  </span>
-                )}
-                {isLocal && (
+              </DialogTitle>
+              {isLocal && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
+                    FRESHNESS_STYLES[freshness]
+                  )}
+                >
                   <span
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 font-medium",
-                      FRESHNESS_STYLES[freshness]
-                    )}
-                  >
-                    <span
-                      className={cn("h-1.5 w-1.5 rounded-full", FRESHNESS_DOT[freshness])}
-                    />
-                    {t(`search.indexInfo.freshness.${freshness}`)}
-                  </span>
-                )}
-              </div>
+                    className={cn("h-1.5 w-1.5 rounded-full", FRESHNESS_DOT[freshness])}
+                  />
+                  {t(`search.indexInfo.freshness.${freshness}`)}
+                </span>
+              )}
             </div>
           </div>
-          <AlertDialogDescription className="mt-4 text-sm leading-relaxed text-muted-foreground">
+          <DialogDescription className="mt-4 text-sm leading-relaxed text-muted-foreground">
             {isLocal ? (
               t("search.localIndexedDescription")
             ) : (
@@ -243,10 +241,10 @@ export default function IndexInfoDialog({
                 </button>
               </>
             )}
-          </AlertDialogDescription>
+          </DialogDescription>
         </div>
 
-        <div className="space-y-4 px-6 py-5">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-5">
           {!isLocal && (
             <div className="flex items-start gap-2 rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-sm text-yellow-600 dark:text-yellow-400">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -303,7 +301,7 @@ export default function IndexInfoDialog({
           )}
 
           {/* Details */}
-          <div className="divide-y divide-border/60 rounded-lg border border-border/60 px-3">
+          <dl className="divide-y divide-border/40 rounded-xl bg-card px-4">
             <DetailRow
               icon={Clock}
               label={
@@ -313,9 +311,9 @@ export default function IndexInfoDialog({
               {indexDate ? (
                 <>
                   <span className="font-medium">
-                    {formatRelative(indexDate, language)}
+                    {capitalize(formatRelative(indexDate, language), language)}
                   </span>
-                  <span className="ml-1.5 text-xs text-muted-foreground">
+                  <span className="block text-xs text-muted-foreground">
                     {indexDate.toLocaleString(language, {
                       dateStyle: "medium",
                       timeStyle: "short",
@@ -343,11 +341,11 @@ export default function IndexInfoDialog({
               <DetailRow icon={FileJson} label={t("search.indexInfo.location")}>
                 <button
                   type="button"
-                  title={metadata.localIndexPath}
+                  title={`${t("search.indexInfo.openFolder")}: ${metadata.localIndexPath}`}
                   onClick={() =>
                     window.electron?.openFolderPath?.(metadata.localIndexPath)
                   }
-                  className="group flex w-full min-w-0 items-center gap-1.5 text-left"
+                  className="group flex w-full min-w-0 items-center gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   <span className="truncate font-mono text-xs text-muted-foreground group-hover:text-primary">
                     {metadata.localIndexPath}
@@ -356,23 +354,13 @@ export default function IndexInfoDialog({
                 </button>
               </DetailRow>
             )}
-          </div>
+          </dl>
         </div>
 
         {/* Actions */}
-        <div className="flex gap-2 border-t border-border/60 bg-muted/20 px-6 py-4">
-          {isLocal && metadata.localIndexPath && (
-            <Button
-              variant="outline"
-              className="flex-1 gap-2"
-              onClick={() => window.electron?.openFolderPath?.(metadata.localIndexPath)}
-            >
-              <FolderOpen className="h-4 w-4" />
-              {t("search.indexInfo.openFolder")}
-            </Button>
-          )}
+        <div className="px-6 pb-6">
           <Button
-            className="flex-1 gap-2 text-secondary"
+            className="w-full gap-2 text-secondary"
             onClick={() => {
               setOpen(false);
               onOpenSettings();
@@ -382,7 +370,7 @@ export default function IndexInfoDialog({
             {isLocal ? t("search.refreshLocalIndex") : t("search.switchToLocalIndex")}
           </Button>
         </div>
-      </AlertDialogContent>
-    </AlertDialog>
+      </DialogContent>
+    </Dialog>
   );
 }
