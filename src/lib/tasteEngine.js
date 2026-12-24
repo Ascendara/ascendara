@@ -425,6 +425,48 @@ function diversify(ranked) {
   return [...result, ...ranked.slice(DIVERSIFY_DEPTH)];
 }
 
+// What compare() found per profile. Moods and the adventure setting only weigh these
+// differently, so changing one doesn't compare every game with every other again.
+const comparisons = new WeakMap();
+
+// How a game relates to the profile, or to the anchor when there is one
+function compare(model, profile, entry, anchor) {
+  let match;
+  const seeds = [];
+  if (anchor) {
+    match = similarity(model, anchor, entry);
+  } else {
+    let nearest = 0;
+    for (const seed of profile.seeds) {
+      if (seed.key === entry.key) continue;
+      const score = similarity(model, seed, entry);
+      const weighted = score * (0.65 + 0.35 * (seed.strength / profile.maxStrength));
+      if (weighted > nearest) nearest = weighted;
+      if (seeds.length < 2 || weighted > seeds[1].weighted) {
+        seeds.push({ seed, score, weighted });
+        seeds.sort((a, b) => b.weighted - a.weighted);
+        seeds.length = Math.min(2, seeds.length);
+      }
+    }
+    const overall = dot(profile.vector, entry.vector);
+    match = profile.seeds.length ? 0.5 * overall + 0.5 * nearest : overall;
+  }
+
+  let known = 0;
+  let mass = 0;
+  for (const [genre, weight] of entry.vector) {
+    mass += weight;
+    const level = profile.levels.get(genre) || 0;
+    known += weight * Math.min(1, level / 0.35);
+  }
+  const novelty = profile.empty ? 0 : 1 - known / (mass || 1);
+
+  let penalty = 0;
+  for (const item of profile.dislikes)
+    penalty = Math.max(penalty, similarity(model, item, entry) - 0.5);
+  return { match, seeds, novelty, penalty };
+}
+
 /**
  * Rank the catalog for a profile.
  * @param {object} options
@@ -462,6 +504,9 @@ export function recommend(model, profile, options = {}) {
   const wantsVr =
     wanted.has(VR) || profile.levels.has(VR) || Boolean(anchor?.genres.includes(VR));
 
+  if (!comparisons.has(profile)) comparisons.set(profile, new Map());
+  const known = comparisons.get(profile);
+
   const ranked = [];
   for (const entry of model.entries) {
     if (!entry.genres.length) continue;
@@ -475,36 +520,12 @@ export function recommend(model, profile, options = {}) {
     // Needs a headset, so only for people who show signs of owning one
     if (!wantsVr && entry.genres.includes(VR)) continue;
 
-    let match;
-    const seeds = [];
-    if (anchor) {
-      match = similarity(model, anchor, entry);
-      if (match < 0.3) continue;
-    } else {
-      let nearest = 0;
-      for (const seed of profile.seeds) {
-        if (seed.key === entry.key) continue;
-        const score = similarity(model, seed, entry);
-        const weighted = score * (0.65 + 0.35 * (seed.strength / profile.maxStrength));
-        if (weighted > nearest) nearest = weighted;
-        if (seeds.length < 2 || weighted > seeds[1].weighted) {
-          seeds.push({ seed, score, weighted });
-          seeds.sort((a, b) => b.weighted - a.weighted);
-          seeds.length = Math.min(2, seeds.length);
-        }
-      }
-      const overall = dot(profile.vector, entry.vector);
-      match = profile.seeds.length ? 0.5 * overall + 0.5 * nearest : overall;
-    }
-
-    let known = 0;
-    let mass = 0;
-    for (const [genre, weight] of entry.vector) {
-      mass += weight;
-      const level = profile.levels.get(genre) || 0;
-      known += weight * Math.min(1, level / 0.35);
-    }
-    const novelty = profile.empty ? 0 : 1 - known / (mass || 1);
+    const facts = anchor
+      ? compare(model, profile, entry, anchor)
+      : (known.get(entry) ?? compare(model, profile, entry, null));
+    if (!anchor) known.set(entry, facts);
+    const { match, seeds, novelty, penalty } = facts;
+    if (anchor && match < 0.3) continue;
 
     // A wildcard is one step away: something familiar next to something new
     const adjacent =
@@ -512,9 +533,6 @@ export function recommend(model, profile, options = {}) {
       0.4 * (1 - Math.min(1, Math.abs(match - 0.45) / 0.45));
     let score = (1 - adventure) * match + adventure * adjacent;
 
-    let penalty = 0;
-    for (const item of profile.dislikes)
-      penalty = Math.max(penalty, similarity(model, item, entry) - 0.5);
     score -= penalty * 0.7;
     score += (mood === "gems" ? 0 : 0.15) * entry.popularity;
     score += dailyNoise(entry.key, day) * (0.04 + 0.08 * adventure);

@@ -16,8 +16,9 @@ import { cn } from "@/lib/utils";
 // Stiff enough to stay under the pointer, loose enough to settle with a bounce
 const FOLLOW = { stiffness: 650, damping: 32, mass: 0.7 };
 const POP = { type: "spring", stiffness: 500, damping: 22 };
-// The games re-rank when the handle rests, not at every pixel on the way
-const REST_DELAY = 160;
+// Re-ranking the games is heavy enough to drop frames, so it waits until the
+// handle is let go and has settled
+const SETTLE_DELAY = 350;
 const KEY_STEPS = {
   ArrowRight: 5,
   ArrowUp: 5,
@@ -40,6 +41,8 @@ export default function AdventureSlider({ value, onChange }) {
   const [percent, setPercent] = useState(saved);
   const [held, setHeld] = useState(false);
   const timer = useRef(null);
+  const latest = useRef(null);
+  latest.current = { percent, saved, onChange };
 
   const position = useSpring(saved, FOLLOW);
   const speed = useVelocity(position);
@@ -56,14 +59,16 @@ export default function AdventureSlider({ value, onChange }) {
   }, [animate, percent, position]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const save = next => {
+  const saveSoon = () => {
     clearTimeout(timer.current);
-    if (next !== saved) onChange(next / 100);
+    timer.current = setTimeout(() => {
+      const now = latest.current;
+      if (now.percent !== now.saved) now.onChange(now.percent / 100);
+    }, SETTLE_DELAY);
   };
-  const move = next => {
-    setPercent(next);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => save(next), REST_DELAY);
+  const letGo = () => {
+    setHeld(false);
+    saveSoon();
   };
 
   const title = t("search.forYou.adventure.title");
@@ -98,17 +103,21 @@ export default function AdventureSlider({ value, onChange }) {
         max={100}
         step={1}
         value={[percent]}
-        onValueChange={([next]) => move(next)}
-        onValueCommit={([next]) => save(next)}
-        onPointerDown={() => setHeld(true)}
-        onPointerUp={() => setHeld(false)}
-        onLostPointerCapture={() => setHeld(false)}
+        onValueChange={([next]) => setPercent(next)}
+        onValueCommit={saveSoon}
+        onPointerDown={() => {
+          clearTimeout(timer.current);
+          setHeld(true);
+        }}
+        onPointerUp={letGo}
+        onLostPointerCapture={letGo}
         onKeyDown={event => {
           const step = KEY_STEPS[event.key];
           if (!step) return;
           // Single percents are for dragging; keys take useful steps
           event.preventDefault();
-          move(clamp(percent + step));
+          setPercent(current => clamp(current + step));
+          saveSoon();
         }}
         className={cn(
           "group relative flex h-7 w-full touch-none select-none items-center",
