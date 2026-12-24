@@ -4138,6 +4138,14 @@
     },
     "promptContent": "Ascendara will point out everything on this page so you know where things are. It only takes a minute, and you won't be asked again.",
     "search": {
+      "forYou": {
+        "content": "Games picked from what you install, save and play. Choose a mood or genre, or decide how adventurous the picks should be.",
+        "title": "For You"
+      },
+      "views": {
+        "content": "Switch between games picked for you and the whole catalog.",
+        "title": "Two ways to find a game"
+      },
       "filters": {
         "content": "Narrow down the results: sort by popularity, name or recent updates, show only games with DLC or online play, set a maximum size and pick categories.",
         "title": "Filters"
@@ -4837,6 +4845,164 @@
     }
   },
   "search": {
+    "clearFilters": "Clear filters",
+    "clearSearch": "Clear search",
+    "forYou": {
+      "adventure": {
+        "mixed": "A bit of both",
+        "safe": "Close to what you play",
+        "title": "How adventurous?",
+        "wild": "Outside your bubble"
+      },
+      "basedOn_one": "Based on {{count}} game you have or like. You lean toward {{genres}}.",
+      "basedOn_other": "Based on {{count}} games you have or like. You lean toward {{genres}}.",
+      "basedOnGenres": "Based on the genres you picked: {{genres}}.",
+      "genre": {
+        "avoided": "never show",
+        "hint": "Click a genre once to see more of it, twice to never see it.",
+        "liked": "show more",
+        "none": "no preference"
+      },
+      "heading": "What to play next",
+      "hide": "Hide this game",
+      "kind": {
+        "favorite": "Favorite",
+        "installed": "Installed",
+        "liked": "More like this",
+        "owned": "In your library",
+        "played": "Played",
+        "saved": "Saved"
+      },
+      "moods": {
+        "chill": {
+          "hint": "Relaxed games without combat, horror or survival genres",
+          "label": "Chill"
+        },
+        "fresh": {
+          "hint": "Updated in the last 30 days",
+          "label": "Just updated"
+        },
+        "gems": {
+          "hint": "Good matches from the less popular half of the catalog",
+          "label": "Hidden gems"
+        },
+        "intense": {
+          "hint": "Action with shooting, racing, horror or survival",
+          "label": "Intense"
+        },
+        "quick": {
+          "hint": "Small downloads (2 GB or less) without long-haul genres",
+          "label": "Quick session"
+        },
+        "story": {
+          "hint": "Adventures and role-playing games",
+          "label": "Story and RPG"
+        },
+        "together": {
+          "hint": "Games with online or multiplayer support",
+          "label": "Play together"
+        }
+      },
+      "moreLikeThis": "More like this",
+      "notForMe": "Not for me",
+      "nothing": "No games match these filters",
+      "nothingHint": "Try removing a filter, or pick a different mood.",
+      "setup": {
+        "description": "There isn't enough in your library to go on yet. Pick a few genres or games you like. This list sharpens as you install, save and play.",
+        "done": "Show my picks",
+        "games": "Which of these do you like?",
+        "genres": "What do you enjoy?",
+        "skip": "Browse all games instead",
+        "title": "What do you like to play?"
+      },
+      "similarSearch": "Find a game...",
+      "similarTo": "Similar to...",
+      "similarToGame": "Similar to {{game}}",
+      "sources": {
+        "installed": {
+          "description": "What you have installed or uninstalled, and how long you played it",
+          "title": "Installed and played games"
+        },
+        "saved": {
+          "description": "Games in Play Later and your favorites",
+          "title": "Saved games"
+        },
+        "stores": {
+          "description": "Games you own on connected Steam, Epic and GOG accounts",
+          "title": "Store libraries"
+        }
+      },
+      "surprise": {
+        "again": "Spin again",
+        "description": "Picked at random from your best matches.",
+        "nothing": "Nothing to pick from",
+        "open": "Surprise me",
+        "rolling": "Picking a game...",
+        "scoped": "Picked at random from your best matches for: {{filters}}."
+      },
+      "taste": {
+        "dislikes": "Not for me",
+        "feedback": "Feedback",
+        "fresh": "Start fresh",
+        "freshDescription": "This clears your feedback and genre choices, and stops using the games you have now. Games you install or save later will count. Your library itself doesn't change.",
+        "freshHint": "Lent out your PC, or in a different mood?",
+        "freshTitle": "Start fresh?",
+        "games": "Games",
+        "genres": "Genres",
+        "hidden": "Hidden",
+        "ignore": "Don't use this game",
+        "ignored": "Not used",
+        "likes": "More like this",
+        "noFeedback": "Games you rate or hide show up here, so you can change your mind.",
+        "noGames": "No games are being used right now.",
+        "open": "Your taste",
+        "privacy": "Your taste is worked out on this PC and is never uploaded.",
+        "remove": "Remove",
+        "title": "Your taste",
+        "useAgain": "Use this game again",
+        "useAll": "Use all again"
+      },
+      "toast": {
+        "dislike": "You'll see fewer games like {{game}}",
+        "hide": "{{game}} is hidden",
+        "like": "You'll see more games like {{game}}",
+        "undo": "Undo"
+      },
+      "topPick": "Top pick today",
+      "why": {
+        "explore": "Something different: {{genres}}",
+        "favorite": "Because {{game}} is a favorite",
+        "favoriteTwo": "Because {{game}} and {{other}} are favorites",
+        "fromGenres": "Chosen from the genres you play and pick most.",
+        "genres": "You like {{genres}}",
+        "installed": "Because you installed {{game}}",
+        "installedTwo": "Because you installed {{game}} and {{other}}",
+        "liked": "Because you wanted more like {{game}}",
+        "likedTwo": "Because you wanted more like {{game}} and {{other}}",
+        "owned": "Because {{game}} is in your library",
+        "ownedTwo": "Because {{game}} and {{other}} are in your library",
+        "played": "Because you played {{game}}",
+        "playedTwo": "Because you played {{game}} and {{other}}",
+        "saved": "Because you saved {{game}}",
+        "savedTwo": "Because you saved {{game}} and {{other}}",
+        "shared": "In common: {{genres}}",
+        "similar": "Similar to {{game}}",
+        "wildcard": "Something new: {{genre}}",
+        "wildcardKnown": "Not your usual genre, but it also has {{genres}}.",
+        "wildcardNew": "A genre you haven't played much."
+      }
+    },
+    "gamesShown_one": "{{formatted}} game",
+    "gamesShown_other": "{{formatted}} games",
+    "indexUpdating": "The search index is being updated, so some results may be missing for now.",
+    "removeRecent": "Remove this recent search",
+    "resultsFor_one": "{{formatted}} result for \"{{query}}\"",
+    "resultsFor_other": "{{formatted}} results for \"{{query}}\"",
+    "views": {
+      "browse": "All games",
+      "forYou": "For You",
+      "label": "View"
+    },
     "addLink": "Add a magnet or link",
     "addLinkHint": "Can't find it? Add the download yourself with a magnet, torrent or download link.",
     "alphabeticalAZ": "Alphabetical A-Z",
@@ -4889,7 +5055,7 @@
     "source": "Source",
     "switchToLocalIndex": "Switch to Local Index",
     "totalGames": "Total Games",
-    "usinganApiWarning": "You're using an external source. Switch back to the official index for categories and ratings.",
+    "usinganApiWarning": "You're using an external source. Switch back to the official index for categories, ratings and For You.",
     "customList": "Custom list",
     "openFile": "Open file",
     "showInFolder": "Show in folder"

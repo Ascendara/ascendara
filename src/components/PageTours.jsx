@@ -79,6 +79,8 @@ const TOURS = {
     steps: [
       ["indexed", Info, tag("search-indexed")],
       ["input", Search, tag("search-input")],
+      ["views", LayoutGrid, tag("search-views")],
+      ["forYou", Sparkles, tag("for-you")],
       ["filters", SlidersHorizontal, tag("search-filters")],
       ["results", MousePointerClick, `${tag("search-results")} > :first-child`],
     ],
