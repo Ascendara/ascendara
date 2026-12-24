@@ -2,9 +2,9 @@ import { useState, useEffect, memo, useCallback, useRef, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import RecentGameCard from "@/components/RecentGameCard";
+import Spotlight from "@/components/home/Spotlight";
 import Tonight from "@/components/home/Tonight";
 import GameContextMenu from "@/components/GameContextMenu";
 import SteamNotRunningDialog from "@/components/SteamNotRunningDialog";
@@ -48,7 +48,6 @@ import gameService from "@/services/games/gameService";
 import imageCacheService from "@/services/images/imageCacheService";
 import { holdLoad, releaseWhenDecoded } from "@/lib/loadGate";
 import { orderedSources } from "@/lib/combinedSources";
-import steamGridImageService from "@/services/images/steamGridImageService";
 import recentGamesService from "@/services/library/recentGamesService";
 import { pullCloudGameDataBeforeLaunch } from "@/services/cloud/gameLaunchCloudSync";
 import { toast } from "sonner";
@@ -57,7 +56,6 @@ import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 
 // Module-level caches that persist during runtime
 let gamesCache = null;
-let carouselGamesCache = null;
 // Identifier for the active source the cache was built against. Used to
 // invalidate the cache on mount when the user toggled custom/official mode
 // (or switched custom source) while Home was unmounted.
@@ -76,22 +74,7 @@ const readMinutes = () => {
   return TIME_STOPS.includes(saved) ? saved : 90;
 };
 
-const hasWarmCache = () => !!(gamesCache && carouselGamesCache);
-// Rebuilt from the live image caches rather than remembered: the cached blob
-// URLs get revoked when imageCacheService evicts them.
-const cachedCarouselImages = () => {
-  const images = {};
-  for (const game of carouselGamesCache || []) {
-    const key = carouselCoverKey(game);
-    if (!key) continue;
-    const url = game?.imgID
-      ? imageCacheService.memoryCache.get(game.imgID)?.url
-      : game?.game &&
-        steamGridImageService.pickUrl(steamGridImageService.peek(game.game), "hero");
-    if (url) images[key] = url;
-  }
-  return images;
-};
+const hasWarmCache = () => !!gamesCache;
 const cachedSections = () =>
   sectionsCache && sectionsCache.source === gamesCache ? sectionsCache.sections : null;
 
@@ -111,10 +94,6 @@ const computeSourceKey = settings => {
   }
   return `official:${settings.localIndex || "default"}`;
 };
-
-// Unified key for the carousel image map: prefer imgID (official index),
-// fall back to a title-based key for custom sources that have no imgID.
-const carouselCoverKey = g => (g?.imgID ? g.imgID : g?.game ? `sgdb:${g.game}` : null);
 
 // Stable gradient fallback for games without a cover image (custom sources).
 // Deterministic per-title so the same game always gets the same tint.
@@ -508,7 +487,6 @@ const Home = memo(() => {
   const [allApiGames, setApiGames] = useState(() => gamesCache || []);
   const [installedGames, setInstalledGames] = useState(() => installedGamesCache || []);
   const [loading, setLoading] = useState(() => !hasWarmCache());
-  const [allCarouselGames, setCarouselGames] = useState(() => carouselGamesCache || []);
   const [topGames, setTopGames] = useState(() => cachedSections()?.topGames || []);
   const [recentlyUpdatedGames, setRecentlyUpdatedGames] = useState(
     () => cachedSections()?.recentlyUpdatedGames || []
@@ -521,34 +499,19 @@ const Home = memo(() => {
     () => filterMatureGames(allApiGames, showMature),
     [allApiGames, showMature]
   );
-  const carouselGames = useMemo(
-    () => filterMatureGames(allCarouselGames, showMature),
-    [allCarouselGames, showMature]
-  );
   const [minutes, setMinutes] = useState(readMinutes);
   const changeMinutes = useCallback(next => {
     setMinutes(next);
     localStorage.setItem(MINUTES_KEY, String(next));
   }, []);
-  const { slots: tonight, updates } = useTonight(
-    apiGames,
-    installedGames,
-    showMature,
-    minutes
-  );
-  const [currentSlide, setCurrentSlide] = useState(0);
-  const [autoPlay, setAutoPlay] = useState(true);
+  const {
+    slots: tonight,
+    updates,
+    spotlight,
+  } = useTonight(apiGames, installedGames, showMature, minutes);
   const [searchParams, setSearchParams] = useSearchParams();
-  const [carouselImages, setCarouselImages] = useState(cachedCarouselImages);
-  const [imageRefreshKey, setImageRefreshKey] = useState(0);
   const [recentGames, setRecentGames] = useState(() => recentGamesCache || []);
 
-  const [touchStart, setTouchStart] = useState(0);
-  const [touchEnd, setTouchEnd] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState(0);
-  const [dragOffset, setDragOffset] = useState(0);
-  const [featuredGame, setFeaturedGame] = useState(null);
   const [showQuickAccessDialog, setShowQuickAccessDialog] = useState(false);
   const [quickAccessPage, setQuickAccessPage] = useState(() => {
     return localStorage.getItem("homeQuickAccessPage") || "library";
@@ -679,7 +642,6 @@ const Home = memo(() => {
               currentKey
             );
             gamesCache = null;
-            carouselGamesCache = null;
             gameService.clearMemoryCache();
             forceRefresh = true;
             setLoading(true);
@@ -691,9 +653,8 @@ const Home = memo(() => {
         }
 
         // Use cache if available and not forcing refresh
-        if (!forceRefresh && gamesCache && carouselGamesCache) {
+        if (!forceRefresh && gamesCache) {
           setApiGames(gamesCache);
-          setCarouselGames(carouselGamesCache);
 
           // Still need to get installed games as they might have changed
           const installedGames = await window.electron.getGames();
@@ -721,15 +682,11 @@ const Home = memo(() => {
           "[Home] Loading fresh game data",
           forceRefresh ? "(forced refresh)" : ""
         );
-        const [gamesData, carouselGames] = await Promise.all([
-          gameService.getAllGames(),
-          gameService.getRandomTopGames(),
-        ]);
+        const gamesData = await gameService.getAllGames();
         const games = gamesData.games || [];
 
         // Update caches
         gamesCache = games;
-        carouselGamesCache = carouselGames;
 
         // Get actually installed games from electron
         const installedGames = await window.electron.getGames();
@@ -750,7 +707,6 @@ const Home = memo(() => {
         installedGamesCache = actuallyInstalledGames;
         setApiGames(games);
         setInstalledGames(actuallyInstalledGames);
-        setCarouselGames(carouselGames);
       } catch (error) {
         console.error("Error loading games:", error);
       } finally {
@@ -766,115 +722,14 @@ const Home = memo(() => {
       console.log("[Home] Index refreshed, reloading games", event.detail);
       // Clear module-level caches to force fresh data
       gamesCache = null;
-      carouselGamesCache = null;
       // Clear gameService memory cache
       gameService.clearMemoryCache();
-      // Clear cached carousel images so they re-fetch from the new index
-      setCarouselImages({});
-      setImageRefreshKey(k => k + 1);
       loadGames(true);
     };
 
     window.addEventListener("index-refreshed", handleIndexRefresh);
     return () => window.removeEventListener("index-refreshed", handleIndexRefresh);
   }, []);
-
-  useEffect(() => {
-    if (!autoPlay || settings?.reduceEffects || !carouselGames.length) return;
-    const timer = setInterval(() => {
-      setCurrentSlide(prev => (prev === carouselGames.length - 1 ? 0 : prev + 1));
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [autoPlay, settings?.reduceEffects, carouselGames.length]);
-
-  // Load carousel images - current, next two (for side cards), and one ahead
-  useEffect(() => {
-    if (!carouselGames.length) return;
-
-    let active = true;
-    // The hero image is the first thing on screen, so loading waits for it
-    const releaseLoad = holdLoad();
-    const loadCarouselImages = async () => {
-      const totalSlides = carouselGames.length;
-      // Load current slide + next 3 slides (for the "Up Next" sidebar and preloading)
-      const slidesToLoad = [
-        currentSlide,
-        (currentSlide + 1) % totalSlides,
-        (currentSlide + 2) % totalSlides,
-        (currentSlide + 3) % totalSlides,
-      ];
-
-      for (const slideIndex of slidesToLoad) {
-        if (!active) return;
-        const game = carouselGames[slideIndex];
-        const key = carouselCoverKey(game);
-        const isCurrent = slideIndex === currentSlide;
-        if (!key || carouselImages[key]) {
-          if (isCurrent) releaseLoad();
-          continue;
-        }
-
-        try {
-          let imageUrl = null;
-          if (game?.imgID) {
-            imageUrl = await imageCacheService.getImage(game.imgID);
-          } else if (game?.game) {
-            const assets = await steamGridImageService.getAssets(game.game);
-            imageUrl = steamGridImageService.pickUrl(assets, "hero");
-          }
-          if (active && imageUrl) {
-            setCarouselImages(prev => ({ ...prev, [key]: imageUrl }));
-          }
-          if (isCurrent) releaseWhenDecoded(releaseLoad, imageUrl);
-        } catch (error) {
-          console.error(`Error loading carousel image for ${game.game}:`, error);
-          if (isCurrent) releaseLoad();
-        }
-      }
-    };
-
-    loadCarouselImages();
-    return () => {
-      active = false;
-      releaseLoad();
-    };
-  }, [carouselGames, currentSlide, imageRefreshKey]);
-
-  // Initial load - preload all carousel images for smooth transitions
-  useEffect(() => {
-    if (!carouselGames.length) return;
-
-    let active = true;
-    const preloadAllCarouselImages = async () => {
-      for (const game of carouselGames) {
-        if (!active) return;
-        const key = carouselCoverKey(game);
-        if (!key || carouselImages[key]) continue;
-
-        try {
-          let imageUrl = null;
-          if (game?.imgID) {
-            imageUrl = await imageCacheService.getImage(game.imgID);
-          } else if (game?.game) {
-            const assets = await steamGridImageService.getAssets(game.game);
-            imageUrl = steamGridImageService.pickUrl(assets, "hero");
-          }
-          if (active && imageUrl) {
-            setCarouselImages(prev => ({ ...prev, [key]: imageUrl }));
-          }
-        } catch (error) {
-          console.error(`Error preloading carousel image for ${game.game}:`, error);
-        }
-      }
-    };
-
-    // Delay preloading to not block initial render
-    const timer = setTimeout(preloadAllCarouselImages, 1000);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [carouselGames, imageRefreshKey]);
 
   useEffect(() => {
     const updateRecentGames = async () => {
@@ -1062,17 +917,7 @@ const Home = memo(() => {
     }
   };
 
-  const handlePrevSlide = useCallback(() => {
-    setCurrentSlide(prev => (prev === 0 ? carouselGames.length - 1 : prev - 1));
-    setAutoPlay(false);
-  }, [carouselGames.length]);
-
-  const handleNextSlide = useCallback(() => {
-    setCurrentSlide(prev => (prev === carouselGames.length - 1 ? 0 : prev + 1));
-    setAutoPlay(false);
-  }, [carouselGames.length]);
-
-  const handleCarouselGameClick = useCallback(
+  const openGame = useCallback(
     game => {
       if (blockGamePageNavigation(settings, t)) return;
       const container = document.querySelector(".page-container");
@@ -1092,94 +937,15 @@ const Home = memo(() => {
   );
 
   const openUpdate = useCallback(
-    game => handleCarouselGameClick({ ...game, isUpdating: true }),
-    [handleCarouselGameClick]
+    game => openGame({ ...game, isUpdating: true }),
+    [openGame]
   );
   const openPick = useCallback(
     (game, installed) => {
       if (installed) navigate("/gamescreen", { state: { gameData: game } });
-      else handleCarouselGameClick(game);
+      else openGame(game);
     },
-    [handleCarouselGameClick, navigate]
-  );
-
-  const handleTouchStart = useCallback(e => {
-    setTouchStart(e.touches[0].clientX);
-    setTouchEnd(e.touches[0].clientX);
-    setIsDragging(true);
-    setDragStart(e.touches[0].clientX);
-    setAutoPlay(false);
-  }, []);
-
-  const handleTouchMove = useCallback(
-    e => {
-      if (!isDragging) return;
-      setTouchEnd(e.touches[0].clientX);
-      const offset = e.touches[0].clientX - dragStart;
-      setDragOffset(offset);
-    },
-    [isDragging, dragStart]
-  );
-
-  const handleTouchEnd = useCallback(() => {
-    setIsDragging(false);
-    const diff = touchStart - touchEnd;
-    const threshold = window.innerWidth * 0.2; // 20% of screen width
-
-    if (Math.abs(diff) > threshold) {
-      if (diff > 0) {
-        handleNextSlide();
-      } else {
-        handlePrevSlide();
-      }
-    }
-    setDragOffset(0);
-  }, [touchStart, touchEnd, handleNextSlide, handlePrevSlide]);
-
-  const handleMouseDown = useCallback(e => {
-    setIsDragging(true);
-    setDragStart(e.clientX);
-    setAutoPlay(false);
-    e.preventDefault();
-  }, []);
-
-  const handleMouseMove = useCallback(
-    e => {
-      if (!isDragging) return;
-      const offset = e.clientX - dragStart;
-      setDragOffset(offset);
-      e.preventDefault();
-    },
-    [isDragging, dragStart]
-  );
-
-  const handleMouseUp = useCallback(
-    e => {
-      if (!isDragging) return;
-      setIsDragging(false);
-      const diff = dragStart - e.clientX;
-      const threshold = window.innerWidth * 0.2;
-
-      if (Math.abs(diff) > threshold) {
-        if (diff > 0) {
-          handleNextSlide();
-        } else {
-          handlePrevSlide();
-        }
-      }
-      setDragOffset(0);
-      e.preventDefault();
-    },
-    [isDragging, dragStart, handleNextSlide, handlePrevSlide]
-  );
-
-  const handleMouseLeave = useCallback(
-    e => {
-      if (isDragging) {
-        handleMouseUp(e);
-      }
-    },
-    [isDragging, handleMouseUp]
+    [openGame, navigate]
   );
 
   // Loading State
@@ -1219,12 +985,6 @@ const Home = memo(() => {
     );
   }
 
-  // Safely get current game
-  const currentGame = carouselGames.length > 0 ? carouselGames[currentSlide] : null;
-
-  // If no carousel games, show a simpler layout
-  const hasCarousel = carouselGames.length > 0 && currentGame;
-
   return (
     <div className="min-h-screen bg-background">
       <GameContextMenu
@@ -1249,157 +1009,17 @@ const Home = memo(() => {
 
       <div className="px-6 py-6">
         {/* Hero Section - Split Layout */}
-        {hasCarousel && (
+        {(!spotlight || spotlight.length > 0) && (
           <section className="mb-10">
             <div className="grid gap-4 lg:grid-cols-3">
-              {/* Main Featured Game */}
-              <div
-                data-tour="home-featured"
-                className="group relative lg:col-span-2"
-                onMouseDown={handleMouseDown}
-                onMouseMove={handleMouseMove}
-                onMouseUp={handleMouseUp}
-                onMouseLeave={handleMouseLeave}
-                onTouchStart={handleTouchStart}
-                onTouchMove={handleTouchMove}
-                onTouchEnd={handleTouchEnd}
-              >
-                <div
-                  className="relative cursor-pointer overflow-hidden rounded-2xl"
-                  onClick={() =>
-                    !isDragging && currentGame && handleCarouselGameClick(currentGame)
-                  }
-                >
-                  <AspectRatio ratio={16 / 9}>
-                    {(() => {
-                      const heroKey = carouselCoverKey(currentGame);
-                      const heroUrl = heroKey ? carouselImages[heroKey] : null;
-                      if (heroUrl) {
-                        return (
-                          <img
-                            src={heroUrl}
-                            alt={currentGame?.game}
-                            className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
-                            draggable="false"
-                          />
-                        );
-                      }
-                      // Still resolving (either imgID fetch or SteamGrid lookup)
-                      if (
-                        currentGame?.imgID ||
-                        (currentGame?.game &&
-                          !steamGridImageService.peek(currentGame.game))
-                      ) {
-                        return <Skeleton className="h-full w-full" />;
-                      }
-                      return <GameCoverFallback game={currentGame} />;
-                    })()}
-                  </AspectRatio>
-
-                  {/* Overlays */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
-                  <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-transparent to-transparent" />
-
-                  {/* Content */}
-                  <div className="absolute inset-0 flex flex-col justify-end p-6 lg:p-8">
-                    <div className="max-w-xl space-y-4">
-                      {/* Tags */}
-                      <div className="flex flex-wrap gap-2">
-                        {currentGame?.online && (
-                          <Badge
-                            variant="outline"
-                            className="border-white/30 bg-white/10 text-white backdrop-blur-sm"
-                          >
-                            <Globe className="mr-1 h-3 w-3" />
-                            Online
-                          </Badge>
-                        )}
-                        {currentGame?.dlc && (
-                          <Badge
-                            variant="outline"
-                            className="border-white/30 bg-white/10 text-white backdrop-blur-sm"
-                          >
-                            <Gift className="mr-1 h-3 w-3" />
-                            All DLC
-                          </Badge>
-                        )}
-                      </div>
-
-                      {/* Title */}
-                      <h1 className="text-3xl font-bold text-white lg:text-4xl xl:text-5xl">
-                        {sanitizeText(currentGame?.game || "")}
-                      </h1>
-
-                      {/* Categories */}
-                      <div className="flex flex-wrap gap-2">
-                        {currentGame?.category?.slice(0, 4).map((cat, idx) => (
-                          <span
-                            key={cat + idx}
-                            className="rounded-full bg-white/10 px-3 py-1 text-sm text-white/80 backdrop-blur-sm"
-                          >
-                            {cat}
-                          </span>
-                        ))}
-                      </div>
-
-                      {/* CTA */}
-                      <Button
-                        size="lg"
-                        className="mt-2 gap-2 bg-primary text-white shadow-xl hover:bg-primary/60"
-                        onClick={e => {
-                          e.stopPropagation();
-                          handleCarouselGameClick(currentGame);
-                        }}
-                      >
-                        {t("home.viewGame") || "View Game"}
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Slide Navigation */}
-                  <div className="absolute bottom-6 right-6 flex items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-10 w-10 rounded-full bg-white/10 text-white backdrop-blur-sm hover:bg-white/20"
-                      onClick={e => {
-                        e.stopPropagation();
-                        handlePrevSlide();
-                      }}
-                    >
-                      <ChevronLeft className="h-5 w-5" />
-                    </Button>
-                    <div className="flex gap-1.5 px-2">
-                      {carouselGames.map((_, index) => (
-                        <button
-                          key={index}
-                          className={cn(
-                            "h-1.5 rounded-full transition-all",
-                            index === currentSlide
-                              ? "w-6 bg-primary"
-                              : "w-1.5 bg-white/40 hover:bg-white/60"
-                          )}
-                          onClick={e => {
-                            e.stopPropagation();
-                            setCurrentSlide(index);
-                            setAutoPlay(false);
-                          }}
-                        />
-                      ))}
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-10 w-10 rounded-full bg-white/10 text-white backdrop-blur-sm hover:bg-white/20"
-                      onClick={e => {
-                        e.stopPropagation();
-                        handleNextSlide();
-                      }}
-                    >
-                      <ChevronRight className="h-5 w-5" />
-                    </Button>
-                  </div>
-                </div>
+              <div data-tour="home-featured" className="min-w-0 lg:col-span-2">
+                <Spotlight
+                  slides={spotlight}
+                  isSaved={game => playLaterGames.some(g => g.game === game.game)}
+                  onOpen={openGame}
+                  onToggleSaved={handlePlayLaterFromContext}
+                  onContextMenu={handleContextMenu}
+                />
               </div>
 
               {/* Side Cards - Recently Played */}
@@ -1711,7 +1331,7 @@ const Home = memo(() => {
               title={t("home.mostRecentlyUpdated")}
               icon={RefreshCw}
               games={recentlyUpdatedGames}
-              onGameClick={handleCarouselGameClick}
+              onGameClick={openGame}
               onContextMenu={handleContextMenu}
             />
           )}
@@ -1719,7 +1339,7 @@ const Home = memo(() => {
             title={t("home.topGames")}
             icon={TrendingUp}
             games={topGames}
-            onGameClick={handleCarouselGameClick}
+            onGameClick={openGame}
             onContextMenu={handleContextMenu}
           />
         </div>

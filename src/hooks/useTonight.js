@@ -8,6 +8,7 @@ import {
   recommend,
   tasteKey,
 } from "@/lib/tasteEngine";
+import { pickSpotlight } from "@/lib/spotlight";
 import { newerVersions, planTonight } from "@/lib/tonight";
 import { applySources, loadTasteSignals, readTaste } from "@/services/games/tasteService";
 import recentGamesService from "@/services/library/recentGamesService";
@@ -56,8 +57,8 @@ function describeLibrary(installed, model, skip) {
 }
 
 /**
- * Home's personal section: what to play in the time available, and which
- * installed games have a newer version.
+ * Everything on Home that depends on the person: the games at the top, what to
+ * play in the time available, and which installed games have a newer version.
  * @param {object[]} games the catalog, without mature games unless allowed
  * @param {object[]} installed library entries, custom ones with `isCustom`
  */
@@ -90,25 +91,36 @@ export default function useTonight(games, installed, showMature, minutes) {
               allow: game => showMature || !isMatureGame(game),
             })
           : [];
+        const popularity = key => model.byKey.get(key)?.popularity || 0;
         // Without a taste to go on, what everyone plays is the honest suggestion
         if (profile.empty) {
-          const popularity = item => model.byKey.get(item.key).popularity;
           feed = feed
-            .sort((a, b) => popularity(b) - popularity(a))
+            .sort((a, b) => popularity(b.key) - popularity(a.key))
             .map(item => ({ ...item, reason: { type: "popular" } }));
         }
-        feed = feed.slice(0, FEED_DEPTH);
         const skip = new Set([...taste.excluded, ...taste.dislikes.map(tasteKey)]);
+        const spotlight = pickSpotlight({
+          feed,
+          popularity,
+          games,
+          keyOf: tasteKey,
+          skip: new Set([...skip, ...signals.map(tasteKey)]),
+        });
+        // Shown at the top already, so not suggested again further down
+        const featured = new Set(spotlight.map(item => item.key));
+        feed = feed.filter(item => !featured.has(item.key)).slice(0, FEED_DEPTH);
         cached = {
           games,
           model,
           feed,
+          spotlight,
           library: describeLibrary(installed, model, skip),
           updates: newerVersions(installed, games),
         };
         setBase(cached);
       } catch (error) {
         console.error("[Home] Could not plan what to play:", error);
+        if (active) setBase({ games, feed: [], spotlight: [], library: [], updates: [] });
       }
     });
     return () => {
@@ -128,5 +140,11 @@ export default function useTonight(games, installed, showMature, minutes) {
     });
   }, [base, saved, minutes, showMature]);
 
-  return { slots, updates: base?.updates || [] };
+  // The first run can be over before the catalog arrives
+  const waiting = !base || (!base.games.length && games.length > 0);
+  return {
+    slots,
+    updates: base?.updates || [],
+    spotlight: waiting ? null : base.spotlight,
+  };
 }

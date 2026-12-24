@@ -2964,6 +2964,14 @@
     "searchPlaceholder": "Search for games...",
     "searchSubtitle": "Press to start searching",
     "topGames": "Top Games",
+    "spotlight": {
+      "dlc": "All DLC",
+      "online": "Online",
+      "popular": "Popular right now",
+      "save": "Play later",
+      "saved": "In Play Later",
+      "updated": "Just updated"
+    },
     "tonight": {
       "another": "Suggest another game",
       "description": "Say how long you have, and Ascendara finds games that fit.",
@@ -4066,7 +4074,7 @@
     },
     "home": {
       "featured": {
-        "content": "A rotating pick of games to check out. Drag or use the arrows to flip through them, and click one to open its page.",
+        "content": "Games picked for you from what you play, along with a few popular ones. They change every day. Choose one from the pictures below, and click it to open its page.",
         "title": "Featured Games"
       },
       "final": "That's the Home page. Come back anytime to find something new to play.",

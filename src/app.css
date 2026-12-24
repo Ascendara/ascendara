@@ -933,3 +933,19 @@ html[data-motion="reduced"].boot-reveal .window-controls button {
     animation: none;
   }
 }
+
+/* Time left on the current game at the top of Home */
+@keyframes spotlight-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.spotlight-progress {
+  animation: spotlight-progress 8s linear forwards;
+}
+.spotlight-drift {
+  transition: transform 9s ease-out;
+}
