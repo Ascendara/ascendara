@@ -1,11 +1,11 @@
 import { useState, useEffect, memo, useCallback, useRef, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import RecentGameCard from "@/components/RecentGameCard";
+import Tonight from "@/components/home/Tonight";
 import GameContextMenu from "@/components/GameContextMenu";
 import SteamNotRunningDialog from "@/components/SteamNotRunningDialog";
 import { useLanguage } from "@/context/LanguageContext";
@@ -22,17 +22,14 @@ import {
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import {
-  Flame,
   Globe,
   ChevronLeft,
   ChevronRight,
-  Zap,
   Play,
   Sparkles,
   TrendingUp,
   Gamepad2,
   RefreshCw,
-  ArrowRight,
   Gift,
   ExternalLink,
   HandCoins,
@@ -45,6 +42,8 @@ import {
   Share2,
 } from "lucide-react";
 import { useImageLoader } from "@/hooks/useImageLoader";
+import useTonight from "@/hooks/useTonight";
+import { TIME_STOPS } from "@/lib/tonight";
 import gameService from "@/services/games/gameService";
 import imageCacheService from "@/services/images/imageCacheService";
 import { holdLoad, releaseWhenDecoded } from "@/lib/loadGate";
@@ -70,6 +69,12 @@ let installedGamesCache = null;
 let recentGamesCache = null;
 let sectionsCache = null; // { source: apiGames array, sections }
 const recentCardImageCache = new Map(); // game name -> image data URL
+
+const MINUTES_KEY = "home-tonight-minutes";
+const readMinutes = () => {
+  const saved = Number(localStorage.getItem(MINUTES_KEY));
+  return TIME_STOPS.includes(saved) ? saved : 90;
+};
 
 const hasWarmCache = () => !!(gamesCache && carouselGamesCache);
 // Rebuilt from the live image caches rather than remembered: the cached blob
@@ -216,71 +221,6 @@ const CompactGameCard = memo(({ game, onClick, onContextMenu }) => {
         </div>
 
         <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity duration-300 group-hover:opacity-100"></div>
-      </div>
-    </div>
-  );
-});
-
-// Mini Game Card for category grids
-const MiniGameCard = memo(({ game, onClick, onContextMenu }) => {
-  const cardRef = useRef(null);
-  const [isVisible, setIsVisible] = useState(false);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) setIsVisible(true);
-      },
-      { rootMargin: "200px", threshold: 0.1 }
-    );
-    if (cardRef.current) observer.observe(cardRef.current);
-    return () => observer.disconnect();
-  }, []);
-
-  const { cachedImage: imageUrl, loading } = useImageLoader(game?.imgID, {
-    quality: isVisible ? "high" : "low",
-    priority: isVisible ? "high" : "low",
-    enabled: !!game?.imgID || (!game?.imgID && !!game?.game),
-    fallbackGameName: !game?.imgID ? game?.game : null,
-    fallbackSlot: "card",
-  });
-
-  const resolved = !loading;
-
-  return (
-    <div
-      ref={cardRef}
-      className="group/mini relative cursor-pointer overflow-hidden rounded-lg"
-      onClick={onClick}
-      onContextMenu={e => {
-        e.preventDefault();
-        e.stopPropagation();
-        onContextMenu?.(e, game);
-      }}
-    >
-      <AspectRatio ratio={16 / 9}>
-        {imageUrl ? (
-          <img
-            src={imageUrl}
-            alt={game.game}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover/mini:scale-110"
-          />
-        ) : !resolved ? (
-          <Skeleton className="h-full w-full" />
-        ) : (
-          <GameCoverFallback game={game} size="sm" />
-        )}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent opacity-60 transition-opacity group-hover/mini:opacity-100" />
-      </AspectRatio>
-      <div className="absolute bottom-0 left-0 right-0 p-2">
-        <p className="line-clamp-1 text-xs font-medium text-white">
-          {sanitizeText(game.game)}
-        </p>
-      </div>
-      <div className="absolute inset-0 flex items-center justify-center bg-primary/20 opacity-0 transition-opacity group-hover/mini:opacity-100">
-        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white">
-          <ArrowRight className="h-3 w-3" />
-        </div>
       </div>
     </div>
   );
@@ -573,15 +513,6 @@ const Home = memo(() => {
   const [recentlyUpdatedGames, setRecentlyUpdatedGames] = useState(
     () => cachedSections()?.recentlyUpdatedGames || []
   );
-  const [onlineGames, setOnlineGames] = useState(
-    () => cachedSections()?.onlineGames || []
-  );
-  const [actionGames, setActionGames] = useState(
-    () => cachedSections()?.actionGames || []
-  );
-  const [popularCategories, setPopularCategories] = useState(
-    () => cachedSections()?.popularCategories || {}
-  );
   const { t } = useLanguage();
   const { settings } = useSettings();
   // Mature games stay out of Home unless the setting allows them
@@ -593,6 +524,17 @@ const Home = memo(() => {
   const carouselGames = useMemo(
     () => filterMatureGames(allCarouselGames, showMature),
     [allCarouselGames, showMature]
+  );
+  const [minutes, setMinutes] = useState(readMinutes);
+  const changeMinutes = useCallback(next => {
+    setMinutes(next);
+    localStorage.setItem(MINUTES_KEY, String(next));
+  }, []);
+  const { slots: tonight, updates } = useTonight(
+    apiGames,
+    installedGames,
+    showMature,
+    minutes
   );
   const [currentSlide, setCurrentSlide] = useState(0);
   const [autoPlay, setAutoPlay] = useState(true);
@@ -959,33 +901,19 @@ const Home = memo(() => {
     if (sectionsCache?.source === apiGames) return;
 
     // Get game sections
-    const {
-      topGames: topSection,
-      recentlyUpdatedGames: recentlyUpdatedSection,
-      onlineGames: onlineSection,
-      actionGames: actionSection,
-      usedGames,
-    } = getGameSections(apiGames);
-
-    // Then get popular categories, passing the used games set
-    const popularCats = getPopularCategories(apiGames, usedGames);
+    const { topGames: topSection, recentlyUpdatedGames: recentlyUpdatedSection } =
+      getGameSections(apiGames);
 
     sectionsCache = {
       source: apiGames,
       sections: {
         topGames: topSection,
         recentlyUpdatedGames: recentlyUpdatedSection,
-        onlineGames: onlineSection,
-        actionGames: actionSection,
-        popularCategories: popularCats,
       },
     };
 
     setTopGames(topSection);
     setRecentlyUpdatedGames(recentlyUpdatedSection);
-    setOnlineGames(onlineSection);
-    setActionGames(actionSection);
-    setPopularCategories(popularCats);
   }, [apiGames]);
 
   const getGameSections = games => {
@@ -993,9 +921,6 @@ const Home = memo(() => {
       return {
         topGames: [],
         recentlyUpdatedGames: [],
-        onlineGames: [],
-        actionGames: [],
-        usedGames: new Set(),
       };
 
     // Custom sources (Hydra Library) don't provide weight, category, or online
@@ -1018,9 +943,6 @@ const Home = memo(() => {
       return {
         topGames: topSection,
         recentlyUpdatedGames: recentlyUpdatedSection,
-        onlineGames: [],
-        actionGames: [],
-        usedGames,
       };
     }
 
@@ -1042,83 +964,10 @@ const Home = memo(() => {
       .sort((a, b) => new Date(b.latest_update) - new Date(a.latest_update))
       .slice(0, 100);
 
-    // Mark recently updated games as used
-    recentlyUpdatedSection.forEach(game => usedGames.add(game.game));
-
-    // Get online games, excluding already used games - limit to 100
-    const onlineGamesSection = games
-      .filter(game => game.online && !usedGames.has(game.game))
-      .sort((a, b) => parseInt(b.weight || 0) - parseInt(a.weight || 0))
-      .slice(0, 100);
-
-    // Mark online games as used
-    onlineGamesSection.forEach(game => usedGames.add(game.game));
-
-    // Get action games, excluding already used games - limit to 100
-    const actionGamesSection = games
-      .filter(
-        game =>
-          Array.isArray(game.category) &&
-          game.category.some(cat =>
-            ["Action", "Adventure", "Fighting", "Shooter"].includes(cat)
-          ) &&
-          !usedGames.has(game.game)
-      )
-      .sort((a, b) => parseInt(b.weight || 0) - parseInt(a.weight || 0))
-      .slice(0, 100);
-
-    // Mark action games as used
-    actionGamesSection.forEach(game => usedGames.add(game.game));
-
     return {
       topGames: topGamesSection,
       recentlyUpdatedGames: recentlyUpdatedSection,
-      onlineGames: onlineGamesSection,
-      actionGames: actionGamesSection,
-      usedGames, // Return the set of used games for use in getPopularCategories
     };
-  };
-
-  const getPopularCategories = (games, usedGames = new Set()) => {
-    if (!Array.isArray(games)) return {};
-
-    const categories = {};
-
-    // Helper function to get unique games for a category
-    const getUniqueGamesForCategory = (category, count = 4) => {
-      return games
-        .filter(
-          game =>
-            game.category?.includes(category) &&
-            !usedGames.has(game.game) &&
-            parseInt(game.weight || 0) > 20
-        )
-        .sort((a, b) => parseInt(b.weight || 0) - parseInt(a.weight || 0))
-        .slice(0, count)
-        .map(game => {
-          usedGames.add(game.game);
-          return game;
-        });
-    };
-
-    // Get games for each category
-    const popularCategories = [
-      "Action",
-      "Adventure",
-      "Survival",
-      "Simulation",
-      "Strategy",
-      "Sports",
-    ];
-
-    popularCategories.forEach(category => {
-      const categoryGames = getUniqueGamesForCategory(category);
-      if (categoryGames.length >= 2) {
-        categories[category] = categoryGames;
-      }
-    });
-
-    return categories;
   };
 
   const getRecentGames = async games => {
@@ -1240,6 +1089,18 @@ const Home = memo(() => {
       }, 300);
     },
     [navigate, settings, t]
+  );
+
+  const openUpdate = useCallback(
+    game => handleCarouselGameClick({ ...game, isUpdating: true }),
+    [handleCarouselGameClick]
+  );
+  const openPick = useCallback(
+    (game, installed) => {
+      if (installed) navigate("/gamescreen", { state: { gameData: game } });
+      else handleCarouselGameClick(game);
+    },
+    [handleCarouselGameClick, navigate]
   );
 
   const handleTouchStart = useCallback(e => {
@@ -1827,22 +1688,25 @@ const Home = memo(() => {
           </section>
         )}
 
-        {/* Top Games - Horizontal Scroll */}
-        {topGames.length > 0 && (
-          <div data-tour="home-rows">
+        <Tonight
+          slots={tonight}
+          minutes={minutes}
+          onMinutes={changeMinutes}
+          onPlay={handlePlayGame}
+          onOpen={openPick}
+          onContextMenu={handleContextMenu}
+        />
+
+        <div data-tour="home-rows" className="space-y-8">
+          {updates.length > 0 ? (
             <HorizontalSection
-              title={t("home.topGames")}
-              icon={TrendingUp}
-              games={topGames}
-              onGameClick={handleCarouselGameClick}
+              title={t("home.updatesForYou")}
+              icon={RefreshCw}
+              games={updates}
+              onGameClick={openUpdate}
               onContextMenu={handleContextMenu}
             />
-          </div>
-        )}
-
-        {/* Recently Updated - Horizontal Scroll */}
-        {recentlyUpdatedGames.length > 0 && (
-          <div className="mt-8">
+          ) : (
             <HorizontalSection
               title={t("home.mostRecentlyUpdated")}
               icon={RefreshCw}
@@ -1850,83 +1714,15 @@ const Home = memo(() => {
               onGameClick={handleCarouselGameClick}
               onContextMenu={handleContextMenu}
             />
-          </div>
-        )}
-
-        {/* Online Games - Horizontal Scroll */}
-        {onlineGames.length > 0 && (
-          <div className="mt-8">
-            <HorizontalSection
-              title={t("home.onlineGames")}
-              icon={Globe}
-              games={onlineGames}
-              onGameClick={handleCarouselGameClick}
-              onContextMenu={handleContextMenu}
-            />
-          </div>
-        )}
-
-        {/* Action Games - Horizontal Scroll */}
-        {actionGames.length > 0 && (
-          <div className="mt-8">
-            <HorizontalSection
-              title={t("home.actionGames")}
-              icon={Zap}
-              games={actionGames}
-              onGameClick={handleCarouselGameClick}
-              onContextMenu={handleContextMenu}
-            />
-          </div>
-        )}
-
-        {/* Popular Categories - Grid of Cards */}
-        {Object.keys(popularCategories).length > 0 && (
-          <section className="mt-10">
-            <div className="mb-6 flex items-center gap-3">
-              <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-                <Flame className="h-4 w-4 text-primary" />
-              </div>
-              <h2 className="text-lg font-bold text-foreground">
-                {t("home.popularCategories")}
-              </h2>
-            </div>
-
-            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {Object.entries(popularCategories).map(([category, games]) => (
-                <Card
-                  key={category}
-                  className="group overflow-hidden border-border/50 bg-gradient-to-br from-card to-card/50 transition-all hover:border-primary/30 hover:shadow-xl"
-                >
-                  <CardContent className="p-5">
-                    <div className="mb-4 flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
-                          <Gamepad2 className="h-5 w-5 text-primary" />
-                        </div>
-                        <div>
-                          <h3 className="font-bold text-foreground">{category}</h3>
-                          <p className="text-xs text-muted-foreground">
-                            {games.length} games
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      {games.slice(0, 4).map(game => (
-                        <MiniGameCard
-                          key={game.game}
-                          game={game}
-                          onClick={() => handleCarouselGameClick(game)}
-                          onContextMenu={handleContextMenu}
-                        />
-                      ))}
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </section>
-        )}
+          )}
+          <HorizontalSection
+            title={t("home.topGames")}
+            icon={TrendingUp}
+            games={topGames}
+            onGameClick={handleCarouselGameClick}
+            onContextMenu={handleContextMenu}
+          />
+        </div>
 
         {/* Footer - Support Section */}
         <footer className="mt-16 border-t border-border/30 pb-8 pt-10">

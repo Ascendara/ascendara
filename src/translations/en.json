@@ -2946,7 +2946,6 @@
     "tryDifferent": "Try a different search term"
   },
   "home": {
-    "actionGames": "Action Games",
     "footer": {
       "description": "Ascendara is an independent passion project. Sharing Ascendara with others helps it grow and reach more users.",
       "donate": "Support Development",
@@ -2957,8 +2956,6 @@
     "mostRecentlyUpdated": "Most Recently Updated",
     "noRecentGames": "Your top 3 recent games show here",
     "noRecentGamesHint": "Start playing to see your games",
-    "onlineGames": "Online Games",
-    "popularCategories": "Popular Categories",
     "quickAccess": {
       "description": "Choose which page you want to quickly access from the home screen.",
       "title": "Quick Access Button"
@@ -2967,6 +2964,36 @@
     "searchPlaceholder": "Search for games...",
     "searchSubtitle": "Press to start searching",
     "topGames": "Top Games",
+    "tonight": {
+      "another": "Suggest another game",
+      "description": "Say how long you have, and Ascendara finds games that fit.",
+      "howLong": "How long have you got?",
+      "slot": {
+        "barely": "Give it another go",
+        "continue": "Jump back in",
+        "discover": "Try something new",
+        "saved": "From your Play Later",
+        "unopened": "Still waiting for you"
+      },
+      "time": {
+        "evening": "An hour and a half",
+        "long": "3 hours",
+        "medium": "45 minutes",
+        "night": "All night",
+        "short": "20 minutes"
+      },
+      "titleDay": "What are you playing today?",
+      "titleEvening": "What are you playing tonight?",
+      "why": {
+        "barely": "You only played it for {{time}}.",
+        "played": "You've played it for {{time}} so far.",
+        "popular": "Popular with other players.",
+        "saved": "You saved it for later. Maybe now is the time.",
+        "session": "You usually play it for about {{time}}.",
+        "unopened": "It's installed, but you haven't played it yet."
+      }
+    },
+    "updatesForYou": "Updates for Your Games",
     "viewGame": "View Game"
   },
   "imageCropper": {
@@ -4058,6 +4085,10 @@
       "rows": {
         "content": "Scroll through each row to browse. Click a game to see more, or <strong>right-click it</strong> to download it right away, add it to Play Later, or read more about it.",
         "title": "Browse Games"
+      },
+      "tonight": {
+        "content": "Slide to how long you have, and Ascendara suggests something to continue, something to retry and something new. Use the refresh button on a card for another suggestion.",
+        "title": "What to Play"
       },
       "search": {
         "content": "Click here to start searching for any game. It takes you straight to the Search page.",
