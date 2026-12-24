@@ -542,7 +542,7 @@
       "sortPlaytime": "Sort by Playtime",
       "sortRecent": "Recently Played",
       "startSyncing": "Start Syncing",
-      "subtitle": "Your synced games, playtime, and achievements. Save files are in Save Backups.",
+      "subtitle": "Your synced games, playtime, achievements, Play Later and folders. Save files are in Save Backups.",
       "sync": "Sync Library",
       "syncFailed": "Failed to sync library",
       "syncFirst": "Sync your library to see your games here",
@@ -1399,7 +1399,7 @@
       "title": "Save Backups"
     },
     "cloudLibrary": {
-      "content": "Sync your library to the cloud. Your games, playtime and achievements follow you to any PC you sign in on.",
+      "content": "Sync your library to the cloud. Your games, playtime, achievements, Play Later list and folders follow you to any PC you sign in on.",
       "title": "Cloud Library"
     },
     "community": {
