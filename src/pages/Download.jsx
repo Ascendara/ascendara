@@ -102,6 +102,7 @@ import nexusModsService from "@/services/integrations/nexusModsService";
 import flingTrainerService from "@/services/integrations/flingTrainerService";
 import verifiedGamesService from "@/services/games/verifiedGamesService";
 import gameService from "@/services/games/gameService";
+import { findRemovedGame } from "@/services/library/removedGameService";
 import installedGamesService from "@/services/library/installedGamesService";
 import {
   SEAMLESS_PROVIDERS,
@@ -243,6 +244,22 @@ function PublicDownloadPage() {
       setSelectedSourceEntry(null);
       setIsUpdating(state.gameData.isUpdating || false);
     }
+  }, [state?.gameData]);
+
+  // Games saved to Play Later on another device come without their download links
+  useEffect(() => {
+    const saved = state?.gameData;
+    if (!saved?.game || saved.download_links) return;
+    let cancelled = false;
+    findRemovedGame(saved).then(found => {
+      if (cancelled || !found) return;
+      setGameData(current =>
+        current === saved ? { ...saved, ...found, game: saved.game } : current
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [state?.gameData]);
 
   const handleTimemachineSelect = release => {

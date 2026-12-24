@@ -3,6 +3,7 @@ import { useGameImage } from "@/hooks/useGameImage";
 import steamService from "@/services/games/gameInfoService";
 import nexusModsService from "@/services/integrations/nexusModsService";
 import flingTrainerService from "@/services/integrations/flingTrainerService";
+import { findRemovedGame } from "@/services/library/removedGameService";
 import installedGamesService from "@/services/library/installedGamesService";
 import gameService from "@/services/games/gameService";
 import gamePagePreparer from "@/services/games/gamePagePreparer";
@@ -87,6 +88,8 @@ const GameDetailsView = ({
 
   // An older release picked in the Timemachine, like on the Download page
   const [release, setRelease] = useState(null);
+  // The index entry of a Play Later game that was saved without download links
+  const [catalogGame, setCatalogGame] = useState(null);
   const [showTimemachine, setShowTimemachine] = useState(false);
   const [isExternalSource, setIsExternalSource] = useState(!!game.customSource);
   const shown = useMemo(
@@ -100,9 +103,23 @@ const GameDetailsView = ({
             imgID: game.imgID,
             hasHistory: true,
           }
-        : game,
-    [game, release]
+        : catalogGame
+          ? { ...game, ...catalogGame, game: game.game || game.name }
+          : game,
+    [game, release, catalogGame]
   );
+
+  useEffect(() => {
+    setCatalogGame(null);
+    if (game.download_links) return;
+    let cancelled = false;
+    findRemovedGame(game).then(found => {
+      if (!cancelled) setCatalogGame(found);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [game]);
 
   useEffect(() => {
     setRelease(null);
