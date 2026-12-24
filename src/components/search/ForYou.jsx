@@ -14,12 +14,12 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Slider } from "@/components/ui/slider";
 import { useLanguage } from "@/context/LanguageContext";
 import useIncrementalList from "@/hooks/useIncrementalList";
 import { isMatureCategory } from "@/lib/matureContent";
 import { tasteKey } from "@/lib/tasteEngine";
 import { sanitizeText } from "@/lib/utils";
+import AdventureSlider from "./AdventureSlider";
 import FilterPill from "./FilterPill";
 import LoadingDots from "./LoadingDots";
 import SimilarPicker from "./SimilarPicker";
@@ -129,8 +129,6 @@ export default function ForYou({
   ]
     .filter(Boolean)
     .join(", ");
-  const adventureLabel =
-    filters.adventure <= 0.2 ? "safe" : filters.adventure < 0.7 ? "mixed" : "wild";
   const cardProps = {
     onOpen: onOpenGame,
     onRate: handleRate,
@@ -222,24 +220,10 @@ export default function ForYou({
           />
         </div>
 
-        <div className="w-full shrink-0 space-y-2.5 sm:w-60">
-          <div className="flex justify-between gap-3 text-xs">
-            <span className="font-medium text-foreground">
-              {t("search.forYou.adventure.title")}
-            </span>
-            <span className="text-muted-foreground">
-              {t(`search.forYou.adventure.${adventureLabel}`)}
-            </span>
-          </div>
-          <Slider
-            aria-label={t("search.forYou.adventure.title")}
-            min={0}
-            max={100}
-            step={10}
-            value={[Math.round(filters.adventure * 100)]}
-            onValueChange={([value]) => changeFilters({ adventure: value / 100 })}
-          />
-        </div>
+        <AdventureSlider
+          value={filters.adventure}
+          onChange={adventure => changeFilters({ adventure })}
+        />
       </div>
 
       {feed.length === 0 ? (
