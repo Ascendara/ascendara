@@ -18,8 +18,15 @@ function readRecent() {
   }
 }
 
-/** The search box, with matching titles and recent searches underneath. */
-export default function SearchBar({ inputRef, query, onQuery, games, onOpenGame }) {
+/** The search box, with suggestions underneath. Children sit at its right end. */
+export default function SearchBar({
+  inputRef,
+  query,
+  onQuery,
+  games,
+  onOpenGame,
+  children,
+}) {
   const { t } = useLanguage();
   const [text, setText] = useState(query);
   const [open, setOpen] = useState(false);
@@ -115,39 +122,46 @@ export default function SearchBar({ inputRef, query, onQuery, games, onOpenGame 
 
   return (
     <div data-tour="search-input" className="relative">
-      <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
-      <Input
-        ref={inputRef}
-        role="combobox"
-        aria-expanded={open && options.length > 0}
-        aria-controls="search-suggestions"
-        aria-activedescendant={
-          highlighted >= 0 ? `search-option-${highlighted}` : undefined
-        }
-        aria-label={t("search.placeholder")}
-        placeholder={t("search.placeholder")}
-        value={text}
-        onChange={event => type(event.target.value)}
-        onFocus={() => setOpen(true)}
-        onClick={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={onKeyDown}
-        className="h-12 rounded-xl border-border/60 bg-card pl-12 pr-12 text-base"
-      />
-      {text && (
-        <button
-          type="button"
-          onMouseDown={event => event.preventDefault()}
-          onClick={() => {
-            apply("");
-            inputRef.current?.focus();
-          }}
-          aria-label={t("search.clearSearch")}
-          className="absolute right-3 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      )}
+      <div className="flex h-12 items-center rounded-xl border border-border/60 bg-card pr-4 shadow-sm transition-colors focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20">
+        <Search className="pointer-events-none ml-4 h-5 w-5 shrink-0 text-muted-foreground" />
+        <Input
+          ref={inputRef}
+          role="combobox"
+          aria-expanded={open && options.length > 0}
+          aria-controls="search-suggestions"
+          aria-activedescendant={
+            highlighted >= 0 ? `search-option-${highlighted}` : undefined
+          }
+          aria-label={t("search.placeholder")}
+          placeholder={t("search.placeholder")}
+          value={text}
+          onChange={event => type(event.target.value)}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={onKeyDown}
+          className="h-full min-w-0 flex-1 border-0 px-3 text-base shadow-none focus-visible:ring-0"
+        />
+        {text && (
+          <button
+            type="button"
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              apply("");
+              inputRef.current?.focus();
+            }}
+            aria-label={t("search.clearSearch")}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+        {children && (
+          <div className="ml-3 flex shrink-0 items-center border-l border-border/60 pl-4">
+            {children}
+          </div>
+        )}
+      </div>
 
       {open && options.length > 0 && (
         // Keeps focus in the input, so choosing something isn't cut off by its blur

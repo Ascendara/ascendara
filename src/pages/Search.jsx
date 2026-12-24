@@ -216,21 +216,42 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
             </div>
           )}
 
-          <SearchBar
-            inputRef={inputRef}
-            query={query}
-            onQuery={changeQuery}
-            games={shownGames}
-            onOpenGame={openGame}
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {forYouAvailable ? (
+          <div className="flex flex-col gap-3 md:flex-row md:items-center">
+            <div className="min-w-0 flex-1">
+              <SearchBar
+                inputRef={inputRef}
+                query={query}
+                onQuery={changeQuery}
+                games={shownGames}
+                onOpenGame={openGame}
+              >
+                {metadata && (
+                  <div
+                    data-tour="search-indexed"
+                    className="flex items-center gap-2 text-sm text-muted-foreground"
+                  >
+                    <span className="hidden tabular-nums lg:inline">
+                      {(Number(metadata.games) || games.length).toLocaleString()}{" "}
+                      {t("search.gamesIndexed")}
+                    </span>
+                    <IndexInfoDialog
+                      metadata={metadata}
+                      games={games}
+                      lastRefreshTime={catalog.lastRefreshTime}
+                      onOpenSettings={() =>
+                        navigate("/settings", { state: { scrollTo: "game-index" } })
+                      }
+                    />
+                  </div>
+                )}
+              </SearchBar>
+            </div>
+            {forYouAvailable && (
               <div
                 data-tour="search-views"
                 role="group"
                 aria-label={t("search.views.label")}
-                className="flex gap-1 rounded-xl bg-card p-1"
+                className="flex h-12 shrink-0 gap-1 rounded-xl border border-border/60 bg-card p-1 shadow-sm"
               >
                 {views.map(([id, Icon, label]) => (
                   <button
@@ -239,9 +260,9 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
                     aria-pressed={shownView === id}
                     onClick={() => changeView(id)}
                     className={cn(
-                      "press-sm flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                      "press-sm flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                       shownView === id
-                        ? "bg-primary text-secondary"
+                        ? "bg-primary/10 text-primary"
                         : "text-muted-foreground hover:text-foreground"
                     )}
                   >
@@ -249,25 +270,6 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
                     {label}
                   </button>
                 ))}
-              </div>
-            ) : (
-              <span />
-            )}
-            {metadata && (
-              <div
-                data-tour="search-indexed"
-                className="flex items-center gap-2 text-sm text-muted-foreground"
-              >
-                {(Number(metadata.games) || games.length).toLocaleString()}{" "}
-                {t("search.gamesIndexed")}
-                <IndexInfoDialog
-                  metadata={metadata}
-                  games={games}
-                  lastRefreshTime={catalog.lastRefreshTime}
-                  onOpenSettings={() =>
-                    navigate("/settings", { state: { scrollTo: "game-index" } })
-                  }
-                />
               </div>
             )}
           </div>

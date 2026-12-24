@@ -4996,6 +4996,7 @@
     "gamesShown_other": "{{formatted}} games",
     "indexUpdating": "The search index is being updated, so some results may be missing for now.",
     "removeRecent": "Remove this recent search",
+    "resultsTitle": "Search results",
     "resultsFor_one": "{{formatted}} result for \"{{query}}\"",
     "resultsFor_other": "{{formatted}} results for \"{{query}}\"",
     "views": {

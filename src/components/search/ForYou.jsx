@@ -27,6 +27,7 @@ import SurpriseDialog from "./SurpriseDialog";
 import TasteCard from "./TasteCard";
 import TasteDialog from "./TasteDialog";
 import TasteSetup from "./TasteSetup";
+import ViewHeader from "./ViewHeader";
 
 const MOOD_ICONS = {
   quick: Timer,
@@ -46,7 +47,8 @@ const FEEDBACK_MESSAGES = {
 
 function Skeletons() {
   return (
-    <div className="space-y-4" aria-hidden="true">
+    <div className="space-y-6" aria-hidden="true">
+      <div className="h-12 w-72 animate-pulse rounded-lg bg-card" />
       <div className="h-72 animate-pulse rounded-xl bg-card" />
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
         {[...Array(8)].map((_, index) => (
@@ -138,36 +140,31 @@ export default function ForYou({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end gap-4">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-2xl font-bold text-foreground">
-            {t("search.forYou.heading")}
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {profile.seedCount
-              ? t("search.forYou.basedOn", { count: profile.seedCount, genres: lean })
-              : t("search.forYou.basedOnGenres", { genres: lean })}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            className="gap-2 bg-card"
-            onClick={() => setTasteOpen(true)}
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-            {t("search.forYou.taste.open")}
-          </Button>
-          <Button
-            className="gap-2 text-secondary"
-            disabled={!feed.length}
-            onClick={() => setSurpriseOpen(true)}
-          >
-            <Dices className="h-4 w-4" />
-            {t("search.forYou.surprise.open")}
-          </Button>
-        </div>
-      </div>
+      <ViewHeader
+        title={t("search.forYou.heading")}
+        subtitle={
+          profile.seedCount
+            ? t("search.forYou.basedOn", { count: profile.seedCount, genres: lean })
+            : t("search.forYou.basedOnGenres", { genres: lean })
+        }
+      >
+        <Button
+          variant="outline"
+          className="gap-2 bg-card"
+          onClick={() => setTasteOpen(true)}
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          {t("search.forYou.taste.open")}
+        </Button>
+        <Button
+          className="gap-2 text-secondary"
+          disabled={!feed.length}
+          onClick={() => setSurpriseOpen(true)}
+        >
+          <Dices className="h-4 w-4" />
+          {t("search.forYou.surprise.open")}
+        </Button>
+      </ViewHeader>
 
       <div
         data-tour="for-you"
@@ -225,7 +222,7 @@ export default function ForYou({
           />
         </div>
 
-        <div className="w-full shrink-0 space-y-2.5 lg:w-60">
+        <div className="w-full shrink-0 space-y-2.5 sm:w-60">
           <div className="flex justify-between gap-3 text-xs">
             <span className="font-medium text-foreground">
               {t("search.forYou.adventure.title")}

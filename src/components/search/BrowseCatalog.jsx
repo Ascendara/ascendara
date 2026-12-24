@@ -5,6 +5,7 @@ import GameCard from "@/components/GameCard";
 import FeaturedGameCard from "@/components/search/FeaturedGameCard";
 import FilterPill from "@/components/search/FilterPill";
 import LoadingDots from "@/components/search/LoadingDots";
+import ViewHeader from "@/components/search/ViewHeader";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -150,30 +151,32 @@ export default function BrowseCatalog({
     change({ categories: [], dlc: false, online: false, maxSize: MAX_SIZE_GB });
 
   return (
-    <div className="space-y-5">
-      <div data-tour="search-filters" className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="mr-auto text-sm text-muted-foreground" aria-live="polite">
-            {!loading &&
-              (query.trim()
-                ? t("search.resultsFor", {
-                    count: found.length,
-                    formatted: found.length.toLocaleString(),
-                    query: query.trim(),
-                  })
-                : t("search.gamesShown", {
-                    count: found.length,
-                    formatted: found.length.toLocaleString(),
-                  }))}
-          </p>
+    <div className="space-y-6">
+      <div data-tour="search-filters" className="space-y-6">
+        <ViewHeader
+          title={t(query.trim() ? "search.resultsTitle" : "search.views.browse")}
+          subtitle={
+            !loading &&
+            (query.trim()
+              ? t("search.resultsFor", {
+                  count: found.length,
+                  formatted: found.length.toLocaleString(),
+                  query: query.trim(),
+                })
+              : t("search.gamesShown", {
+                  count: found.length,
+                  formatted: found.length.toLocaleString(),
+                }))
+          }
+        >
           {filtered && (
-            <Button variant="ghost" size="sm" onClick={clear}>
+            <Button variant="ghost" onClick={clear}>
               {t("search.clearFilters")}
             </Button>
           )}
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="gap-2 bg-card">
+              <Button variant="outline" className="gap-2 bg-card">
                 <SlidersHorizontal className="h-4 w-4" />
                 {t("search.filters")}
                 {extras > 0 && (
@@ -226,7 +229,7 @@ export default function BrowseCatalog({
             disabled={limited}
           >
             <SelectTrigger
-              className="w-auto min-w-[190px] bg-card"
+              className="h-10 w-auto min-w-[190px] bg-card [&>span]:flex-1"
               aria-label={t("search.sortBy")}
             >
               <ArrowDownUp className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -240,7 +243,7 @@ export default function BrowseCatalog({
               ))}
             </SelectContent>
           </Select>
-        </div>
+        </ViewHeader>
 
         {categories.length > 0 && (
           <div
