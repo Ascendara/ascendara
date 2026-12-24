@@ -1619,6 +1619,38 @@ export const updateCloudFavorites = async mergeFn => {
 };
 
 /**
+ * Atomically merge the synced Play Later and folder entries, kept in the owner-only
+ * users/{uid}/private/library.
+ * @param {function(Array): {entries: Array, changed: boolean}} mergeFn - Receives the
+ *   cloud entries, returns the merged ones and whether the cloud copy needs rewriting
+ * @returns {Promise<{success: boolean, entries: Array|null, error: string|null}>}
+ */
+export const updateCloudCollections = async mergeFn => {
+  try {
+    const user = auth.currentUser;
+    if (!user) {
+      return { success: false, entries: null, error: "Not authenticated" };
+    }
+
+    const libraryRef = doc(db, "users", user.uid, "private", "library");
+    const entries = await runTransaction(db, async tx => {
+      const snap = await tx.get(libraryRef);
+      const cloudEntries = snap.exists() ? snap.data().entries : null;
+      const merged = mergeFn(Array.isArray(cloudEntries) ? cloudEntries : []);
+      if (merged.changed) {
+        tx.set(libraryRef, { entries: merged.entries, updatedAt: serverTimestamp() });
+      }
+      return merged.entries;
+    });
+
+    return { success: true, entries, error: null };
+  } catch (error) {
+    console.warn("updateCloudCollections error:", error);
+    return { success: false, entries: null, error: error.message };
+  }
+};
+
+/**
  * Delete a game from cloud library (manual deletion only)
  * @param {string} gameName - Name of the game to delete
  * @returns {Promise<{success: boolean, error: string|null}>}

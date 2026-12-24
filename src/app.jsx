@@ -74,6 +74,10 @@ import {
   stopFavoritesSync,
 } from "@/services/cloud/favoritesCloudSync";
 import {
+  initializeCollectionsSync,
+  stopCollectionsSync,
+} from "@/services/cloud/collectionsCloudSync";
+import {
   initializeAchievementsSync,
   stopAchievementsSync,
 } from "@/services/cloud/achievementsCloudSync";
@@ -1174,18 +1178,21 @@ const DownloadSyncInitializer = () => {
           );
           initializeDownloadSync(user, hasAccess);
           initializeFavoritesSync(user, hasAccess);
+          initializeCollectionsSync(user, hasAccess);
           initializeAchievementsSync(user, hasAccess);
           initializeWishlistWatch(user, hasAccess);
         } catch (error) {
           console.error("[App] Error checking Ascend access:", error);
           stopDownloadSync();
           stopFavoritesSync();
+          stopCollectionsSync();
           stopAchievementsSync();
           stopWishlistWatch();
         }
       } else {
         stopDownloadSync();
         stopFavoritesSync();
+        stopCollectionsSync();
         stopAchievementsSync();
         stopWishlistWatch();
       }
@@ -1197,6 +1204,7 @@ const DownloadSyncInitializer = () => {
       stopDesktopLibrarySync();
       stopDownloadSync();
       stopFavoritesSync();
+      stopCollectionsSync();
       stopAchievementsSync();
       stopWishlistWatch();
     };

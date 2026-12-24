@@ -28,6 +28,8 @@ export const loadFolders = () => {
 export const saveFolders = folders => {
   try {
     localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(folders));
+    // Lets cloud sync pick up the change
+    globalThis.window?.dispatchEvent(new CustomEvent("library-folders-saved"));
   } catch (error) {
     console.error("Error saving folders:", error);
   }

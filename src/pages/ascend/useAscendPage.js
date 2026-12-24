@@ -60,6 +60,7 @@ import {
   saveAscendUiState,
 } from "@/services/firebase/firebaseService";
 import { syncFavoritesNow } from "@/services/cloud/favoritesCloudSync";
+import { syncCollectionsNow } from "@/services/cloud/collectionsCloudSync";
 import { restoreGameAchievementsFromCloud } from "@/services/cloud/achievementsCloudSync";
 import { takePrefetched } from "@/services/ascend/ascendPrefetch";
 import { API_URL } from "@/config/api";
@@ -1180,7 +1181,7 @@ export default function useAscendPage({ cloudOnly = false } = {}) {
       );
 
       // Favorites first, so the per-game favorite flags below are up to date
-      await syncFavoritesNow();
+      await Promise.all([syncFavoritesNow(), syncCollectionsNow()]);
       const result = await syncCloudLibrary(gamesWithAchievements);
       if (result.success) {
         toast.success(t("ascend.cloudLibrary.synced") || "Library synced to cloud!");
@@ -1363,13 +1364,21 @@ export default function useAscendPage({ cloudOnly = false } = {}) {
         }
       }
 
-      // 3. Favorites (including ones for games not installed here)
+      // 3. Favorites (including ones for games not installed here), Play Later and folders
       const favoritesBefore = localStorage.getItem("game-favorites");
-      await syncFavoritesNow();
+      const [, collections] = await Promise.all([
+        syncFavoritesNow(),
+        syncCollectionsNow(),
+      ]);
       const favoritesRestored =
         localStorage.getItem("game-favorites") !== favoritesBefore;
 
-      if (!profileRestored && gamesRestored === 0 && !favoritesRestored) {
+      if (
+        !profileRestored &&
+        gamesRestored === 0 &&
+        !favoritesRestored &&
+        !collections.restored
+      ) {
         toast.error(
           t("ascend.cloudLibrary.restoreNothing") ||
             "Nothing to restore — no cloud data found"

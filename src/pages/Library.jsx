@@ -132,6 +132,7 @@ import {
   deleteCloudGame,
 } from "@/services/firebase/firebaseService";
 import { syncFavoritesNow } from "@/services/cloud/favoritesCloudSync";
+import { syncCollectionsNow } from "@/services/cloud/collectionsCloudSync";
 import { restoreGameAchievementsFromCloud } from "@/services/cloud/achievementsCloudSync";
 import { calculateLibraryValue } from "@/services/integrations/cheapsharkService";
 import { getDownloadQueue } from "@/services/downloads/downloadQueueService";
@@ -1612,7 +1613,7 @@ const Library = () => {
       );
 
       // Favorites first, so the per-game favorite flags below are up to date
-      await syncFavoritesNow();
+      await Promise.all([syncFavoritesNow(), syncCollectionsNow()]);
       const result = await syncCloudLibrary(gamesWithAchievements);
       if (result.success) {
         toast.success(t("ascend.cloudLibrary.synced") || "Library synced to cloud!");
