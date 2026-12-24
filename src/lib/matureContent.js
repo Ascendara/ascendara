@@ -19,6 +19,17 @@ const gameCategories = game => {
 
 export const isMatureGame = game => gameCategories(game).some(isMatureCategory);
 
+const filtered = new WeakMap();
+
 // The full list still backs updates and installed games; only browsing hides them.
-export const filterMatureGames = (games, showMature) =>
-  showMature || !Array.isArray(games) ? games : games.filter(game => !isMatureGame(game));
+// The same list always gives the same result, so pages can cache what they build
+// from it and find it again on the next visit.
+export const filterMatureGames = (games, showMature) => {
+  if (showMature || !Array.isArray(games)) return games;
+  if (!filtered.has(games))
+    filtered.set(
+      games,
+      games.filter(game => !isMatureGame(game))
+    );
+  return filtered.get(games);
+};

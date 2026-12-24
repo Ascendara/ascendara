@@ -99,13 +99,17 @@ export default function useTonight(games, installed, showMature, minutes) {
             .map(item => ({ ...item, reason: { type: "popular" } }));
         }
         const skip = new Set([...taste.excluded, ...taste.dislikes.map(tasteKey)]);
-        const spotlight = pickSpotlight({
+        let spotlight = pickSpotlight({
           feed,
           popularity,
           games,
           keyOf: tasteKey,
           skip: new Set([...skip, ...signals.map(tasteKey)]),
         });
+        // The same picks as before keep the slideshow where it is
+        const sameKeys = items => items?.map(item => item.key).join("|");
+        if (sameKeys(cached?.spotlight) === sameKeys(spotlight) && cached.games === games)
+          spotlight = cached.spotlight;
         // Shown at the top already, so not suggested again further down
         const featured = new Set(spotlight.map(item => item.key));
         feed = feed.filter(item => !featured.has(item.key)).slice(0, FEED_DEPTH);

@@ -29,17 +29,24 @@ function whyText(reason, t, language) {
   return t(`home.tonight.why.${reason.type}`);
 }
 
+// Covers read from disk, so coming back to Home shows them right away
+const ownCovers = new Map();
+
 // The cover saved with the game, or the catalog's while there is none
 function useCover(game, installed) {
-  const [own, setOwn] = useState(null);
-  const [checked, setChecked] = useState(!installed);
+  const [own, setOwn] = useState(() => (installed && ownCovers.get(game.game)) || null);
+  const [checked, setChecked] = useState(!installed || ownCovers.has(game.game));
   const { image } = useCatalogArt(game, checked && !own);
   useEffect(() => {
     if (!installed) return;
     let active = true;
     window.electron
       .getGameImage(game.game, "grid")
-      .then(data => active && data && setOwn(imageDataUrlFromBase64(data)))
+      .then(data => {
+        const cover = data ? imageDataUrlFromBase64(data) : null;
+        ownCovers.set(game.game, cover);
+        if (active) setOwn(cover);
+      })
       .catch(() => {})
       .finally(() => active && setChecked(true));
     return () => {

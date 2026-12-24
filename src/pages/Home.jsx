@@ -44,6 +44,7 @@ import {
 import { useImageLoader } from "@/hooks/useImageLoader";
 import useTonight from "@/hooks/useTonight";
 import { TIME_STOPS } from "@/lib/tonight";
+import { readPlayLater } from "@/lib/libraryCollection";
 import gameService from "@/services/games/gameService";
 import imageCacheService from "@/services/images/imageCacheService";
 import { holdLoad, releaseWhenDecoded } from "@/lib/loadGate";
@@ -76,7 +77,12 @@ const readMinutes = () => {
 
 const hasWarmCache = () => !!gamesCache;
 const cachedSections = () =>
-  sectionsCache && sectionsCache.source === gamesCache ? sectionsCache.sections : null;
+  sectionsCache &&
+  [true, false].some(
+    showMature => filterMatureGames(gamesCache, showMature) === sectionsCache.source
+  )
+    ? sectionsCache.sections
+    : null;
 
 const computeSourceKey = settings => {
   if (!settings) return "none";
@@ -521,7 +527,7 @@ const Home = memo(() => {
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [contextMenuPosition, setContextMenuPosition] = useState({ x: 0, y: 0 });
   const [contextMenuGame, setContextMenuGame] = useState(null);
-  const [playLaterGames, setPlayLaterGames] = useState([]);
+  const [playLaterGames, setPlayLaterGames] = useState(readPlayLater);
   const [showSteamNotRunningWarning, setShowSteamNotRunningWarning] = useState(false);
 
   // Load Play Later games

@@ -6,17 +6,14 @@ import { useCatalogArt } from "@/components/search/TasteCard";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/context/LanguageContext";
 import { useSettings } from "@/context/SettingsContext";
-import { holdLoad, releaseWhenDecoded } from "@/lib/loadGate";
+import { holdLoad } from "@/lib/loadGate";
 import { cn, sanitizeText } from "@/lib/utils";
 
 const SWIPE = 60;
 
-function Art({ game, className, onReady }) {
+function Art({ game, className }) {
   const { image, loading } = useCatalogArt(game);
   const [broken, setBroken] = useState(null);
-  useEffect(() => {
-    if (onReady && (image || !loading)) onReady(image);
-  }, [image, loading, onReady]);
   return (
     <span
       className={cn(
@@ -29,6 +26,8 @@ function Art({ game, className, onReady }) {
           src={image}
           alt=""
           draggable="false"
+          // Painted together with the page instead of a moment later
+          decoding="sync"
           onError={() => setBroken(image)}
           className="h-full w-full object-cover object-top"
         />
@@ -66,22 +65,12 @@ export default function Spotlight({
   const [paused, setPaused] = useState(false);
   const swiped = useRef(false);
 
-  // The splash waits for the first picture
-  const release = useRef(null);
-  useEffect(() => {
-    release.current = holdLoad();
-    return () => release.current();
-  }, []);
-  const [showFirst] = useState(
-    () => image => release.current && releaseWhenDecoded(release.current, image)
-  );
-  const empty = slides?.length === 0;
-  useEffect(() => {
-    if (empty) release.current?.();
-  }, [empty]);
+  // The splash waits for the picks; after that their pictures hold it themselves
+  const picking = !slides;
+  useEffect(() => (picking ? holdLoad() : undefined), [picking]);
   useEffect(() => setCurrent(0), [slides]);
 
-  if (empty) return null;
+  if (slides?.length === 0) return null;
   if (!slides) {
     return (
       <div className="flex h-full flex-col gap-3" aria-hidden="true">
@@ -143,7 +132,6 @@ export default function Spotlight({
           >
             <Art
               game={slide.game}
-              onReady={position === 0 ? showFirst : undefined}
               className={cn(
                 "origin-top",
                 !still && "spotlight-drift",
