@@ -11,9 +11,9 @@ import shutil
 import subprocess
 import sys
 
-VERSION = 'v0.10.22'
+VERSION = 'v0.10.31'
 # The tag's commit, recorded when upgrading the pinned release.
-COMMIT = 'daa2095b9fd4abad0b9db7c57cacbd4d49a9e06e'
+COMMIT = 'b5f46fd4404072fa5dc91faa22b76b3a4cea5a39'
 REPOSITORY = 'https://github.com/gauthierpiarrette/highball'
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIR = ROOT / '.build-tools/macos/highball' / VERSION
