@@ -76,7 +76,8 @@ def main():
     parser.add_argument("--publish", action="store_true")
     parser.add_argument("--auto", action="store_true")
     args = parser.parse_args()
-    sys.stdout.reconfigure(errors="replace")
+    if sys.stdout:  # pythonw has none
+        sys.stdout.reconfigure(errors="replace")
 
     if args.check:
         built_in, extras = behind()
