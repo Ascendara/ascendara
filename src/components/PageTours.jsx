@@ -155,6 +155,10 @@ const writeStorage = (key, value) => {
 
 export const enablePageTours = () => writeStorage(ENABLED_KEY, "1");
 
+// Whether a page's tour is still going to be offered, by tour id
+export const isPageTourPending = id =>
+  readStorage(ENABLED_KEY) === "1" && !readStorage(seenKey(id));
+
 // Developer settings use this to offer every page tour again
 export const resetPageTours = () => {
   try {

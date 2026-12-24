@@ -11,6 +11,7 @@ import IndexInfoDialog from "@/components/IndexInfoDialog";
 import BrowseCatalog from "@/components/search/BrowseCatalog";
 import ForYou from "@/components/search/ForYou";
 import SearchBar from "@/components/search/SearchBar";
+import SearchWelcome from "@/components/search/SearchWelcome";
 import { useLanguage } from "@/context/LanguageContext";
 import { useSettings } from "@/context/SettingsContext";
 import useForYou from "@/hooks/useForYou";
@@ -165,6 +166,12 @@ const Search = memo(({ scrollContainerRef, isVisible = true }) => {
         onReadMore={game => goToDownload(game)}
         onPlayLater={togglePlayLater}
         isPlayLater={Boolean(menu && playLater.has(menu.game.game))}
+      />
+      <SearchWelcome
+        ready={isVisible && !loading && forYou.ready && forYou.supported}
+        feed={forYou.feed}
+        onForYou={() => changeView("forYou")}
+        onBrowse={() => changeView("browse")}
       />
 
       <button

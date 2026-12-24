@@ -129,6 +129,7 @@ import { usesOfficialIndex } from "@/lib/combinedSources";
 import { GLOBAL_TOAST_SAFE_AREA_OFFSET } from "@/lib/toastSafeArea";
 import { getActiveGamepad } from "@/lib/gamepad";
 import { useGatedPrompt, useHoldPrompts, usePromptsBlocked } from "@/lib/promptGate";
+import { markSearchWelcomeSeen } from "@/lib/searchWelcome";
 import { blockGamePageNavigation } from "@/lib/gamePageAccess";
 import { AlertTriangle, RefreshCwIcon, X, Circle, Square, Triangle } from "lucide-react";
 import {
@@ -1857,6 +1858,8 @@ const AppRoutes = () => {
   const handleWelcomeComplete = async (withTour = false) => {
     setWelcomeData({ isNew: false, isV7: true });
     enablePageTours();
+    // The Search tour introduces that page to new users
+    markSearchWelcomeSeen();
 
     // Persist tour intent via sessionStorage instead of a query param.
     // Query params are fragile here because the interim renders between

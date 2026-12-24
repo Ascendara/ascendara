@@ -5004,6 +5004,36 @@
       "forYou": "For You",
       "label": "View"
     },
+    "welcome": {
+      "adventure": {
+        "description": "Stay close to what you play, or slide toward something new.",
+        "title": "How adventurous?"
+      },
+      "browse": "Browse all games",
+      "description": "Search now has a For You page that helps you find what to play next. The full catalog is still here, under All games.",
+      "feedback": {
+        "description": "Choose More like this, Not for me or Hide on any game, and your picks update right away.",
+        "title": "Rate your picks"
+      },
+      "moods": {
+        "description": "Filter by mood or category, or find games similar to one you love.",
+        "title": "Match your mood"
+      },
+      "picks": {
+        "description": "Based on the games you install, play and save. Each pick tells you why it's there.",
+        "title": "Picks made for you"
+      },
+      "start": "Go to For You",
+      "surprise": {
+        "description": "Can't decide? Let Ascendara pick one of your best matches.",
+        "title": "Surprise me"
+      },
+      "taste": {
+        "description": "See what your picks are based on and change it. It all stays on this PC.",
+        "title": "Your taste"
+      },
+      "title": "Welcome to the new Search"
+    },
     "addLink": "Add a magnet or link",
     "addLinkHint": "Can't find it? Add the download yourself with a magnet, torrent or download link.",
     "alphabeticalAZ": "Alphabetical A-Z",
