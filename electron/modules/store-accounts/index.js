@@ -16,7 +16,7 @@ function createAccountManager({ vault, makeSession, authenticate, openExternal, 
         games: (record?.games || []).map(({ id, name }) => {
           const played = playtime?.get(`${store}:${id}`);
           return { id, name, store, ...(played && { playTime: played.playTime,
-            launchCount: played.launchCount, lastPlayed: played.lastPlayed,
+            launchCount: played.launchCount, lastPlayed: played.lastPlayed, sessions: played.sessions,
             ...(played.playTimeAdjustment && { playTimeAdjustment: played.playTimeAdjustment }) }) };
         }),
         ...(store === "steam" && { wishlist: (record?.wishlist || []).map(({ id, name, addedAt }) => ({ id, name, addedAt })) }) };

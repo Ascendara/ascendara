@@ -174,7 +174,14 @@ async function abandonInPlace(directory, previous, deleteStaging) {
   const current = await fs.readJson(metadata);
   const restored = { ...current, ...previous };
   // Play stats may have changed since the update started; keep the newer ones.
-  for (const key of ["playTime", "launchCount", "lastPlayed", "favorite"]) {
+  for (const key of [
+    "playTime",
+    "launchCount",
+    "sessions",
+    "lastSession",
+    "lastPlayed",
+    "favorite",
+  ]) {
     if (key in current) restored[key] = current[key];
   }
   delete restored.downloadingData;

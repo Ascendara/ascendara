@@ -12,6 +12,7 @@ const crypto = require("crypto");
 const JSZip = require("jszip");
 const { getGameDirectories } = require("./gameDirectories");
 const { sameGame } = require("./launcher-import");
+const { mergeSessions } = require("./sessionHistory");
 
 const FORMAT = "ascendara-export";
 const VERSION = 1;
@@ -22,7 +23,7 @@ const MAX_INDEX_FILES = 200000;
 const IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png"];
 const ASSET_ID = /^[a-zA-Z0-9_-]+$/;
 const ASSET_FILE = /^(grid|hero|logo)\.ascendara\.(jpg|jpeg|png)$/i;
-const STAT_FIELDS = ["playTime", "launchCount", "lastPlayed", "favorite"];
+const STAT_FIELDS = ["playTime", "launchCount", "sessions", "lastPlayed", "favorite"];
 
 const CATEGORIES = [
   "library",
@@ -524,6 +525,11 @@ async function importStats(zip, settings) {
         info[field] = stats[field];
         updated = true;
       }
+    }
+    const sessions = mergeSessions(info.sessions, stats.sessions);
+    if (sessions.length > mergeSessions(info.sessions).length) {
+      info.sessions = sessions;
+      updated = true;
     }
     const savedPlayed = Date.parse(stats.lastPlayed);
     if (Number.isFinite(savedPlayed) && !(Date.parse(info.lastPlayed) >= savedPlayed)) {

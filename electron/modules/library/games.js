@@ -28,6 +28,7 @@ const { hideWindow, showWindow } = require("../app/window");
 
 const { createGameExitMonitor } = require("./gameExitMonitor");
 const { ensureInstallSize } = require("./installSize");
+const { mergeSessions } = require("./sessionHistory");
 const { recommendedExecutable, reportLaunchOutcome } = require("./launchExecutable");
 const dllGuard = require("./dllGuard");
 
@@ -1507,6 +1508,7 @@ function registerGameHandlers() {
           playTimeAdjustment: gameInfo.playTimeAdjustment,
         }),
         launchCount: gameInfo?.launchCount || 0,
+        ...(gameInfo?.sessions && { sessions: mergeSessions(gameInfo.sessions) }),
         lastPlayed: gameInfo?.lastPlayed || null,
         favorite: gameInfo?.favorite || false,
         gameID: gameInfo?.gameID || null,
@@ -1567,6 +1569,8 @@ function registerGameHandlers() {
                 gameData.launchCount || 0,
                 stub.launchCount || 0
               );
+              if (stub.sessions)
+                gameData.sessions = mergeSessions(stub.sessions, gameData.sessions);
               if (stub.lastPlayed) gameData.lastPlayed = stub.lastPlayed;
               if (stub.favorite) gameData.favorite = true;
               fs.writeFileSync(gameInfoPath, JSON.stringify(gameData, null, 2));
@@ -1595,6 +1599,9 @@ function registerGameHandlers() {
             playTime: Math.max(entry.playTime || 0, stub.playTime || 0),
             playTimeAdjustment: entry.playTimeAdjustment || stub.playTimeAdjustment,
             launchCount: Math.max(entry.launchCount || 0, stub.launchCount || 0),
+            ...(stub.sessions && {
+              sessions: mergeSessions(stub.sessions, entry.sessions),
+            }),
             lastPlayed: stub.lastPlayed || entry.lastPlayed || null,
             favorite: entry.favorite || stub.favorite || false,
           };

@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const childProcess = require("node:child_process");
+const { mergeSessions } = require("../library/sessionHistory");
 
 const POLL_MS = 15000;
 // Consecutive empty polls before a session ends, so a game restarting through
@@ -69,6 +70,9 @@ function createStoreSessions({
     const record = playtime.update(session.key, entry => ({
       ...entry,
       playTime: entry.playTime + seconds,
+      sessions: mergeSessions(entry.sessions, [
+        { startedAt: new Date(session.startedAt).toISOString(), seconds },
+      ]),
     }));
     onClose({ key: session.key, game: session.game, playTime: record.playTime, durationMs: seconds * 1000 });
   }
