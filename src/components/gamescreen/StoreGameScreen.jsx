@@ -221,7 +221,7 @@ export default function StoreGameScreen({ game }) {
 
       <div className="space-y-4">
         <GameHero
-          game={{ ...game, isCustom: true, version: "-1" }}
+          game={{ ...game, sessions: played.sessions, isCustom: true, version: "-1" }}
           bannerImage={artwork.hero || screenshots[0]?.formatted_url || artwork.grid}
           bannerIsCover={!artwork.hero && !screenshots[0]}
           coverImage={artwork.grid}

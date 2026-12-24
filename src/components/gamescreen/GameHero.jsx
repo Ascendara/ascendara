@@ -7,6 +7,8 @@ import {
 } from "@/components/ui/tooltip";
 import { Progress } from "@/components/ui/progress";
 import { useLanguage } from "@/context/LanguageContext";
+import { sessionStats } from "@/lib/playSessions";
+import { spokenTime } from "@/lib/playTime";
 import { cn } from "@/lib/utils";
 import gameService from "@/services/games/gameService";
 import { useEffect, useState } from "react";
@@ -160,7 +162,8 @@ export default function GameHero({
   onSwitchToManaged,
   children,
 }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const sessions = sessionStats(game);
   const hasVersion = game.version && game.version !== "-1";
   const executableName = game.executable?.split(/[\\/]/).pop();
 
@@ -369,6 +372,20 @@ export default function GameHero({
               </button>
             )}
           </Stat>
+          {sessions && (
+            <Stat label={t("library.usualSession.label")}>
+              <WithTooltip
+                tooltip={t("library.usualSession.detail", {
+                  count: sessions.count,
+                  longest: spokenTime(sessions.longest, language),
+                })}
+              >
+                <span className="cursor-help truncate">
+                  {spokenTime(sessions.usual, language)}
+                </span>
+              </WithTooltip>
+            </Stat>
+          )}
           {hasVersion && (
             <Stat label={t("library.version")}>
               <span className="truncate">{game.version}</span>

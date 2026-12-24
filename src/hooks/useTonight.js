@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { isMatureGame } from "@/lib/matureContent";
-import { displayPlayTime } from "@/lib/playTime";
+import { displayPlayTime, lastPlayedTime } from "@/lib/playTime";
 import { readPlayLater } from "@/lib/libraryCollection";
 import {
   buildCatalogModel,
@@ -30,7 +30,7 @@ const isDownloading = ({ downloadingData: state }) =>
   Boolean(state?.downloading || state?.extracting || state?.updating || state?.verifying);
 
 function describeLibrary(installed, model, skip) {
-  const lastPlayed = new Map(
+  const recent = new Map(
     recentGamesService.getRecentGames().map(game => [game.game, game.lastPlayed])
   );
   const seen = new Set();
@@ -46,7 +46,10 @@ function describeLibrary(installed, model, skip) {
       imgID: game.imgID || entry?.imgID,
       category: game.category?.length ? game.category : entry?.category,
       size: game.size || entry?.size,
-      lastPlayed: game.lastPlayed || lastPlayed.get(game.game) || null,
+      playedAt: Math.max(
+        lastPlayedTime(game),
+        lastPlayedTime({ lastPlayed: recent.get(game.game) })
+      ),
       totalTime: displayPlayTime(game) || 0,
     };
   });

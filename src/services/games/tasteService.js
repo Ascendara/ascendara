@@ -1,7 +1,7 @@
 // For You: what is remembered about someone's taste, and the games it is read from.
 // Everything is kept in localStorage on this PC and is never sent anywhere.
 
-import { displayPlayTime } from "@/lib/playTime";
+import { displayPlayTime, lastPlayedTime } from "@/lib/playTime";
 import { tasteKey, titleOf } from "@/lib/tasteEngine";
 import { readPlayLater } from "@/lib/libraryCollection";
 import installedGamesService from "@/services/library/installedGamesService";
@@ -100,9 +100,6 @@ function readFavorites() {
   }
 }
 
-const later = (a, b) =>
-  (Date.parse(b) || Number(b) || 0) > (Date.parse(a) || Number(a) || 0) ? b : a;
-
 /** Every game someone has, played or saved, merged so each appears once. */
 export async function loadTasteSignals() {
   const [installed, custom, stores] = await Promise.all([
@@ -125,7 +122,7 @@ export async function loadTasteSignals() {
       size: previous.size || game.size || null,
       playTime: Math.max(previous.playTime || 0, displayPlayTime(game) || 0),
       launchCount: Math.max(previous.launchCount || 0, Number(game.launchCount) || 0),
-      lastPlayed: later(previous.lastPlayed || null, game.lastPlayed || null),
+      lastPlayed: Math.max(previous.lastPlayed || 0, lastPlayedTime(game)) || null,
       favorite: Boolean(previous.favorite || flags.favorite || game.favorite),
     });
   };

@@ -830,7 +830,10 @@ const EditGameEntryDialog = ({
   };
 
   const knownKeys = Object.keys(FIELD_META);
-  const extraKeys = Object.keys(fields).filter(k => !knownKeys.includes(k));
+  // The session history is far too long for a text field; the raw tab has it
+  const extraKeys = Object.keys(fields).filter(
+    k => !knownKeys.includes(k) && k !== "sessions"
+  );
 
   const renderField = key => {
     const meta = FIELD_META[key];

@@ -94,7 +94,7 @@ import {
   Store,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { displayPlayTime } from "@/lib/playTime";
+import { displayPlayTime, lastPlayedTime } from "@/lib/playTime";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -225,15 +225,6 @@ const getLibraryCardKey = game =>
     ? getLibraryIdentityKey(game)
     : `${getLibraryIdentityKey(game)}:${libraryInstallKey(game)}`) ||
   `library-item:${game?.executable || game?.path || game?.installPath || "unknown"}`;
-
-// Latest known play time in ms: lastPlayed comes from cloud/store sync, while
-// the game handler stamps lastSession.endedAt locally on every exit
-const getLastPlayedTime = game => {
-  const times = [game?.lastPlayed, game?.lastSession?.endedAt]
-    .map(value => (typeof value === "number" ? value : Date.parse(value)))
-    .filter(Number.isFinite);
-  return times.length ? Math.max(...times) : 0;
-};
 
 const Library = () => {
   const [selectionMode, setSelectionMode] = useState(false);
@@ -834,8 +825,8 @@ const Library = () => {
       }
       if (sortMode === "lastPlayed") {
         // Most recent first; never-played games go last
-        const aPlayed = getLastPlayedTime(a);
-        const bPlayed = getLastPlayedTime(b);
+        const aPlayed = lastPlayedTime(a);
+        const bPlayed = lastPlayedTime(b);
         if (aPlayed !== bPlayed) return bPlayed - aPlayed;
       }
       if (sortMode === "installed") {
@@ -3678,7 +3669,7 @@ const Library = () => {
                     return bt !== at ? bt - at : aName.localeCompare(bName);
                   }
                   case "recentlyPlayed":
-                    return getLastPlayedTime(b) - getLastPlayedTime(a);
+                    return lastPlayedTime(b) - lastPlayedTime(a);
                   case "recentlyAdded": {
                     const aa = a.addedAt || 0;
                     const ba = b.addedAt || 0;

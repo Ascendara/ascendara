@@ -2,6 +2,7 @@
 // and one to discover. Pure functions; what is known about play comes from this PC.
 
 import { compareVersions } from "./catalogMatch.js";
+import { sessionStats } from "./playSessions.js";
 import { genresOf, sizeInGB, tasteKey } from "./tasteEngine.js";
 
 const HOUR = 3600;
@@ -21,12 +22,18 @@ const LONG_HAUL = new Set([
 
 export const TIME_STOPS = [20, 45, 90, 180, 360];
 
+// Recorded sessions needed before they say more than an average does
+const ENOUGH_SESSIONS = 3;
+
 /**
  * How long someone usually plays a game for, in minutes, or null when there is
- * too little to go on. Hours added by hand say nothing about sessions, so this
- * reads only the time Ascendara measured.
+ * too little to go on. Games played before sessions were recorded fall back to
+ * time per launch. Hours added by hand say nothing about sessions, so that reads
+ * only the time Ascendara measured.
  */
 export function usualSession(game) {
+  const recorded = sessionStats(game);
+  if (recorded?.count >= ENOUGH_SESSIONS) return recorded.usual / 60;
   const launches = Number(game?.launchCount) || 0;
   const seconds = Number(game?.playTime) || 0;
   if (launches < 2) return null;
@@ -55,7 +62,7 @@ const timeOf = value =>
 /**
  * @param {object} input
  * @param {object[]} input.library installed games with `totalTime` in seconds,
- * playTime, launchCount, lastPlayed, and category and size where known
+ * `playedAt` in ms, playTime, launchCount, sessions, and category and size where known
  * @param {object[]} input.saved Play Later games
  * @param {{ key: string, game: object, reason: object }[]} input.feed For You picks
  * @param {number} input.minutes
@@ -70,7 +77,7 @@ export function planTonight({ library, saved, feed, minutes, now = Date.now() })
   for (const game of library) {
     const key = tasteKey(game);
     const total = Number(game.totalTime) || 0;
-    const last = timeOf(game.lastPlayed);
+    const last = game.playedAt || 0;
     const days = last ? (now - last) / DAY : null;
     if (total >= BARELY_PLAYED) {
       const session = usualSession(game);

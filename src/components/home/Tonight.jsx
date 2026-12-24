@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { SpringSlider } from "@/components/ui/spring-slider";
 import { useLanguage } from "@/context/LanguageContext";
 import { useGameRunning } from "@/hooks/useGameRunning";
+import { spokenTime } from "@/lib/playTime";
 import { TIME_STOPS } from "@/lib/tonight";
 import { imageDataUrlFromBase64, sanitizeText } from "@/lib/utils";
 
@@ -14,31 +15,17 @@ const TIME_KEYS = ["short", "medium", "evening", "long", "night"];
 const GAP = 100 / (TIME_STOPS.length - 1);
 const stopAt = percent => Math.round(percent / GAP);
 
-// Rounded to what someone would say out loud
-function spokenTime(minutes, language) {
-  const hours = minutes >= 55;
-  const value = hours
-    ? minutes >= 600
-      ? Math.round(minutes / 60)
-      : Math.round(minutes / 30) / 2
-    : minutes < 10
-      ? Math.max(1, Math.round(minutes))
-      : Math.round(minutes / 5) * 5;
-  return new Intl.NumberFormat(language || "en", {
-    style: "unit",
-    unit: hours ? "hour" : "minute",
-    unitDisplay: "long",
-  }).format(value);
-}
-
 function whyText(reason, t, language) {
-  const time = seconds => spokenTime(seconds / 60, language);
   if (reason.taste?.type === "popular") return t("home.tonight.why.popular");
   if (reason.type === "taste") return reasonText(reason.taste, t);
   if (reason.type === "session")
-    return t("home.tonight.why.session", { time: spokenTime(reason.minutes, language) });
+    return t("home.tonight.why.session", {
+      time: spokenTime(reason.minutes * 60, language),
+    });
   if (reason.type === "played" || reason.type === "barely")
-    return t(`home.tonight.why.${reason.type}`, { time: time(reason.total) });
+    return t(`home.tonight.why.${reason.type}`, {
+      time: spokenTime(reason.total, language),
+    });
   return t(`home.tonight.why.${reason.type}`);
 }
 

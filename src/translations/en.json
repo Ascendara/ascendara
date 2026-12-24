@@ -3802,6 +3802,11 @@
     "unavailableWhileRunning": "Close the game before doing this",
     "updateImage": "Update Image",
     "uploadImage": "Upload Image",
+    "usualSession": {
+      "detail_one": "From {{count}} session. Longest: {{longest}}.",
+      "detail_other": "From {{count}} sessions. Longest: {{longest}}.",
+      "label": "Usual Session"
+    },
     "verifyGameFiles": "Verify Game Files",
     "version": "Version",
     "versionPlaceholder": "e.g., 1.0.0",
