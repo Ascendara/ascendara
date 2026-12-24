@@ -5,8 +5,10 @@ the user's computer. Work is kept in .cache/extra-languages: only strings that a
 new, or whose English text changed, are sent again. Strings that fail a check are
 left out (the app shows English for them) and are retried by the next run.
 
+To bring every language up to date at once, use scripts/sync_languages.py.
+
 Usage:
-    pip install anthropic
+    python scripts/extra_languages.py translate --cli       # use the `claude` command's login
     python scripts/extra_languages.py translate --dry-run   # count strings, no API calls
     python scripts/extra_languages.py translate ko          # one language first
     python scripts/extra_languages.py translate             # every extra language
@@ -14,16 +16,18 @@ Usage:
     python scripts/extra_languages.py publish --dry-run     # show what would be uploaded
     python scripts/extra_languages.py publish
 
-`translate` uses the Message Batches API (half price, usually done within an hour).
+`translate` alone needs `pip install anthropic` and an API key. It uses the Message Batches API (half price, usually done within an hour).
 It is safe to stop: the next run picks the same batch up again.
 `translate --local` uses a llama.cpp server instead of Claude. It saves after every
 group of strings, so it is safe to stop too. Start the server first, for example:
     llama-server -m gemma-4-E4B.gguf --port 8099 -c 20480 -np 4 --jinja --reasoning-budget 0
 `publish` needs ASCENDARA_API_SSH=user@host:/path/to/api and SSH access. It uploads
-the files first and raises the language version last, which tells apps to update.
+changed files first and raises the language version last, which tells apps to update.
+Strings that only older app versions use are kept, so publishing is safe at any time.
 """
 
 import argparse
+import io
 import json
 import os
 import re
@@ -33,9 +37,7 @@ import sys
 import tarfile
 import tempfile
 import time
-import unicodedata
 import urllib.request
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -57,8 +59,6 @@ PROMPT_NAMES = {
     "sr": "Serbian (Cyrillic script)",
     "zh-TW": "Traditional Chinese (Taiwan)",
 }
-# Letters that can appear in any language.
-SHARED_SCRIPTS = {"LATIN", "MODIFIER", "MICRO", "FEMININE", "MASCULINE", "FULLWIDTH", "SUPERSCRIPT"}
 
 
 def extra_languages():
@@ -78,8 +78,7 @@ def write_json(path, data):
 
 
 def english():
-    data = read_json(base.TRANSLATIONS / "en.json")
-    return data, {k: v for k, v in base.flatten(data).items() if isinstance(v, str) and v.strip()}
+    return base.read_english()
 
 
 def load_language(code):
@@ -87,24 +86,8 @@ def load_language(code):
     return read_json(WORK / f"{code}.json", {})
 
 
-def scripts_in(text):
-    return {unicodedata.name(c, "?").split()[0] for c in text if c.isalpha()} - SHARED_SCRIPTS
-
-
-def drop_wrong_alphabet(entries):
-    """Drop strings with letters from an alphabet the language does not use.
-
-    Models sometimes slip a Russian or Thai word into another language. The
-    language's own alphabet is the one found in most of its strings.
-    """
-    counts = Counter(script for _, text in entries.values() for script in scripts_in(text))
-    main, uses = counts.most_common(1)[0] if counts else ("", 0)
-    allowed = {main} if uses > len(entries) / 3 else set()
-    return {k: v for k, v in entries.items() if not scripts_in(v[1]) - scripts_in(v[0]) - allowed}
-
-
 def current_entries(saved, en_flat):
-    return drop_wrong_alphabet(
+    return base.drop_wrong_alphabet(
         {k: saved[k] for k, text in en_flat.items() if k in saved and saved[k][0] == text}
     )
 
@@ -150,7 +133,7 @@ def apply_results(jobs, results, en_flat):
             else:
                 problems.append(f"{code} {key}: missing or changed placeholders")
     for code, entries in saved.items():
-        kept = drop_wrong_alphabet(entries)
+        kept = base.drop_wrong_alphabet(entries)
         problems += [f"{code} {key}: letters from another alphabet" for key in entries.keys() - kept.keys()]
         write_json(WORK / f"{code}.json", kept)
     return added, problems, (tokens_in, tokens_out)
@@ -177,6 +160,11 @@ def translate(args, languages):
     if args.local:
         return translate_local(args.local.rstrip("/"), languages, en_flat)
 
+    if args.cli:
+        return 1 if translate_cli(languages, en_flat) else 0
+
+    if base.anthropic is None:
+        sys.exit("Run `pip install anthropic`, or use --cli")
     client = base.anthropic.Anthropic()
     if pending:
         print(f"Resuming batch {pending['id']}; run again afterwards for anything it did not cover.")
@@ -211,26 +199,20 @@ def translate(args, languages):
     return 1 if problems else 0
 
 
-def tidy(source, text):
-    """Undo small formatting slips local models make."""
-    text = re.sub(r"<\s*(/?)\s*([a-zA-Z][\w-]*)\s*>", r"<\1\2>", text)
-    text = re.sub(r"\{\{\s*([^{}]+?)\s*\}\}", r"{{\1}}", text)
-    if "%%" not in source:
-        text = re.sub(r"%{2,}", "%", text)
-    return base.match_spacing(source, text)
+def translate_cli(languages, en_flat):
+    """Translate with the `claude` command; returns {code: [key, ...]} left in English."""
+    saved = {code: current_entries(load_language(code), en_flat) for code in languages}
+    work = {
+        code: [PROMPT_NAMES.get(code, name), [[k, t] for k, t in en_flat.items() if k not in saved[code]]]
+        for code, name in languages.items()
+    }
 
+    def save(code, entries):
+        saved[code] = base.drop_wrong_alphabet({**saved[code], **entries})
+        write_json(WORK / f"{code}.json", saved[code])
+        return entries.keys() & saved[code].keys()
 
-def looks_right(source, text):
-    """Stricter than tokens_match: also catches lost links and runaway output."""
-    def extras(value):
-        return Counter(re.findall(r"https?://[^\s<>\"']+|\n", value))
-
-    return (
-        bool(text)
-        and base.tokens_match(source, text)
-        and extras(source) == extras(text)
-        and len(text) <= 4 * len(source) + 40
-    )
+    return base.run_cli(work, save)
 
 
 def ask_local(url, language, items, temperature=0.2):
@@ -259,8 +241,8 @@ def ask_local(url, language, items, temperature=0.2):
     for entry in entries:
         if 0 <= entry["id"] < len(items):
             key, source = items[entry["id"]]
-            text = tidy(source, entry["text"])
-            if looks_right(source, text):
+            text = base.tidy(source, entry["text"])
+            if base.looks_right(source, text):
                 good[key] = [source, text]
     return good
 
@@ -286,7 +268,7 @@ def translate_local(url, languages, en_flat):
                 except BaseException:
                     pool.shutdown(cancel_futures=True)
                     raise
-            saved = drop_wrong_alphabet(saved)
+            saved = base.drop_wrong_alphabet(saved)
             write_json(WORK / f"{code}.json", saved)
             missing = [item for item in missing if item[0] not in saved]
         failed += len(missing)
@@ -299,8 +281,32 @@ def translate_local(url, languages, en_flat):
 
 def ssh(host, command, **kwargs):
     return subprocess.run(
-        ["ssh", "-o", "ConnectTimeout=15", host, command], check=True, timeout=180, **kwargs
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, command],
+        check=True, timeout=180, creationflags=base.NO_WINDOW, **kwargs
     )
+
+
+def fetch_live(host, root):
+    """Return the published files as {code: data}; English is "en"."""
+    command = f"cd {shlex.quote(root)}/translations && mkdir -p extra && tar -czf - en.json extra"
+    archive = ssh(host, command, stdout=subprocess.PIPE).stdout
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        return {
+            Path(member.name).stem: json.load(tar.extractfile(member))
+            for member in tar.getmembers()
+            if member.isfile() and member.name.endswith(".json")
+        }
+
+
+def keep_retired(data, live, en_flat):
+    """Add published strings that en.json no longer has; older app versions still use them."""
+    flat = base.flatten(data)
+    groups = {key.rsplit(".", n)[0] for key in en_flat for n in range(1, key.count(".") + 1)}
+    for key, text in base.flatten(live).items():
+        parents = {key.rsplit(".", n)[0] for n in range(1, key.count(".") + 1)}
+        if key not in en_flat and key not in flat and key not in groups and not parents & en_flat.keys():
+            base.set_path(data, key, text)
+    return data
 
 
 def publish(args, languages):
@@ -315,30 +321,36 @@ def publish(args, languages):
     if not ready:
         print("No finished languages to publish.")
         return 1
-    print(f"Ready: {', '.join(ready)}")
-    if args.dry_run:
-        return 0
     host, _, root = os.environ.get("ASCENDARA_API_SSH", "").partition(":")
     if not host or not root:
         sys.exit("Set ASCENDARA_API_SSH=user@host:/path/to/api")
 
+    live = fetch_live(host, root)
+    files = {c: keep_retired(d, live.get(c, {}), en_flat) for c, d in {**ready, "en": en_data}.items()}
+    files = {c: d for c, d in files.items() if d != live.get(c)}
+    if not files:
+        print("The published languages are already up to date.")
+        return 0
+    print(f"{len(files)} changed: {', '.join(files)}")
+    if args.dry_run:
+        return 0
+
     with tempfile.TemporaryDirectory() as folder:
         archive = Path(folder) / "languages.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
-            for code, data in {**ready, "en": en_data}.items():
+            for code, data in files.items():
                 file = Path(folder) / f"{code}.json"
                 write_json(file, data)
-                tar.add(file, arcname=file.name)
+                tar.add(file, arcname=file.name if code == "en" else f"extra/{file.name}")
         # Unpack beside the live files, then rename, so no request sees half a file.
         # The version is raised last: apps never see it before the files are in place.
         script = f"""set -e
 cd {shlex.quote(root)}/translations
-rm -rf .incoming && mkdir -p .incoming extra
+rm -rf .incoming && mkdir -p .incoming/extra extra
 tar -xzf - -C .incoming --no-same-owner
-cp -p en.json en.json.bak
-mv -f .incoming/en.json en.json
-mv -f .incoming/*.json extra/
-rmdir .incoming
+if [ -f .incoming/en.json ]; then cp -p en.json en.json.bak; mv -f .incoming/en.json en.json; fi
+find .incoming/extra -name '*.json' -exec mv -f {{}} extra/ \\;
+rm -rf .incoming
 version=$(($(cat LANG_VERSION.txt) + 1))
 printf %s "$version" > LANG_VERSION.txt.tmp && mv -f LANG_VERSION.txt.tmp LANG_VERSION.txt
 echo "Published language version $version"
@@ -353,9 +365,11 @@ def main():
     parser.add_argument("action", choices=["translate", "publish"])
     parser.add_argument("languages", nargs="*", help="language codes (default: every extra language)")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--cli", action="store_true", help="translate with the `claude` command's login")
     parser.add_argument("--local", nargs="?", const=LOCAL_URL, metavar="URL",
                         help=f"translate with a llama.cpp server (default {LOCAL_URL})")
     args = parser.parse_args()
+    sys.stdout.reconfigure(errors="replace")
     available = extra_languages()
     unknown = [c for c in args.languages if c not in available]
     if unknown:

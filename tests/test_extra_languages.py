@@ -63,7 +63,7 @@ class ExtraLanguages(unittest.TestCase):
 
     def translate(self, client):
         with mock.patch.object(base.anthropic, "Anthropic", lambda: client), redirect_stdout(io.StringIO()):
-            return extra.translate(argparse.Namespace(dry_run=False, local=None), {"ko": "Korean"})
+            return extra.translate(argparse.Namespace(dry_run=False, local=None, cli=False), {"ko": "Korean"})
 
     def test_language_list(self):
         languages = extra.extra_languages()
@@ -91,9 +91,9 @@ class ExtraLanguages(unittest.TestCase):
     def test_wrong_alphabet_is_dropped(self):
         entries = {str(i): ["Open", "Открыть"] for i in range(5)}
         entries.update(ok=["Use DLL", "DLL"], thai=["Hi", "สวัสดี"], same=["日本語 pack", "日本語 пакет"])
-        self.assertEqual(set(entries) - set(extra.drop_wrong_alphabet(entries)), {"thai"})
+        self.assertEqual(set(entries) - set(base.drop_wrong_alphabet(entries)), {"thai"})
         latin = {**{str(i): ["Open", "Öppna"] for i in range(9)}, "mixed": ["Colour", "Auraкleur"]}
-        self.assertEqual(set(latin) - set(extra.drop_wrong_alphabet(latin)), {"mixed"})
+        self.assertEqual(set(latin) - set(base.drop_wrong_alphabet(latin)), {"mixed"})
 
     def test_local_repairs_retries_and_leaves_bad_strings_out(self):
         strings = {"tag": "Hi <strong>{{name}}</strong>", "percent": "{{n}}% done", "flaky": "Go {{x}}", "bad": "Stop {{y}}"}
@@ -117,24 +117,77 @@ class ExtraLanguages(unittest.TestCase):
         self.assertEqual({k: v[1] for k, v in saved.items()}, {k: v for k, v in strings.items() if k != "bad"})
         self.assertEqual(calls, [4, 1, 1, 1, 1])
 
-    def test_publish_uploads_files_and_raises_version(self):
+    def test_cli_retries_in_smaller_groups(self):
+        strings = {"ok": "Hi", "flaky": "Go {{x}}", "bad": "Stop {{y}}"}
+        sizes = []
+
+        def ask(_name, items, _model):
+            sizes.append(len(items))
+            return {k: [t, mark(t)] for k, t in items if k == "ok" or (k == "flaky" and len(items) == 1)}
+
+        with mock.patch.object(base, "ask_cli", ask), redirect_stdout(io.StringIO()):
+            self.assertEqual(extra.translate_cli({"ko": "Korean"}, strings), {"ko": ["bad"]})
+        self.assertEqual(sorted(sizes), [1, 1, 2, 3])
+        self.assertEqual(set(extra.load_language("ko")), {"ok", "flaky"})
+
+    def test_built_in_updates_changed_english_only(self):
+        folder = self.folder / "src"
+        folder.mkdir()
+        sources = self.folder / "sources.json"
+        en = {"a": {"same": "Same", "changed": "New words", "new": "Added"}}
+        (folder / "en.json").write_text(json.dumps(en))
+        for code in base.LANGUAGES:
+            (folder / f"{code}.json").write_text(json.dumps({"a": {"changed": "old", "same": "kept"}}))
+        sources.write_text(json.dumps({"a.same": base.fingerprint("Same"), "a.changed": base.fingerprint("Old words")}))
+        calls = []
+
+        def ask(name, items, _model):
+            calls.append([k for k, _ in items])
+            return {k: [t, mark(t)] for k, t in items if name != "German" or k != "a.changed"}
+
+        with mock.patch.object(base, "TRANSLATIONS", folder), mock.patch.object(base, "SOURCES", sources), \
+                mock.patch.object(base, "ask_cli", ask), redirect_stdout(io.StringIO()):
+            self.assertEqual(base.translate_built_in(list(base.LANGUAGES)), {"de": ["a.changed"]})
+            self.assertTrue(all("a.same" not in keys for keys in calls))
+            self.assertEqual(json.loads((folder / "es.json").read_text()),
+                             {"a": {"same": "kept", "changed": "XNew words", "new": "XAdded"}})
+            # A failed string shows English, never the old meaning, and is retried.
+            self.assertEqual(json.loads((folder / "de.json").read_text()), {"a": {"same": "kept", "new": "XAdded"}})
+            calls.clear()
+            base.translate_built_in(list(base.LANGUAGES))
+            self.assertEqual({tuple(k) for k in calls}, {("a.changed",)})
+
+    def test_stops_after_repeated_errors(self):
+        def ask(*_):
+            raise RuntimeError("usage limit")
+
+        strings = {str(i): "Hi" for i in range(base.BATCH_SIZE * 10)}
+        with mock.patch.object(base, "ask_cli", ask), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            extra.translate_cli({"ko": "Korean"}, strings)
+
+    def test_publish_uploads_changes_once_and_keeps_retired_strings(self):
         self.translate(FakeClient())
         live = self.folder / "api" / "translations"
-        live.mkdir(parents=True)
-        (live / "en.json").write_text('{"old":"1"}')
+        (live / "extra").mkdir(parents=True)
+        first = next(iter(extra.english()[1]))
+        (live / "en.json").write_text(json.dumps({"old": {"x": "1"}, first.split(".")[0]: "was text"}))
+        (live / "extra" / "ko.json").write_text('{"old":{"x":"2"}}')
+        (live / "extra" / "da.json").write_text('{"old":{"x":"3"}}')
         (live / "LANG_VERSION.txt").write_text("44")
         bash = os.environ.get("TEST_BASH", "bash")
 
-        def local(_host, script, stdin):
+        def local(_host, script, stdin=None, stdout=None):
             script = script.replace("cd /api/", f"cd '{(self.folder / 'api').as_posix()}'/")
-            subprocess.run([bash, "-c", script], stdin=stdin, check=True, capture_output=True)
+            return subprocess.run([bash, "-c", script], stdin=stdin, check=True, stdout=subprocess.PIPE)
 
-        with mock.patch.object(extra, "ssh", local), redirect_stdout(io.StringIO()), \
-                mock.patch.dict(os.environ, {"ASCENDARA_API_SSH": "user@host:/api"}):
-            self.assertEqual(extra.publish(argparse.Namespace(dry_run=False), {"ko": "Korean", "sv": "Swedish"}), 0)
+        for _ in range(2):  # the second run finds nothing to do
+            with mock.patch.object(extra, "ssh", local), redirect_stdout(io.StringIO()), \
+                    mock.patch.dict(os.environ, {"ASCENDARA_API_SSH": "user@host:/api"}):
+                self.assertEqual(extra.publish(argparse.Namespace(dry_run=False), {"ko": "Korean", "sv": "Swedish"}), 0)
         self.assertEqual((live / "LANG_VERSION.txt").read_text(), "45")
-        self.assertEqual([p.name for p in (live / "extra").iterdir()], ["ko.json"])
-        self.assertEqual(json.loads((live / "en.json").read_text("utf-8")), extra.english()[0])
+        self.assertEqual(sorted(p.name for p in (live / "extra").iterdir()), ["da.json", "ko.json"])
+        self.assertEqual(json.loads((live / "en.json").read_text("utf-8")), {**extra.english()[0], "old": {"x": "1"}})
+        self.assertEqual(json.loads((live / "extra" / "ko.json").read_text("utf-8"))["old"], {"x": "2"})
         self.assertTrue((live / "en.json.bak").exists())
         self.assertFalse((live / ".incoming").exists())
 

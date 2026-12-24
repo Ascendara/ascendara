@@ -1,8 +1,13 @@
-`en.json` is the original language file. All other built-in languages
-in Ascendara were generated from this file using Google Translate.
-json-translator is used to mass-translate the English file into the
-main languages listed below. You can check it out here:
-https://github.com/mololab/json-translator
+`en.json` is the original language file, and the only one to edit by hand. The
+other languages are translated from it with Claude. After adding or changing
+English text, bring every language up to date with:
+
+```bash
+python scripts/sync_languages.py
+```
+
+It translates only strings that are new or whose English text changed.
+`scripts/translation-sources.json` records which English text was translated.
 
 Built-in translated languages:
 
@@ -20,9 +25,8 @@ Built-in translated languages:
 
 Ascendara also supports about 90 extra languages. These are not included by
 default. When you select one in the app, Ascendara downloads the finished file
-from the Ascendara API. Maintainers create and publish those files with
-`scripts/extra_languages.py`, using Claude or a free model on their own PC
-(`--local`):
+from the Ascendara API. Maintainers publish those files with
+`python scripts/sync_languages.py --publish`:
 https://ascendara.app/docs/binary-tool/language-translator
 
 Since every translation is based on the English file, accuracy isn’t perfect.
