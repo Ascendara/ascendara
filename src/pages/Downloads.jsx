@@ -202,6 +202,13 @@ const LARGE_FILE_BYTES = 256 * 1024 * 1024;
 const FILE_REMOVED_PATTERN =
   /^Could not move [\s\S]*(os error 2\b|cannot find the file specified)|^Extracted files are still missing/i;
 
+// The host answered, but the file behind the link no longer exists there.
+const FILE_GONE_PATTERN =
+  /^(?:Download server rejected the request|Buzzheavier file not found) \(HTTP 404\)/;
+
+// The system's own "disk full" error, whose text follows the Windows language.
+const DISK_FULL_PATTERN = /\(os error (?:28|112)\)/;
+
 const IconAction = ({ label, icon: Icon, onClick, disabled, spinning, className }) => (
   <Tooltip>
     <TooltipTrigger asChild>
@@ -1984,7 +1991,8 @@ const DownloadCard = ({
     if (!message) return false;
     return (
       predefinedErrorPatterns.some(pattern => message.includes(pattern)) ||
-      FILE_REMOVED_PATTERN.test(message)
+      FILE_REMOVED_PATTERN.test(message) ||
+      FILE_GONE_PATTERN.test(message)
     );
   };
 
@@ -2055,6 +2063,7 @@ const DownloadCard = ({
     if (msg.includes("download_connection_error"))
       return t("downloads.connectionResetError");
     if (msg.includes("HTTP 410")) return t("downloads.resourceGoneError");
+    if (FILE_GONE_PATTERN.test(msg)) return t("downloads.fileGoneError");
     if (msg.includes("[Errno 28] No space left on device"))
       return t(
         "downloads.noSpaceLeftError",
@@ -2073,7 +2082,10 @@ const DownloadCard = ({
         "Connection interrupted. Try Single Stream Download in Settings."
       );
     if (msg.startsWith("Extraction recovery cancelled"))
-      return t("downloads.extractionStoppedError");
+      return DISK_FULL_PATTERN.test(msg) || msg.includes("Insufficient disk space")
+        ? t("downloads.extractionDiskFullError")
+        : t("downloads.extractionStoppedError");
+    if (DISK_FULL_PATTERN.test(msg)) return t("downloads.noSpaceLeftError");
     return msg.length > 200 ? t("downloads.genericDownloadError") : msg;
   };
   const errorMessage = getErrorMessage();
