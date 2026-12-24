@@ -35,6 +35,10 @@ const LAUNCHER_MAX_SECONDS: f64 = 15.0;
 const STARTUP_GRACE_SECONDS: f64 = 60.0;
 const EXIT_GRACE_SECONDS: f64 = 5.0;
 const PLAY_TIME_INTERVAL: i64 = 180;
+// Shorter runs are launches that didn't turn into play
+const MIN_SESSION_SECONDS: i64 = 60;
+// The app keeps the same limit, see electron/modules/library/sessionHistory.js
+const MAX_SESSIONS: usize = 200;
 
 pub fn py_bool(b: bool) -> &'static str {
     if b {
@@ -88,8 +92,45 @@ fn update_launch_count(file_path: &str, increment: bool) {
     }
 }
 
+/// One run of a game. Saved along with every playTime update, so a session cut
+/// short by a crash or power loss still counts up to its last interval.
+struct Session {
+    started_at: String,
+    seconds: i64,
+    crashed: bool,
+}
+
+impl Session {
+    fn start() -> Self {
+        let started_at = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
+        Session { started_at, seconds: 0, crashed: false }
+    }
+
+    /// Add this session to the game's `sessions`, or bring its entry up to date.
+    fn save_to(&self, game: &mut Value) -> Result<()> {
+        if self.seconds < MIN_SESSION_SECONDS {
+            return Ok(());
+        }
+        let mut entry = json!({ "startedAt": self.started_at, "seconds": self.seconds });
+        if self.crashed {
+            set_key(&mut entry, "crashed", json!(true))?;
+        }
+        let mut sessions = match game.get_mut("sessions").map(Value::take) {
+            Some(Value::Array(sessions)) => sessions,
+            _ => Vec::new(),
+        };
+        match sessions.iter_mut().rev().find(|s| s["startedAt"] == entry["startedAt"]) {
+            Some(saved) => *saved = entry,
+            None => sessions.push(entry),
+        }
+        let excess = sessions.len().saturating_sub(MAX_SESSIONS);
+        sessions.drain(..excess);
+        set_key(game, "sessions", Value::Array(sessions))
+    }
+}
+
 /// Update playTime in the game's JSON file, or its entry in games.json for custom games.
-fn update_play_time(file_path: &str, custom_entry: Option<&Value>, seconds: i64) {
+fn update_play_time(file_path: &str, custom_entry: Option<&Value>, seconds: i64, session: &Session) {
     info!(
         "[ENTRY] update_play_time(file_path={file_path}, is_custom_game={}, add={seconds})",
         py_bool(custom_entry.is_some())
@@ -101,6 +142,7 @@ fn update_play_time(file_path: &str, custom_entry: Option<&Value>, seconds: i64)
                 for game in games_mut(&mut data)? {
                     if !jsonfile::truthy(game.get("_isDeleted")) && game.get("executable") == entry.get("executable") {
                         jsonfile::add_number(game, "playTime", seconds, false)?;
+                        session.save_to(game)?;
                         let name = first_truthy(&[game.get("game"), game.get("name"), entry.get("name")], "Unknown");
                         info!("Updated play time for custom game {name}: {} seconds", game["playTime"]);
                         break;
@@ -109,6 +151,7 @@ fn update_play_time(file_path: &str, custom_entry: Option<&Value>, seconds: i64)
             }
             None => {
                 jsonfile::add_number(&mut data, "playTime", seconds, false)?;
+                session.save_to(&mut data)?;
                 let name = first_truthy(&[data.get("game"), data.get("name")], "Regular Game");
                 info!("Updated play time for game {name}: {} seconds", data["playTime"]);
             }
@@ -359,9 +402,10 @@ impl Game {
         self.games_json_path.as_deref().or(self.json_file_path.as_deref())
     }
 
-    fn add_play_time(&self, seconds: i64) {
+    fn add_play_time(&self, seconds: i64, session: &mut Session) {
+        session.seconds += seconds;
         if let Some(file) = self.play_time_file() {
-            update_play_time(file, self.custom_entry(), seconds);
+            update_play_time(file, self.custom_entry(), seconds, session);
         }
     }
 }
@@ -671,6 +715,7 @@ fn run_session(opts: &Options, game: &Game, rpc: Option<discord_rich_presence::D
     }
     let Some(mut process) = launch(opts, game, runner.as_ref())? else { return Ok(()) };
 
+    let mut session = Session::start();
     let start = Instant::now();
     let now = || start.elapsed().as_secs_f64();
     let mut last_update = 0.0;
@@ -824,7 +869,7 @@ fn run_session(opts: &Options, game: &Game, rpc: Option<discord_rich_presence::D
 
         let elapsed = (current_time - last_update) as i64;
         if game_alive && elapsed >= PLAY_TIME_INTERVAL {
-            game.add_play_time(PLAY_TIME_INTERVAL);
+            game.add_play_time(PLAY_TIME_INTERVAL, &mut session);
             last_update = current_time;
             info!("Interval reached: Added 180 seconds to {game_name}");
         }
@@ -849,7 +894,7 @@ fn run_session(opts: &Options, game: &Game, rpc: Option<discord_rich_presence::D
     // sessions and the final partial interval still count
     let leftover_seconds = (session_end_time - last_update) as i64;
     if leftover_seconds > 0 {
-        game.add_play_time(leftover_seconds);
+        game.add_play_time(leftover_seconds, &mut session);
         info!("Final playtime update: added {leftover_seconds} leftover second(s) for {game_name}");
     }
 
@@ -862,9 +907,10 @@ fn run_session(opts: &Options, game: &Game, rpc: Option<discord_rich_presence::D
 
     // The return code only describes the game when no separate process spawned
     // by a launcher/stub ended up being tracked
+    session.crashed = !was_stopped && !tracked_related_process && is_abnormal_exit(return_code);
     let last_session = json!({
         "seconds": (session_end_time as i64).max(0),
-        "crashed": !was_stopped && !tracked_related_process && is_abnormal_exit(return_code),
+        "crashed": session.crashed,
         "endedAt": chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.6f").to_string(),
     });
     info!("Session summary for {game_name}: {last_session}");
@@ -910,6 +956,7 @@ fn run_session(opts: &Options, game: &Game, rpc: Option<discord_rich_presence::D
             if is_live_entry_for(entry, exe_path) {
                 set_key(entry, "isRunning", json!(false))?;
                 set_key(entry, "lastSession", last_session.clone())?;
+                session.save_to(entry)?;
                 info!("Set isRunning=False for custom game {game_name}");
                 break;
             }
@@ -919,6 +966,7 @@ fn run_session(opts: &Options, game: &Game, rpc: Option<discord_rich_presence::D
         let mut data = jsonfile::read(json_file_path)?;
         set_key(&mut data, "isRunning", json!(false))?;
         set_key(&mut data, "lastSession", last_session)?;
+        session.save_to(&mut data)?;
         info!("Set isRunning=False for game {game_name}");
         jsonfile::atomic_write(json_file_path, &data)?;
     }
@@ -948,6 +996,40 @@ mod tests {
             assert!(!is_abnormal_exit(Some(-2)));
             assert!(!is_abnormal_exit(Some(-1)));
         }
+    }
+
+    #[test]
+    fn sessions_are_kept_per_run() {
+        let mut game = json!({ "game": "G", "sessions": "broken" });
+        let mut session = Session { started_at: "a".into(), seconds: 30, crashed: false };
+        session.save_to(&mut game).unwrap();
+        assert_eq!(game["sessions"], "broken");
+        session.seconds = 180;
+        session.save_to(&mut game).unwrap();
+        session.seconds = 200;
+        session.crashed = true;
+        session.save_to(&mut game).unwrap();
+        assert_eq!(game["sessions"], json!([{ "startedAt": "a", "seconds": 200, "crashed": true }]));
+        for i in 0..MAX_SESSIONS {
+            Session { started_at: i.to_string(), seconds: 60, crashed: false }.save_to(&mut game).unwrap();
+        }
+        let sessions = game["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), MAX_SESSIONS);
+        assert_eq!(sessions[0]["startedAt"], "0");
+    }
+
+    #[test]
+    fn play_time_and_session_are_saved_together() {
+        let path = std::env::temp_dir().join(format!("agh-session-{}.json", std::process::id()));
+        let file = path.to_string_lossy().into_owned();
+        std::fs::write(&path, r#"{"games":[{"game":"Other","executable":"b"},{"game":"G","executable":"a","playTime":10}]}"#).unwrap();
+        let entry = json!({ "game": "G", "executable": "a" });
+        update_play_time(&file, Some(&entry), 180, &Session { started_at: "s".into(), seconds: 180, crashed: false });
+        let data = jsonfile::read(&file).unwrap();
+        assert_eq!(data["games"][1]["playTime"], 190);
+        assert_eq!(data["games"][1]["sessions"], json!([{ "startedAt": "s", "seconds": 180 }]));
+        assert!(data["games"][0].get("sessions").is_none());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
