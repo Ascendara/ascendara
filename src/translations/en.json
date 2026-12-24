@@ -1706,7 +1706,7 @@
       "submitting": "Submitting report...",
       "success": "Report submitted successfully!",
       "title": "Report Issue",
-      "tooVague": "That's not really explaining anything. Reports only include what you write here, so please be a little more descriptive: what were you doing, and what went wrong?"
+      "tooVague": "That's not really explaining anything. Please be a little more descriptive: what were you doing, and what went wrong?"
     },
     "reportIssue": "Report Issue",
     "reportToAscendara": "Report to Ascendara",

@@ -58,16 +58,52 @@ const buildDetails = (game, downloadingData, errorMessage) =>
     `• Timestamp: ${new Date().toISOString()}`,
   ].join("\n");
 
-const postReport = async (path, body) =>
-  fetch(`${API_URL}${path}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${await fetchAuthToken()}`,
-      ...(await getReporterHeaders()),
-    },
-    body: JSON.stringify(body),
-  });
+export const postReport = async (path, body) => {
+  const submit = async () =>
+    fetch(`${API_URL}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${await fetchAuthToken()}`,
+        ...(await getReporterHeaders()),
+      },
+      body: JSON.stringify(body),
+    });
+  const response = await submit();
+  // An expired token is worth one more try with a fresh one
+  return response.status === 401 ? submit() : response;
+};
+
+export const readReportLogs = () => window.electron.getReportLogs().catch(() => ({}));
+
+export const IncludeLogsOption = ({ checked, onChange, disabled }) => {
+  const { t } = useLanguage();
+  return (
+    <div
+      className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 text-sm"
+      onClick={() => !disabled && onChange(!checked)}
+    >
+      <Checkbox
+        checked={checked}
+        onCheckedChange={onChange}
+        onClick={event => event.stopPropagation()}
+        disabled={disabled}
+        className="mt-0.5"
+      />
+      <span className="space-y-1">
+        <span className="flex items-center gap-2 font-medium text-foreground">
+          <FileText className="h-4 w-4" />
+          {t("downloads.reportDialog.includeLogs")}
+        </span>
+        <span className="block text-xs text-muted-foreground">
+          {t("downloads.reportDialog.includeLogsDesc", {
+            files: LOG_FILES.join(", "),
+          })}
+        </span>
+      </span>
+    </div>
+  );
+};
 
 /**
  * Sends a download error report. Returns the response so callers can tell a
@@ -87,7 +123,7 @@ const sendDownloadReport = async ({
     details,
     gameName: game.game,
   };
-  const logs = includeLogs ? await window.electron.getReportLogs().catch(() => ({})) : {};
+  const logs = includeLogs ? await readReportLogs() : {};
   const state = { ...downloadingData };
   delete state.ownerPid;
   let response = await postReport("/app/reports", {
@@ -213,29 +249,11 @@ export default function DownloadReportDialog({
             </ul>
           </div>
 
-          <div
-            className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3"
-            onClick={() => !sending && setIncludeLogs(value => !value)}
-          >
-            <Checkbox
-              checked={includeLogs}
-              onCheckedChange={setIncludeLogs}
-              onClick={event => event.stopPropagation()}
-              disabled={sending}
-              className="mt-0.5"
-            />
-            <span className="space-y-1">
-              <span className="flex items-center gap-2 font-medium text-foreground">
-                <FileText className="h-4 w-4" />
-                {t("downloads.reportDialog.includeLogs")}
-              </span>
-              <span className="block text-xs text-muted-foreground">
-                {t("downloads.reportDialog.includeLogsDesc", {
-                  files: LOG_FILES.join(", "),
-                })}
-              </span>
-            </span>
-          </div>
+          <IncludeLogsOption
+            checked={includeLogs}
+            onChange={setIncludeLogs}
+            disabled={sending}
+          />
 
           <div className="space-y-2">
             <Label htmlFor="download-report-note" className="text-foreground">

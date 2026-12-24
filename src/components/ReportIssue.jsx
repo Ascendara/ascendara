@@ -23,8 +23,11 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { toast } from "sonner";
-import { API_URL } from "@/config/api";
-import { getReporterHeaders } from "@/services/firebase/firebaseService";
+import {
+  IncludeLogsOption,
+  postReport,
+  readReportLogs,
+} from "@/components/download/DownloadReportDialog";
 import { isReportDetailsTooVague } from "@/lib/reportDetails";
 
 // The value is what shows up as the report's category on the Discord side
@@ -39,14 +42,10 @@ const ISSUE_CATEGORIES = [
 
 const MAX_DETAILS_LENGTH = 2000;
 
-const getToken = async () => {
-  const { getAuthToken } = await import("@/utils/authHelper");
-  return getAuthToken();
-};
-
 const ReportIssue = ({ isOpen, onClose }) => {
   const [category, setCategory] = useState("");
   const [details, setDetails] = useState("");
+  const [includeLogs, setIncludeLogs] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const { t } = useLanguage();
   const detailsTooVague = isReportDetailsTooVague(details);
@@ -57,6 +56,7 @@ const ReportIssue = ({ isOpen, onClose }) => {
     if (!isOpen) {
       setCategory("");
       setDetails("");
+      setIncludeLogs(true);
     }
   }, [isOpen]);
 
@@ -75,27 +75,32 @@ const ReportIssue = ({ isOpen, onClose }) => {
 
     setIsLoading(true);
     try {
-      const body = JSON.stringify({
+      const report = {
         reportType: "AscendaraApp",
         reason: category,
         details: details.trim(),
+      };
+      let response = await postReport("/app/reports", {
+        ...report,
+        // The report channel shows the note, not the details
+        userNote: report.details,
+        context: {
+          platform: window.electron.getPlatform(),
+          appVersion: __APP_VERSION__,
+        },
+        logs: includeLogs ? await readReportLogs() : {},
       });
-      const submit = async () =>
-        fetch(`${API_URL}/app/report/feature`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            // Get a fresh token for each request to ensure timestamp validity
-            Authorization: `Bearer ${await getToken()}`,
-            ...(await getReporterHeaders()),
-          },
-          body,
-        });
-
-      let response = await submit();
-      // If token is expired or invalid, try once more with a new token
-      if (response.status === 401) {
-        response = await submit();
+      // An API without the report inbox yet still takes the plain report
+      if (response.status === 404 || response.status === 405) {
+        response = await postReport("/app/report/feature", report);
+      }
+      if (response.status === 426) {
+        toast.error(t("downloads.reportDialog.updateRequired"));
+        return;
+      }
+      if (response.status === 429) {
+        toast.error(t("downloads.reportDialog.rateLimited"));
+        return;
       }
       if (!response.ok) {
         throw new Error("Failed to submit report");
@@ -196,6 +201,12 @@ const ReportIssue = ({ isOpen, onClose }) => {
               <span>{t("common.reportDialog.tooVague")}</span>
             </div>
           )}
+
+          <IncludeLogsOption
+            checked={includeLogs}
+            onChange={setIncludeLogs}
+            disabled={isLoading}
+          />
 
           <DialogFooter>
             <Button
