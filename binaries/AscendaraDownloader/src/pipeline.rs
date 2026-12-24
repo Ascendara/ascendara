@@ -982,6 +982,10 @@ impl Job {
             });
             let reason = failure_reason(&error);
             log::warn!("Extraction of {} failed ({reason}): {error:#}", archive::display_name(path));
+            if reason == "disk" {
+                let size = std::fs::metadata(path).map(|m| util::read_size(m.len() as f64)).unwrap_or_else(|_| "gone".into());
+                log::warn!("Drive at the time: {}; archive {size}", util::describe_volume(&self.game_dir));
+            }
             let mut failure = anyhow!("{error:#}");
             // Part of an archive extracting in place is already gone: resume it, never replace it.
             if reason == "damaged" && !manual && !redownloaded && !self.local_only && !inplace::started(path) {
@@ -1386,7 +1390,10 @@ pub fn failure_reason(error: &anyhow::Error) -> &'static str {
     {
         return "security";
     }
-    if text.contains("disk space") || text.contains("no space left") || text.contains("not enough space") {
+    if text.contains("disk space") || text.contains("no space left") || text.contains("not enough space")
+        // Windows words this in its own language
+        || text.contains("(os error 112)")
+    {
         return "disk";
     }
     if error.chain().any(|c| c.is::<Damaged>() || c.is::<ErrorPage>() || c.is::<ChecksumMismatch>()) {
@@ -1661,6 +1668,7 @@ mod tests {
         assert_eq!(failure_reason(&anyhow::Error::new(Damaged("x".into()))), "damaged");
         assert_eq!(failure_reason(&anyhow::Error::new(WrongPassword("x".into()))), "password");
         assert_eq!(failure_reason(&anyhow!("Insufficient disk space for extraction")), "disk");
+        assert_eq!(failure_reason(&anyhow!("Espacio en disco insuficiente. (os error 112)")), "disk");
         assert_eq!(failure_reason(&anyhow!("Access is denied. (os error 5)")), "blocked");
         assert_eq!(failure_reason(&anyhow!("Could not move a to b: virus (os error 225)")), "security");
         assert_eq!(user_message(&anyhow!("Connection broken: the connection stalled")), "download_connection_error");

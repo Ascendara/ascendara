@@ -194,6 +194,53 @@ fn platform_free_space(path: &Path) -> Result<u64> {
     Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
 }
 
+/// Free space, file system and drive type for the log, to explain "disk full"
+/// errors on drives that seem to have room.
+pub fn describe_volume(path: &Path) -> String {
+    let free = free_space(path).map(|f| read_size(f as f64)).unwrap_or_else(|_| "unknown".into());
+    format!("{free} free, {}", platform_volume(path))
+}
+
+#[cfg(windows)]
+fn platform_volume(path: &Path) -> String {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationW, GetVolumePathNameW};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut root = [0u16; 1024];
+    if unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
+        return "unknown volume".into();
+    }
+    let kind = match unsafe { GetDriveTypeW(root.as_ptr()) } {
+        2 => "removable",
+        3 => "fixed",
+        4 => "network",
+        6 => "RAM disk",
+        _ => "unknown",
+    };
+    let mut name = [0u16; 64];
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    };
+    let end = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+    let system = if ok == 0 { "unknown file system".into() } else { String::from_utf16_lossy(&name[..end]) };
+    format!("{system}, {kind} drive")
+}
+
+#[cfg(unix)]
+fn platform_volume(path: &Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).map(|m| format!("device {}", m.dev())).unwrap_or_else(|_| "unknown volume".into())
+}
+
 /// True for errors that Windows raises while security software or the indexer
 /// briefly holds a file open.
 pub fn is_transient_lock(error: &std::io::Error) -> bool {
@@ -408,6 +455,12 @@ pub fn init_logging(echo: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volumes_are_described() {
+        let text = describe_volume(&std::env::temp_dir());
+        assert!(text.contains(" free, ") && !text.contains("unknown"), "{text}");
+    }
 
     #[test]
     fn member_names() {
