@@ -18,7 +18,6 @@ export const baseLanguages = {
 
 // Every language Ascendara offers, bundled or downloaded on first use
 export const languageCatalog = Object.entries({ ...extraLanguages, ...baseLanguages })
-  .filter(([id]) => id !== "iw") // old code for Hebrew, listed as "he"
   .map(([id, info]) => ({ id, ...info }))
   .sort((a, b) => a.name.localeCompare(b.name, "en"));
 

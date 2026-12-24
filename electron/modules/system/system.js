@@ -735,7 +735,9 @@ function registerSystemHandlers() {
         : []),
       // Ascendara Safekeep's vault only protects the spare DLLs if the user's
       // antivirus is told to trust it, so it rides along with this exclusion.
-      ...(settings.safekeep ? [require("../downloads/safekeep").vaultRoot(settings)] : []),
+      ...(settings.safekeep
+        ? [require("../downloads/safekeep").vaultRoot(settings)]
+        : []),
     ].filter(Boolean);
     if (directories.length === 0) {
       return fail("noDirectories", "Choose a download folder first.");
@@ -1137,7 +1139,6 @@ function registerSystemHandlers() {
         ["AscendaraCrashReporter", "target/release/AscendaraCrashReporter"],
         ["AscendaraDownloader", "target/release/AscendaraDownloader"],
         ["AscendaraGameHandler", "target/release/AscendaraGameHandler"],
-        ["AscendaraLanguageTranslation", "src/AscendaraLanguageTranslation.py"],
         ["AscendaraAchievementWatcher", "dist/AscendaraAchievementWatcher"],
       ];
       for (const [name, source] of helpers) {

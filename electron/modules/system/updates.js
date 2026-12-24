@@ -412,30 +412,17 @@ async function checkReferenceLanguage() {
     if (version === timestamp.extraLangVer && timestamp.extraLangUpdateFormat === 2)
       return;
     translationUpdateInProgress = true;
-    const reference = await axios.get(`${API_URL}/language/en`, {
-      timeout: 30000,
-    });
-    if (
-      !reference.data ||
-      typeof reference.data !== "object" ||
-      Array.isArray(reference.data) ||
-      !Object.keys(reference.data).length
-    ) {
-      throw new Error("Invalid English reference language");
-    }
-    // Every language uses the same source snapshot. No command-line key limit and
-    // no independent updater process racing an interactive translation.
     let allSucceeded = true;
     for (const file of files) {
       try {
         await runTranslation(file.slice(0, -5), {
-          updateKeys: true,
-          source: reference.data,
           version,
         });
       } catch (error) {
-        allSucceeded = false;
         console.error(`Failed to update language ${file}:`, error);
+        // Retrying can't help a language the API doesn't have, so keep its file.
+        if (error.unpublished) continue;
+        allSucceeded = false;
         // Leave the old version in place so the next check retries missing work.
         if (isTranslationRunning() || /cancelled/i.test(error.message)) break;
       }

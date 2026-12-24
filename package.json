@@ -232,10 +232,6 @@
           "to": "."
         },
         {
-          "from": "binaries/AscendaraLanguageTranslation/dist/AscendaraLanguageTranslation",
-          "to": "."
-        },
-        {
           "from": "binaries/AscendaraAchievementWatcher/dist/AscendaraAchievementWatcher",
           "to": "."
         }
@@ -310,10 +306,6 @@
         },
         {
           "from": "binaries/AscendaraNotificationHelper/dist/AscendaraNotificationHelper",
-          "to": "."
-        },
-        {
-          "from": "binaries/AscendaraLanguageTranslation/dist/AscendaraLanguageTranslation",
           "to": "."
         },
         {

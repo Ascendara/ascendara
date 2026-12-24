@@ -127,13 +127,6 @@ const steamGridDbApiKey = null; // Now handled by backend proxy
 const imageKey = process.env.REACT_APP_IMAGE_KEY || config.IMAGE_KEY || null;
 const clientId = process.env.REACT_APP_DISCKEY || config.DISCKEY;
 
-// Returns the Python interpreter path: venv if set up, otherwise system python3
-function getPythonPath() {
-  if (isWindows) return "python";
-  const venvPython = path.join(os.homedir(), ".ascendara", "venv", "bin", "python3");
-  return fs.existsSync(venvPython) ? venvPython : "python3";
-}
-
 // Helpers written in Rust are built with cargo instead of PyInstaller.
 const CARGO_HELPERS = new Set(["AscendaraDownloader"]);
 
@@ -152,9 +145,6 @@ function getLudusaviPath() {
 
 // Tool executables mapping
 const toolExecutables = {
-  translator: isWindows
-    ? "AscendaraLanguageTranslation.exe"
-    : "AscendaraLanguageTranslation",
   ludusavi: isWindows ? "ludusavi.exe" : "ludusavi",
 };
 
@@ -272,7 +262,6 @@ module.exports = {
   clientId,
   toolExecutables,
   DEPENDENCY_REGISTRY_PATHS,
-  getPythonPath,
   getHelperPath,
   getLudusaviPath,
   isLinux,

@@ -50,13 +50,6 @@ const ALL_SIDECARS = [
     source: "https://developer.valvesoftware.com/wiki/SteamCMD#Downloading_SteamCMD",
   },
   {
-    id: "translator",
-    name: "Language Translator",
-    description: "Automatically translate Ascendara UI text",
-    source:
-      "https://github.com/Ascendara/ascendara/tree/main/binaries/AscendaraLanguageTranslation/src",
-  },
-  {
     id: "downloader",
     name: "Download Manager",
     description:
@@ -197,9 +190,8 @@ const SidecarAndDependencies = () => {
         }));
       }
     };
-    const unsubscribe = window.electron.onDependencyInstallationStatus(
-      handleDependencyStatus
-    );
+    const unsubscribe =
+      window.electron.onDependencyInstallationStatus(handleDependencyStatus);
     return () => {
       unsubscribe();
     };
@@ -329,8 +321,16 @@ const SidecarAndDependencies = () => {
             };
           }
           // List of supported tools on Linux
-          const linuxSupported = ["ludusavi", "watchdog", "downloader", "localrefresh",
-                                  "gofilehelper", "crashreporter", "notification", "gamehandler"];
+          const linuxSupported = [
+            "ludusavi",
+            "watchdog",
+            "downloader",
+            "localrefresh",
+            "gofilehelper",
+            "crashreporter",
+            "notification",
+            "gamehandler",
+          ];
           return {
             ...sc,
             installed: installed.includes(sc.id),
@@ -446,7 +446,7 @@ const SidecarAndDependencies = () => {
                   return (
                     <div
                       key={sidecar.id}
-                      className="group relative flex min-h-[170px] flex-col rounded-xl bg-card/90 shadow p-5 transition-all duration-300 hover:shadow-lg"
+                      className="group relative flex min-h-[170px] flex-col rounded-xl bg-card/90 p-5 shadow transition-all duration-300 hover:shadow-lg"
                     >
                       {/* Name at the top, large and bold */}
                       <div className="mb-2 flex items-center gap-2">
@@ -507,7 +507,7 @@ const SidecarAndDependencies = () => {
               {dependencies.map(dep => (
                 <div
                   key={dep.name}
-                  className="flex items-center gap-4 rounded-lg bg-card/80 shadow p-4"
+                  className="flex items-center gap-4 rounded-lg bg-card/80 p-4 shadow"
                 >
                   {dependencyStatus?.[dep.name]?.icon}
                   <div className="flex-1">

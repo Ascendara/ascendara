@@ -33,7 +33,6 @@ export const extraLanguages = {
   id: { name: "Indonesian", nativeName: "Bahasa Indonesia" },
   ig: { name: "Igbo", nativeName: "Igbo" },
   is: { name: "Icelandic", nativeName: "Íslenska" },
-  iw: { name: "Hebrew", nativeName: "עברית" },
   jw: { name: "Javanese", nativeName: "Basa Jawa" },
   ka: { name: "Georgian", nativeName: "ქართული" },
   kk: { name: "Kazakh", nativeName: "Қазақ тілі" },

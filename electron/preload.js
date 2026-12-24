@@ -312,9 +312,6 @@ contextBridge.exposeInMainWorld("electron", {
   //===========================================================================
   // LANGUAGE & TRANSLATIONS
   //===========================================================================
-  downloadLanguage: langCode => ipcRenderer.invoke("download-language", langCode),
-  saveLanguageFile: (langCode, content) =>
-    ipcRenderer.invoke("save-language-file", langCode, content),
   getLanguageFile: langCode => ipcRenderer.invoke("get-language-file", langCode),
   startTranslation: langCode => ipcRenderer.invoke("start-translation", langCode),
   cancelTranslation: () => ipcRenderer.invoke("cancel-translation"),

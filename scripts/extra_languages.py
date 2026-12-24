@@ -63,8 +63,7 @@ SHARED_SCRIPTS = {"LATIN", "MODIFIER", "MICRO", "FEMININE", "MASCULINE", "FULLWI
 
 def extra_languages():
     source = (base.ROOT / "src" / "lib" / "extraLanguages.js").read_text(encoding="utf-8")
-    # "iw" is the old code for Hebrew; the app only offers "he".
-    return {c: n for c, n in ENTRY.findall(source) if c not in base.LANGUAGES and c != "iw"}
+    return {c: n for c, n in ENTRY.findall(source) if c not in base.LANGUAGES}
 
 
 def read_json(path, default=None):

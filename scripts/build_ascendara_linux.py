@@ -157,7 +157,6 @@ def build_python_binaries_linux():
 
     # Map: (output name, script path relative to binaries_dir, extra PyInstaller args)
     binaries = [
-        ('AscendaraLanguageTranslation', 'AscendaraLanguageTranslation/src/AscendaraLanguageTranslation.py', []),
         ('AscendaraNotificationHelper',  'AscendaraNotificationHelper/src/AscendaraNotificationHelper.py',
          ['--windowed', '--hidden-import', 'PyQt6.QtMultimedia',
           '--add-data', f'{os.path.join(binaries_dir, "AscendaraNotificationHelper/src/sounds")}:sounds']),

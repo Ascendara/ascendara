@@ -46,6 +46,8 @@ export const isSupportedLanguage = lang => {
 // Function to get the closest supported language
 export const getClosestSupportedLanguage = lang => {
   if (!lang) return "en";
+  // Hebrew's old code, still saved in the settings of earlier versions
+  if (lang === "iw") lang = "he";
   if (isSupportedLanguage(lang)) return lang;
 
   // Try to match language without region code

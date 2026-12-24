@@ -12,7 +12,7 @@ from build_support import register_after_build, validate_resources
 import build_highball
 
 ROOT = Path(__file__).resolve().parents[1]
-HELPERS = ('AscendaraLanguageTranslation', 'AscendaraNotificationHelper')
+HELPERS = ('AscendaraNotificationHelper',)
 RUST_HELPERS = ('AscendaraCrashReporter', 'AscendaraGameHandler', 'AscendaraDownloader')
 
 

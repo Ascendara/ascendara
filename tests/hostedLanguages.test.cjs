@@ -33,9 +33,6 @@ async function withTranslations(respond, run) {
       return {
         API_URL: `http://127.0.0.1:${server.address().port}`,
         LANG_DIR: dir,
-        isDev: false,
-        getHelperPath: () => path.join(dir, "missing-helper"),
-        getPythonPath: () => "python",
       };
     return realLoad.call(this, request, ...rest);
   };
@@ -59,11 +56,11 @@ const json = (res, status, body) => {
 };
 const onlyFile = (dir, name) => assert.deepEqual(fs.readdirSync(dir), name ? [name] : []);
 
-test("a published language is downloaded without the translation tool", () =>
+test("a published language is downloaded and saved", () =>
   withTranslations(
     (_, res) => json(res, 200, { common: { cancel: "취소" } }),
     async ({ runTranslation, isTranslationRunning, dir, requests, events }) => {
-      assert.equal(await runTranslation("ko", { updateKeys: true, version: "45" }), true);
+      assert.equal(await runTranslation("ko", { version: "45" }), true);
       assert.deepEqual(requests, ["/language/ko?v=45"]);
       onlyFile(dir, "ko.json");
       assert.equal(
@@ -75,11 +72,14 @@ test("a published language is downloaded without the translation tool", () =>
     }
   ));
 
-test("an unpublished language without the tool reports a clear error", () =>
+test("an unpublished language reports a clear error", () =>
   withTranslations(
     (_, res) => json(res, 404, { error: "missing" }),
     async ({ runTranslation, dir, events }) => {
-      await assert.rejects(runTranslation("ko"), /not available to download yet/);
+      await assert.rejects(runTranslation("ko"), {
+        message: /not available to download yet/,
+        unpublished: true,
+      });
       onlyFile(dir);
       assert.equal(events.at(-1).phase, "error");
     }
@@ -95,9 +95,26 @@ test("a failed or invalid download keeps the installed language", async () => {
       (_, res) => json(res, status, body),
       async ({ runTranslation, dir }) => {
         fs.writeFileSync(path.join(dir, "ko.json"), '{"old":"1"}');
-        await assert.rejects(runTranslation("ko", { updateKeys: true }));
+        await assert.rejects(runTranslation("ko"));
         onlyFile(dir, "ko.json");
         assert.equal(fs.readFileSync(path.join(dir, "ko.json"), "utf8"), '{"old":"1"}');
+      }
+    );
+});
+
+test("Hebrew saved under its old code is renamed", async () => {
+  for (const existing of [null, '{"new":"1"}'])
+    await withTranslations(
+      (_, res) => json(res, 404, {}),
+      async ({ registerTranslationHandlers, dir }) => {
+        fs.writeFileSync(path.join(dir, "iw.json"), '{"old":"1"}');
+        if (existing) fs.writeFileSync(path.join(dir, "he.json"), existing);
+        registerTranslationHandlers();
+        onlyFile(dir, "he.json");
+        assert.equal(
+          fs.readFileSync(path.join(dir, "he.json"), "utf8"),
+          existing || '{"old":"1"}'
+        );
       }
     );
 });

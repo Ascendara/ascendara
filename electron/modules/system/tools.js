@@ -13,7 +13,6 @@ const {
   isDev,
   isWindows,
   isMac,
-  getHelperPath,
   TIMESTAMP_FILE,
   toolExecutables,
   appDirectory,
@@ -40,7 +39,7 @@ function checkInstalledTools() {
 
     if (fs.existsSync(TIMESTAMP_FILE)) {
       const timestampData = JSON.parse(fs.readFileSync(TIMESTAMP_FILE, "utf8"));
-      // "torrent" may still be recorded from before the handler was bundled
+      // Tools from older versions, such as the translator, may still be recorded
       installedTools = (timestampData.installedTools || []).filter(tool =>
         Object.hasOwn(toolExecutables, tool)
       );
@@ -72,18 +71,8 @@ function checkInstalledTools() {
 async function installTool(tool) {
   if (!Object.hasOwn(toolExecutables, tool))
     return { success: false, message: "Unknown tool" };
-  if (isMac && tool !== "ludusavi") {
-    const installed = getInstalledTools().includes(tool);
-    return {
-      success: installed,
-      message: installed
-        ? `${tool} is available`
-        : "Reinstall Ascendara to restore the bundled helper.",
-    };
-  }
   console.log(`Installing ${tool}`);
   const toolUrls = {
-    translator: "https://cdn.ascendara.app/files/AscendaraLanguageTranslation.exe",
     ludusavi: isWindows
       ? "https://cdn.ascendara.app/files/ludusavi.exe"
       : isMac
@@ -134,17 +123,13 @@ function getInstalledTools() {
 
 function listInstalledTools() {
   if (isMac) {
-    const tools = ["translator"].filter(tool =>
-      fs.existsSync(getHelperPath(toolExecutables[tool]))
-    );
-    if (require("../core/config").getLudusaviPath()) tools.push("ludusavi");
-    return tools;
+    return require("../core/config").getLudusaviPath() ? ["ludusavi"] : [];
   }
   if (isWindows && !isDev) {
     return [...installedTools];
   } else if (!isWindows) {
     const { unixConfigDir: linuxConfigDir } = require("../core/config");
-    const tools = ["translator"];
+    const tools = [];
 
     // verify ludusavi
     if (fs.existsSync(path.join(linuxConfigDir, "ludusavi"))) {
@@ -152,7 +137,7 @@ function listInstalledTools() {
     }
     return tools;
   } else {
-    return ["translator", "ludusavi"];
+    return ["ludusavi"];
   }
 }
 
@@ -169,7 +154,6 @@ function registerToolHandlers() {
     console.log(`Installing ${tool}`);
 
     const toolUrls = {
-      translator: "https://cdn.ascendara.app/files/AscendaraLanguageTranslation.exe",
       ludusavi: isWindows
         ? "https://cdn.ascendara.app/files/ludusavi.exe"
         : "https://cdn.ascendara.app/files/linux/ludusavi",

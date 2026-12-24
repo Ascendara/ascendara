@@ -308,10 +308,6 @@ The Ascendara project is organized into the following main directories:
 - **AscendaraGameHandler/** (Rust) - Game execution, process management, and runtime monitoring
 - **AscendaraNotificationHelper/** (Python) - System notification helper for download events
 
-  > ℹ️ **INFO:** The tool below does not come with the official build of Ascendara. Instead, Ascendara installs it as needed through the tool installation feature.
-
-- **AscendaraLanguageTranslation/** (Python) - Translation tool used to translate to the additional 93 languages
-
 ### **electron/** - Electron main process and IPC communication
 
 - **modules/** - Modular IPC handlers and backend logic (configuration, Discord RPC, downloads, games, settings, system utilities, updates, window management, and more)
