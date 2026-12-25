@@ -59,7 +59,7 @@ class InstalledGamesService {
    * Check if a specific game is installed
    * @param {string} gameName - The game name to check
    * @param {string} [newVersion] - The catalog's version
-   * @param {object} [catalogGame] - The catalog entry, whose smaller downloads can be other versions
+   * @param {object} [catalogGame] - The catalog entry, whose other downloads can be other versions
    * @returns {Promise<{isInstalled: boolean, needsUpdate: boolean, installedGame: object|null}>}
    */
   async checkGameStatus(gameName, newVersion, catalogGame = null) {

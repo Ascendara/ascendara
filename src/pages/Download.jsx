@@ -220,7 +220,7 @@ function PublicDownloadPage() {
       privateSource: gameData?.privateSource ?? selectedSourceEntry.privateSource,
     };
   }, [gameData, selectedSourceEntry]);
-  // A smaller download picked instead of the main one. It belongs to the entry
+  // Another download picked instead of the main one. It belongs to the entry
   // it was picked from, so showing another game or source drops it.
   const [filePick, setFilePick] = useState(null);
   const selectedFile = filePick?.from === sourceGameData ? filePick.file : null;

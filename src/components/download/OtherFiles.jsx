@@ -9,13 +9,17 @@ const chipClass =
 
 function FileDetails({ file, active }) {
   const { t } = useLanguage();
-  const name = isAddOn(file)
-    ? t(`download.otherFiles.kinds.${file.kind}`)
-    : file.version || t("download.otherFiles.unnamed");
+  const name =
+    file.name ||
+    (isAddOn(file)
+      ? t(`download.otherFiles.kinds.${file.kind}`)
+      : file.version || t("download.otherFiles.unnamed"));
   return (
     <div className="flex items-center gap-2 text-sm">
-      <span className="truncate font-medium">{name}</span>
-      {isAddOn(file) && file.version && (
+      <span className="min-w-0 truncate font-medium" title={name}>
+        {name}
+      </span>
+      {file.version && file.version !== name && (
         <span className="truncate text-xs text-muted-foreground">{file.version}</span>
       )}
       <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
@@ -26,7 +30,7 @@ function FileDetails({ file, active }) {
   );
 }
 
-/** Smaller downloads from the game's page, next to the main one. */
+/** Other downloads from the game's page, next to the main one. */
 export default function OtherFiles({ files, selected, onSelect, onOpenLink, disabled }) {
   const { t } = useLanguage();
   if (!files.length) return null;

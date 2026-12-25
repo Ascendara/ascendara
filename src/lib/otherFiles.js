@@ -1,13 +1,13 @@
-// A source page can offer more than one download. The biggest is the game and
-// fills the index entry itself; the smaller ones come in `other_files`:
-// [{ version?, size?, kind?: "fix" | "update" | "extra", installGuide?, download_links }]
+// A source page can offer more than one download. The game itself fills the
+// index entry; other copies and add-ons come in `other_files`:
+// [{ name?, version?, size?, kind?: "fix" | "update" | "extra", installGuide?, download_links }]
 
 const firstLink = links =>
   (Array.isArray(links) ? links : [links]).find(
     link => typeof link === "string" && link.trim()
   );
 
-/** The smaller downloads of a game that have at least one usable link. */
+/** The other downloads of a game that have at least one usable link. */
 export function otherFiles(game) {
   if (!Array.isArray(game?.other_files)) return [];
   return game.other_files.filter(file =>
@@ -28,7 +28,7 @@ export function fileHosts(file) {
     .filter(({ link }) => link);
 }
 
-/** The game as downloaded from one of its smaller files. */
+/** The game as downloaded from one of its other files. */
 export function withFile(game, file) {
   if (!game || !file) return game;
   return {

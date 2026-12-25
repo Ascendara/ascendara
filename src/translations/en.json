@@ -1912,13 +1912,13 @@
     "onlineFixWarningTitle": "Online-Fix Prompt on Launch",
     "onlineTooltip": "Online multiplayer capabilities enabled through online-fix.me",
     "installGuide": {
-      "description": "This download has extra steps. Read them before you install.",
-      "source": "These steps were posted with the download and are shown as written.",
+      "description": "Steps and notes for this download. Read them before you install.",
+      "source": "Posted with the download and shown as written.",
       "title": "Installation guide"
     },
     "otherFiles": {
       "backToMain": "Back to the main download",
-      "description": "Smaller downloads offered for this game.",
+      "description": "Other versions and add-ons offered for this game.",
       "kinds": {
         "extra": "Extra content",
         "fix": "Fix",
