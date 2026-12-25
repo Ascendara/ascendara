@@ -48,6 +48,17 @@ test("a picked file replaces the main download but keeps the game", async () => 
   assert.equal(withFile(game, null), game);
 });
 
+test("the install guide follows the picked file", async () => {
+  const { installGuide, withFile } = await loadModule("src/lib/otherFiles.js");
+  const main = { ...game, installGuide: ["Extract", " ", 5] };
+  assert.deepEqual(installGuide(main), ["Extract"]);
+  assert.deepEqual(installGuide(withFile(main, small)), []);
+  assert.deepEqual(installGuide(withFile(main, { ...small, installGuide: ["Run it"] })), [
+    "Run it",
+  ]);
+  assert.deepEqual(installGuide(null), []);
+});
+
 test("an installed smaller version is not outdated, but a fix's version is no game", async () => {
   const { offersVersion } = await loadModule("src/lib/otherFiles.js");
   assert.equal(offersVersion(game, "1.39.12.0"), true);

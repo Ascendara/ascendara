@@ -1,6 +1,6 @@
 // A source page can offer more than one download. The biggest is the game and
 // fills the index entry itself; the smaller ones come in `other_files`:
-// [{ version?, size?, kind?: "fix" | "update" | "extra", download_links }]
+// [{ version?, size?, kind?: "fix" | "update" | "extra", installGuide?, download_links }]
 
 const firstLink = links =>
   (Array.isArray(links) ? links : [links]).find(
@@ -36,6 +36,7 @@ export function withFile(game, file) {
     version: file.version || "",
     size: file.size || "",
     download_links: file.download_links,
+    installGuide: file.installGuide,
     // These describe the main download
     installSize: undefined,
     sourceBuildId: undefined,
@@ -44,6 +45,12 @@ export function withFile(game, file) {
     // A different copy of the game is a new download, not an update
     isUpdating: false,
   };
+}
+
+/** Lines of the install guide posted with a download, if any. */
+export function installGuide(game) {
+  if (!Array.isArray(game?.installGuide)) return [];
+  return game.installGuide.filter(line => typeof line === "string" && line.trim());
 }
 
 /** Whether an installed version is one of the downloads the game offers now. */

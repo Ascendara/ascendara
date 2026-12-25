@@ -1,6 +1,7 @@
 import { useLanguage } from "@/context/LanguageContext";
 import { getProviderDisplayName } from "@/config/providers";
-import { fileHosts, isAddOn } from "@/lib/otherFiles";
+import InstallGuide from "@/components/download/InstallGuide";
+import { fileHosts, installGuide, isAddOn } from "@/lib/otherFiles";
 import { ArrowLeft, Check, ExternalLink, Files } from "lucide-react";
 
 const chipClass =
@@ -60,6 +61,8 @@ export default function OtherFiles({ files, selected, onSelect, onOpenLink, disa
                     </button>
                   ))}
                 </div>
+                {/* Add-ons are never the picked download, so their guide opens from here */}
+                <InstallGuide lines={installGuide(file)} />
               </li>
             );
           }

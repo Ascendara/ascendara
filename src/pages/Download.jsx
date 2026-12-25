@@ -23,6 +23,7 @@ import ArtworkCorrectionDialog, {
 } from "@/components/download/ArtworkCorrectionDialog";
 import SystemRequirements from "@/components/download/SystemRequirements";
 import ProtonDbCard from "@/components/download/ProtonDbCard";
+import InstallGuide from "@/components/download/InstallGuide";
 import OtherFiles from "@/components/download/OtherFiles";
 import SourceSwitcher from "@/components/download/SourceSwitcher";
 import TorznabResults, {
@@ -44,7 +45,7 @@ import { useSettings } from "@/context/SettingsContext";
 import { useAuth } from "@/context/AuthContext";
 import { sanitizeText } from "@/lib/utils";
 import { gameSource } from "@/lib/combinedSources";
-import { otherFiles, withFile } from "@/lib/otherFiles";
+import { installGuide, otherFiles, withFile } from "@/lib/otherFiles";
 import { useGameViews } from "@/hooks/useGameViews";
 import imageCacheService from "@/services/images/imageCacheService";
 import steamGridImageService from "@/services/images/steamGridImageService";
@@ -285,6 +286,7 @@ function PublicDownloadPage() {
       ...latest,
       ...release.game,
       other_files: release.game?.other_files || [],
+      installGuide: release.game?.installGuide,
       gameID: latest.gameID,
       game: latest.game,
       imgID: latest.imgID,
@@ -2317,6 +2319,9 @@ function PublicDownloadPage() {
                 }
               }}
             />
+            {!isExternalSource && !filesUnavailable && (
+              <InstallGuide lines={installGuide(downloadGameData)} />
+            )}
             {!isExternalSource && !filesUnavailable && (
               <OtherFiles
                 files={otherFiles(sourceGameData)}
