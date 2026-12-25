@@ -13,8 +13,6 @@ import {
 import DownloadHero from "@/components/download/DownloadHero";
 import DownloadToolbar from "@/components/download/DownloadToolbar";
 import DownloadNotices from "@/components/download/DownloadNotices";
-import VodkaPanel from "@/components/VodkaPanel";
-import { isVodkaGame } from "@/data/curatedGames";
 import DownloadPanel from "@/components/download/DownloadPanel";
 import GameOverview from "@/components/download/GameOverview";
 import ReportGameDialog, {
@@ -439,9 +437,6 @@ function PublicDownloadPage() {
   });
   const [pendingCompatDownload, setPendingCompatDownload] = useState(null);
   const compatAcknowledgedRef = useRef(false);
-  // GTA 6 runs through a compatibility layer, so warn once before downloading
-  const [pendingGta6Download, setPendingGta6Download] = useState(null);
-  const gta6AcknowledgedRef = useRef(false);
   const [steamError, setSteamError] = useState(null);
   const [steamLoading, setSteamLoading] = useState(false);
   const [hltbData, setHltbData] = useState(null);
@@ -1035,11 +1030,6 @@ function PublicDownloadPage() {
     // A game that cannot run on this Mac gets one confirmation before downloading
     if (macCompat?.downloadWarning && !compatAcknowledgedRef.current) {
       setPendingCompatDownload([directUrl, dir, forceStart, skipConflictCheck]);
-      return;
-    }
-
-    if (isVodkaGame(gameData) && !gta6AcknowledgedRef.current) {
-      setPendingGta6Download([directUrl, dir, forceStart, skipConflictCheck]);
       return;
     }
 
@@ -2235,7 +2225,6 @@ function PublicDownloadPage() {
           </div>
 
           <aside className="min-w-0 space-y-6 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-            {isVodkaGame(gameData) && <VodkaPanel />}
             {macCompat && (
               <section
                 className={`space-y-2 rounded-xl p-5 shadow ${macCompat.downloadWarning ? "bg-red-500/5" : "bg-card"}`}
@@ -2432,49 +2421,6 @@ function PublicDownloadPage() {
               }}
             >
               {t("settings.macCompat.db.downloadAnyway")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={!!pendingGta6Download}
-        onOpenChange={open => !open && setPendingGta6Download(null)}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("download.gta6Warning.title")}</DialogTitle>
-            <DialogDescription>{t("download.gta6Warning.description")}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 text-sm text-muted-foreground">
-            <p>{t("download.gta6Warning.issues")}</p>
-            <p>{t("download.gta6Warning.requirements")}</p>
-            <button
-              type="button"
-              className="text-primary hover:underline"
-              onClick={() =>
-                window.electron.openURL(
-                  "https://ascendara.app/news/xbox-series-compatibility-layer-vodka"
-                )
-              }
-            >
-              {t("download.gta6Warning.learnMore")}
-            </button>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPendingGta6Download(null)}>
-              {t("download.gta6Warning.cancel")}
-            </Button>
-            <Button
-              className="text-secondary"
-              onClick={() => {
-                const args = pendingGta6Download;
-                gta6AcknowledgedRef.current = true;
-                setPendingGta6Download(null);
-                handleDownload(...args);
-              }}
-            >
-              {t("download.gta6Warning.continue")}
             </Button>
           </DialogFooter>
         </DialogContent>

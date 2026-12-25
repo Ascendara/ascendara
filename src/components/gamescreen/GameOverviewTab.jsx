@@ -10,8 +10,6 @@ import {
 } from "@/components/ui/tooltip";
 import { useLanguage } from "@/context/LanguageContext";
 import HighballGameOptions from "@/components/gamescreen/HighballGameOptions";
-import VodkaPanel from "@/components/VodkaPanel";
-import { isVodkaGame } from "@/data/curatedGames";
 import CompareVersionsPanel from "@/components/gamescreen/CompareVersionsPanel";
 import {
   CloudOff,
@@ -199,8 +197,6 @@ export default function GameOverviewTab({
         </section>
 
         <CompareVersionsPanel game={game} />
-
-        {isVodkaGame(game) && <VodkaPanel installed />}
 
         {isOnMac && /\.(exe|msi|bat)$/i.test(game?.executable || "") && (
           <HighballGameOptions

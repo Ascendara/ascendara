@@ -881,29 +881,9 @@ const UserActivityTracker = React.memo(() => {
     });
   }, []);
 
-  // VODKA games: first launch (and updates) set VODKA up before the game starts
-  useEffect(() => {
-    return window.electron?.onVodkaSetupProgress?.(progress => {
-      if (!progress?.game) return;
-      if (progress.stage === "done") {
-        toast.dismiss("vodka-setup");
-        return;
-      }
-      const size = progress.totalBytes
-        ? ` (${Math.round(progress.receivedBytes / 1048576)} / ${Math.round(progress.totalBytes / 1048576)} MB)`
-        : "";
-      toast.loading(i18n.t("vodka.preparingGame", { game: progress.game }), {
-        id: "vodka-setup",
-        description: `${progress.message}${size}`,
-        duration: Infinity,
-      });
-    });
-  }, []);
-
   useEffect(() => {
     const dismiss = () => {
       toast.dismiss("highball-setup");
-      toast.dismiss("vodka-setup");
     };
     const unsubError = window.electron?.onGameLaunchError?.(dismiss);
     const unsubLaunch = window.electron?.onGameLaunchSuccess?.(dismiss);

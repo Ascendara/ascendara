@@ -1018,23 +1018,6 @@ export const settingsSearchData = [
     scrollTo: "compatibility-layer",
   },
   {
-    id: "vodka",
-    title: "VODKA / Xbox Series Games",
-    description: "Set up and configure VODKA, the Xbox Series compatibility layer",
-    keywords: [
-      "vodka",
-      "xbox",
-      "series",
-      "recomp",
-      "compatibility",
-      "runtimes",
-      "dlss",
-      "fsr",
-    ],
-    section: "Compatibility",
-    scrollTo: "vodka",
-  },
-  {
     id: "app-branch",
     title: "App Branch / Release Channel",
     description: "Switch between the live, public testing and experimental builds",
