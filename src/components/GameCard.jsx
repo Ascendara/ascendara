@@ -177,7 +177,7 @@ function GameCardContent({ game, compact, viewCount }) {
     isMounted.current = true;
     // Use cached installed games service to prevent IPC flooding
     installedGamesService
-      .checkGameStatus(game.game, game.version)
+      .checkGameStatus(game.game, game.version, game)
       .then(({ isInstalled: installed, needsUpdate: update }) => {
         if (active) {
           setIsInstalled(installed);

@@ -390,7 +390,7 @@ const GameDetailsView = ({
     isMounted.current = true;
 
     installedGamesService
-      .checkGameStatus(gameName, gameVersion)
+      .checkGameStatus(gameName, gameVersion, game)
       .then(({ isInstalled: installed, needsUpdate: update }) => {
         if (isMounted.current) {
           setIsInstalled(installed);

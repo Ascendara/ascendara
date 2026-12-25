@@ -4,6 +4,8 @@
  * from every GameCard component.
  */
 
+import { offersVersion } from "@/lib/otherFiles";
+
 class InstalledGamesService {
   constructor() {
     this.cache = null;
@@ -56,9 +58,11 @@ class InstalledGamesService {
   /**
    * Check if a specific game is installed
    * @param {string} gameName - The game name to check
+   * @param {string} [newVersion] - The catalog's version
+   * @param {object} [catalogGame] - The catalog entry, whose smaller downloads can be other versions
    * @returns {Promise<{isInstalled: boolean, needsUpdate: boolean, installedGame: object|null}>}
    */
-  async checkGameStatus(gameName, newVersion) {
+  async checkGameStatus(gameName, newVersion, catalogGame = null) {
     const games = await this.getInstalledGames();
 
     // Sanitize game name to match backend directory naming
@@ -77,7 +81,8 @@ class InstalledGamesService {
 
     if (newVersion) {
       const installedVersion = installedGame.version || "0.0.0";
-      const needsUpdate = installedVersion !== newVersion;
+      const needsUpdate =
+        installedVersion !== newVersion && !offersVersion(catalogGame, installedVersion);
       return {
         isInstalled: !needsUpdate,
         needsUpdate,

@@ -55,7 +55,7 @@ const FeaturedGameCard = memo(({ game, onDownload, onContextMenu, trackViews }) 
 
   useEffect(() => {
     installedGamesService
-      .checkGameStatus(game.game, game.version)
+      .checkGameStatus(game.game, game.version, game)
       .then(({ isInstalled: inst, needsUpdate: upd }) => {
         if (isMounted.current) {
           setIsInstalled(inst);
