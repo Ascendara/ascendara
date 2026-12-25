@@ -64,5 +64,7 @@ test("an installed smaller version is not outdated, but a fix's version is no ga
   assert.equal(offersVersion(game, "1.39.12.0"), true);
   assert.equal(offersVersion(game, "1.19.9.0"), true);
   assert.equal(offersVersion(game, "3.0"), false);
+  assert.equal(offersVersion(game, "1.39.12.0/v1.19.9.0"), true);
+  assert.equal(offersVersion(game, "1.39.12.0/v1.0"), false);
   assert.equal(offersVersion(game, ""), false);
 });

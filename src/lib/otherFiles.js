@@ -55,9 +55,15 @@ export function installGuide(game) {
 
 /** Whether an installed version is one of the downloads the game offers now. */
 export function offersVersion(game, version) {
-  return (
-    !!version &&
-    (game?.version === version ||
-      otherFiles(game).some(file => !isAddOn(file) && file.version === version))
-  );
+  if (!version) return false;
+  const offered = [
+    game?.version,
+    ...otherFiles(game)
+      .filter(file => !isAddOn(file))
+      .map(file => file.version),
+  ];
+  if (offered.includes(version)) return true;
+  // Pages with two downloads used to be listed under both, e.g. "11.1.2/v1.17.1"
+  const parts = version.split("/").map(part => part.trim().replace(/^v(?=\d)/i, ""));
+  return parts.length > 1 && parts.every(part => offered.includes(part));
 }
