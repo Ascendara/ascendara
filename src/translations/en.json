@@ -1911,6 +1911,17 @@
     "onlineFixWarningDescription": "This game comes with Online-Fix installed, when you launch it you will see a prompt telling you that it is made by Online-Fix team. This is normal and should only show once ever for each game with it.",
     "onlineFixWarningTitle": "Online-Fix Prompt on Launch",
     "onlineTooltip": "Online multiplayer capabilities enabled through online-fix.me",
+    "otherFiles": {
+      "backToMain": "Back to the main download",
+      "description": "Smaller downloads offered for this game.",
+      "kinds": {
+        "extra": "Extra content",
+        "fix": "Fix",
+        "update": "Update"
+      },
+      "title": "Other files",
+      "unnamed": "Another version"
+    },
     "otherSources": {
       "description": "This game is in more than one of your sources. Pick one to see its links and details.",
       "noLinks": "No usable links",

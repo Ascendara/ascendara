@@ -23,6 +23,7 @@ import ArtworkCorrectionDialog, {
 } from "@/components/download/ArtworkCorrectionDialog";
 import SystemRequirements from "@/components/download/SystemRequirements";
 import ProtonDbCard from "@/components/download/ProtonDbCard";
+import OtherFiles from "@/components/download/OtherFiles";
 import SourceSwitcher from "@/components/download/SourceSwitcher";
 import TorznabResults, {
   formatSize,
@@ -43,6 +44,7 @@ import { useSettings } from "@/context/SettingsContext";
 import { useAuth } from "@/context/AuthContext";
 import { sanitizeText } from "@/lib/utils";
 import { gameSource } from "@/lib/combinedSources";
+import { otherFiles, withFile } from "@/lib/otherFiles";
 import { useGameViews } from "@/hooks/useGameViews";
 import imageCacheService from "@/services/images/imageCacheService";
 import steamGridImageService from "@/services/images/steamGridImageService";
@@ -207,7 +209,7 @@ function PublicDownloadPage() {
   // Download options come from the selected source while the page keeps the
   // game identity that was already loaded (Steam, artwork, metadata, ...).
   const [selectedSourceEntry, setSelectedSourceEntry] = useState(null);
-  const downloadGameData = useMemo(() => {
+  const sourceGameData = useMemo(() => {
     if (!selectedSourceEntry) return gameData;
     return {
       ...selectedSourceEntry,
@@ -217,6 +219,14 @@ function PublicDownloadPage() {
       privateSource: gameData?.privateSource ?? selectedSourceEntry.privateSource,
     };
   }, [gameData, selectedSourceEntry]);
+  // A smaller download picked instead of the main one. It belongs to the entry
+  // it was picked from, so showing another game or source drops it.
+  const [filePick, setFilePick] = useState(null);
+  const selectedFile = filePick?.from === sourceGameData ? filePick.file : null;
+  const downloadGameData = useMemo(
+    () => withFile(sourceGameData, selectedFile),
+    [sourceGameData, selectedFile]
+  );
   const [isUpdating, setIsUpdating] = useState(state?.gameData?.isUpdating || false);
   const { t } = useLanguage();
   const { settings, setSettings } = useSettings();
@@ -274,6 +284,7 @@ function PublicDownloadPage() {
     setGameData({
       ...latest,
       ...release.game,
+      other_files: release.game?.other_files || [],
       gameID: latest.gameID,
       game: latest.game,
       imgID: latest.imgID,
@@ -536,7 +547,7 @@ function PublicDownloadPage() {
     if (!gameData?.game) return;
     setIsGameInstalled(false);
     installedGamesService
-      .checkGameStatus(gameData.game, gameData.version)
+      .checkGameStatus(gameData.game, gameData.version, gameData)
       .then(({ isInstalled, needsUpdate }) => {
         setIsGameInstalled(isInstalled && !needsUpdate && !gameData.isUpdating);
       })
@@ -767,16 +778,17 @@ function PublicDownloadPage() {
       setIsPlayLater(false);
     } else {
       const gameToSave = {
-        game: downloadGameData.game,
-        gameID: downloadGameData.gameID,
-        imgID: downloadGameData.imgID,
-        version: downloadGameData.version,
-        size: downloadGameData.size,
-        category: downloadGameData.category,
-        dlc: downloadGameData.dlc,
-        online: downloadGameData.online,
-        download_links: downloadGameData.download_links,
-        desc: downloadGameData.desc,
+        game: sourceGameData.game,
+        gameID: sourceGameData.gameID,
+        imgID: sourceGameData.imgID,
+        version: sourceGameData.version,
+        size: sourceGameData.size,
+        category: sourceGameData.category,
+        dlc: sourceGameData.dlc,
+        online: sourceGameData.online,
+        download_links: sourceGameData.download_links,
+        other_files: sourceGameData.other_files,
+        desc: sourceGameData.desc,
         addedAt: Date.now(),
       };
       playLaterGames.push(gameToSave);
@@ -798,15 +810,16 @@ function PublicDownloadPage() {
     } else {
       updated = [...favs, gameData.game];
       meta[gameData.game] = {
-        imgID: downloadGameData.imgID || null,
-        gameID: downloadGameData.gameID || null,
-        version: downloadGameData.version || null,
-        size: downloadGameData.size || null,
-        category: downloadGameData.category || null,
-        dlc: downloadGameData.dlc || false,
-        online: downloadGameData.online || false,
-        download_links: downloadGameData.download_links || null,
-        desc: downloadGameData.desc || null,
+        imgID: sourceGameData.imgID || null,
+        gameID: sourceGameData.gameID || null,
+        version: sourceGameData.version || null,
+        size: sourceGameData.size || null,
+        category: sourceGameData.category || null,
+        dlc: sourceGameData.dlc || false,
+        online: sourceGameData.online || false,
+        download_links: sourceGameData.download_links || null,
+        other_files: sourceGameData.other_files || null,
+        desc: sourceGameData.desc || null,
       };
     }
     localStorage.setItem("game-favorites", JSON.stringify(updated));
@@ -2304,6 +2317,15 @@ function PublicDownloadPage() {
                 }
               }}
             />
+            {!isExternalSource && !filesUnavailable && (
+              <OtherFiles
+                files={otherFiles(sourceGameData)}
+                selected={selectedFile}
+                onSelect={file => setFilePick(file && { from: sourceGameData, file })}
+                onOpenLink={link => window.electron.openURL(link)}
+                disabled={!!linkStage || isStartingDownload}
+              />
+            )}
             <SystemRequirements
               minReqs={gameData.minReqs}
               gameName={gameData.game}
