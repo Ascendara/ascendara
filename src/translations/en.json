@@ -1865,15 +1865,6 @@
     "gameSize": "Download Size",
     "getAscend": "Join Ascend",
     "goToLibrary": "Go to Library",
-    "gta6Warning": {
-      "cancel": "Cancel",
-      "continue": "Download anyway",
-      "description": "This is an Xbox Series release. It runs through a compatibility layer that Ascendara sets up for you. Ascendara isn't affiliated with the layer's developers or the game's publisher.",
-      "issues": "It's been reported to run well, but it isn't perfect yet. Expect some visual glitches and occasional light stuttering. The first launch translates the game's shaders, which can take several minutes.",
-      "learnMore": "Read more",
-      "requirements": "VODKA needs Windows 10 or 11, a CPU with AVX2 and a DirectX 12 GPU with Shader Model 6.6. NVIDIA RTX cards are tested; AMD Radeon RX 6000 and newer is experimental.",
-      "title": "Before you download"
-    },
     "hours": "hours",
     "infoMaybeInaccurate": "Game information may be inaccurate.",
     "installSize": "Install Size",
@@ -4491,7 +4482,6 @@
     "step5Title": "Paste the Cookie"
   },
   "retro": {
-    "actions": {},
     "catalogue": {
       "description": "Browse metadata for this console. To play a game, add its local ROM folder in console setup.",
       "inLibrary": "In your library",
@@ -5157,28 +5147,6 @@
     "visit-status-page": "Visit Status Page"
   },
   "settings": {
-    "vodka": {
-      "title": "VODKA",
-      "description": "VODKA is a free and open source Xbox Series compatibility layer. It's what lets Ascendara run Xbox Series releases on PC. Ascendara installs, verifies and updates it for you; these settings are here if you want to set it up early or change how it runs.",
-      "howTitle": "How it works",
-      "howDownload": "Download the game from Ascendara like any other.",
-      "howPlay": "Press Play. Ascendara downloads VODKA and its runtimes (DirectX 12 Agility SDK, DLSS, FSR, XeSS and more), checks every file, and starts the game through it.",
-      "howFirstLaunch": "The first launch translates the game's shaders, which can take several minutes. Later launches are much faster.",
-      "installed": "VODKA {{version}} is installed",
-      "notInstalled": "VODKA isn't installed yet",
-      "runtimesReady": "Runtimes are installed and verified.",
-      "setUpHint": "It's set up automatically the first time you play, or you can do it now.",
-      "missingRuntimes": "Some optional runtimes couldn't be installed: {{runtimes}}. Use Repair runtimes to try again.",
-      "autoUpdate": "Update VODKA automatically",
-      "autoUpdateHint": "Before you play, Ascendara checks for a newer VODKA release every few hours and installs it. VODKA is updated often with fixes and performance gains.",
-      "gameSettings": "Graphics, controls and mods",
-      "launcherAfterSetup": "Available once VODKA is set up.",
-      "remove": "Remove VODKA",
-      "removeHint": "Deletes Ascendara's copy of VODKA and its runtimes. Shader caches and saves are kept. It's set up again the next time you play.",
-      "removeConfirm": "Click again to remove",
-      "removed": "VODKA removed.",
-      "project": "View the VODKA project"
-    },
     "achievementWatcher": {
       "addDir": "Add Directory",
       "defaultDirs": "Default Watching Directories",
@@ -5295,7 +5263,6 @@
       "compatibility": {
         "description": "Run Windows games on Linux with Proton and UMU.",
         "descriptionMac": "Run Windows games on your Mac with Highball.",
-        "descriptionWindows": "Run Xbox Series games with VODKA.",
         "title": "Compatibility"
       },
       "debrid": {
@@ -7309,28 +7276,5 @@
         "badge": "Ascend member"
       }
     }
-  },
-  "vodka": {
-    "title": "VODKA",
-    "description": "This game is an Xbox Series release. It runs through VODKA, a free and open source Xbox Series compatibility layer. Ascendara downloads, verifies and updates VODKA and its runtimes for you, so just press Play.",
-    "requirements": "Needs Windows 10 or 11, a CPU with AVX2 and a DirectX 12 GPU with Shader Model 6.6. NVIDIA RTX cards are tested; AMD Radeon RX 6000 and newer is experimental. The first launch builds shaders and can take a while.",
-    "windowsOnly": "VODKA runs on Windows only.",
-    "notInstalled": "VODKA is set up automatically the first time you play. You can set it up now while the game downloads.",
-    "setUpNow": "Set up VODKA now",
-    "ready": "VODKA is ready.",
-    "setupFailed": "VODKA setup failed",
-    "preparingGame": "Preparing {{game}}",
-    "console": "Console profile",
-    "consoleSeriesS": "Xbox Series S (lighter, recommended)",
-    "consoleSeriesX": "Xbox Series X (higher detail)",
-    "consoleHint": "Series S is easier on your GPU and VRAM. Pick Series X on high-end cards.",
-    "openLauncher": "Open VODKA settings",
-    "launcherHint": "Graphics, upscaling, frame generation, controls and mods are set in VODKA's own launcher. Ascendara uses them when it starts the game.",
-    "checkUpdates": "Check for updates",
-    "upToDate": "VODKA is up to date.",
-    "repairRuntimes": "Repair runtimes",
-    "repaired": "VODKA runtimes repaired.",
-    "openFolder": "Open VODKA folder",
-    "credit": "VODKA is made by skuza and contributors (GPL-3.0). Ascendara isn't affiliated with it or with the game's publisher."
   }
 }

@@ -64,7 +64,7 @@ Rules:
 - Use the key to tell what a string is. Short verb phrases on buttons and labels ("Search games") are actions.
 - Keep every {{{{placeholder}}}} exactly as written, untranslated (e.g. {{{{count}}}}, {{{{name}}}}).
 - Keep HTML tags, markdown, URLs, and line breaks exactly as written.
-- Do not translate product and brand names: Ascendara, Ascend, Steam, Steam Deck, Xbox, Windows, Linux, macOS, Wine, Proton, Discord, NVIDIA, AMD, DirectX, VODKA, and similar names.
+- Do not translate product and brand names: Ascendara, Ascend, Steam, Steam Deck, Xbox, Windows, Linux, macOS, Wine, Proton, Discord, NVIDIA, AMD, DirectX, and similar names.
 - Keep common technical terms (DLL, CPU, GPU, FPS, AVX2) as-is.
 - The "key" field is context only (where the string appears); never translate or return it.
 - Return one entry per input id, with the same id."""
