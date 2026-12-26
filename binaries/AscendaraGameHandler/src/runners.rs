@@ -338,25 +338,36 @@ pub fn run_with_timeout(command: &mut Command, timeout: Option<Duration>) -> std
     let err = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
     let status = match timeout {
         None => child.wait()?,
-        Some(timeout) => {
-            let deadline = Instant::now() + timeout;
-            loop {
-                if let Some(status) = child.try_wait()? {
-                    break status;
-                }
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        format!("Command timed out after {} seconds", timeout.as_secs()),
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-        }
+        Some(timeout) => wait_with_timeout(&mut child, timeout)?,
     };
     Ok(Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
+}
+
+/// Wait for the child, killing it once the timeout passes.
+fn wait_with_timeout(child: &mut Child, timeout: Duration) -> std::io::Result<ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("Command timed out after {} seconds", timeout.as_secs()),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Like run_with_timeout, but logs output as it arrives, so a command that
+/// times out still shows what it was doing.
+fn run_logged(command: &mut Command, timeout: Duration, prefix: &str) -> std::io::Result<ExitStatus> {
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    pipe_process_logs(&mut child, prefix);
+    wait_with_timeout(&mut child, timeout)
 }
 
 /// Launch a Windows executable using Proton: `proton run game.exe`.
@@ -542,6 +553,10 @@ pub fn launch_with_umu(exe_path: &str, config: &RunnerConfig, launch_cmd: Option
         env.insert("STEAM_COMPAT_CLIENT_INSTALL_PATH".into(), steam.into());
     }
 
+    // umu otherwise downloads every new Steam runtime (~175 MB) before starting
+    // the game. A missing runtime is still installed with updates off.
+    env.entry("UMU_RUNTIME_UPDATE".into()).or_insert_with(|| "0".into());
+
     let launch = split_env_and_args(launch_cmd)?;
     env.extend(launch.env.clone());
 
@@ -574,16 +589,40 @@ pub fn launch_with_umu(exe_path: &str, config: &RunnerConfig, launch_cmd: Option
 
 #[cfg(target_os = "linux")]
 fn download(url: &str, dest: &str) -> Result<()> {
-    // rustls with bundled Mozilla roots, so installers are always authenticated
-    let response = ureq::get(url).timeout(Duration::from_secs(60)).call()?;
+    // rustls with bundled Mozilla roots, so installers are always authenticated.
+    // The timeouts cover stalls only: slow connections may take minutes.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(30))
+        .build();
+    let response = agent.get(url).call()?;
     let mut file = std::fs::File::create(dest)?;
-    std::io::copy(&mut response.into_reader(), &mut file)?;
+    if let Err(e) = std::io::copy(&mut response.into_reader(), &mut file) {
+        let _ = std::fs::remove_file(dest);
+        return Err(e.into());
+    }
     Ok(())
 }
 
 #[cfg(not(target_os = "linux"))]
 fn download(_url: &str, _dest: &str) -> Result<()> {
     bail!("vcredist downloads are only supported on Linux")
+}
+
+/// Let umu download a missing runtime and create the prefix, so that neither
+/// counts against the installer timeout. Killing umu loses a partial download.
+fn prepare_umu(umu_bin: &str, env: &BTreeMap<String, String>) -> bool {
+    info!("[UMU] Preparing runtime and prefix...");
+    let mut command = Command::new(umu_bin);
+    command.arg("createprefix").env_clear().envs(env);
+    match run_logged(&mut command, Duration::from_secs(60 * 60), "UMU") {
+        // createprefix runs an empty command, so its exit code says nothing
+        Ok(_) => true,
+        Err(e) => {
+            error!("[UMU] Could not prepare runtime and prefix: {e}");
+            false
+        }
+    }
 }
 
 /// Install Visual C++ redistributables (x86 + x64) using umu-run or Proton.
@@ -603,6 +642,7 @@ fn install_vcredist(prefix_path: &str, env: &BTreeMap<String, String>, umu_bin: 
         ("vc_redist.x86.exe", "https://aka.ms/vc14/vc_redist.x86.exe"),
     ];
     let mut all_success = true;
+    let mut prepared = proton_script.is_some();
     for (filename, url) in installers {
         let dest = pypath::join(prefix_path, filename);
         info!("[VCREDIST] Downloading {filename}...");
@@ -612,6 +652,15 @@ fn install_vcredist(prefix_path: &str, env: &BTreeMap<String, String>, umu_bin: 
             continue;
         }
         info!("[VCREDIST] Download complete: {filename}");
+
+        if !prepared {
+            prepared = prepare_umu(umu_bin.unwrap_or_default(), env);
+            if !prepared {
+                let _ = std::fs::remove_file(&dest);
+                all_success = false;
+                break;
+            }
+        }
 
         let via = if proton_script.is_some() { "Proton" } else { "umu-run" };
         info!("[VCREDIST] Installing {filename} via {via}...");
@@ -628,17 +677,9 @@ fn install_vcredist(prefix_path: &str, env: &BTreeMap<String, String>, umu_bin: 
             }
         };
         command.args(["/install", "/quiet", "/norestart"]).env_clear().envs(env);
-        match run_with_timeout(&mut command, Some(Duration::from_secs(120))) {
-            Ok(output) => {
-                let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                if !stdout.is_empty() {
-                    info!("[VCREDIST] stdout: {stdout}");
-                }
-                if !stderr.is_empty() {
-                    info!("[VCREDIST] stderr: {stderr}");
-                }
-                let code = crate::procs::return_code(output.status);
+        match run_logged(&mut command, Duration::from_secs(120), "VCREDIST") {
+            Ok(status) => {
+                let code = crate::procs::return_code(status);
                 if code == 0 || code == 3010 {
                     info!("[VCREDIST] {filename} installed successfully");
                 } else {
@@ -726,6 +767,14 @@ mod tests {
         assert!(config.umu_use_steam);
         assert_eq!(config.steamappid.as_deref(), Some("480"));
         assert_eq!(config.compat_data, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logged_command_times_out() {
+        let run = |script: &str, ms| run_logged(Command::new("sh").args(["-c", script]), Duration::from_millis(ms), "TEST");
+        assert_eq!(run("echo hi; exit 3", 5000).unwrap().code(), Some(3));
+        assert_eq!(run("exec sleep 5", 200).unwrap_err().kind(), std::io::ErrorKind::TimedOut);
     }
 
     #[cfg(unix)]
