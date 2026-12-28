@@ -188,23 +188,26 @@ test("Hydra's database is looked for in each platform's userData folder", () => 
       "C:\\Users\\me"
     ),
     [
+      "C:\\Users\\me\\AppData\\Roaming\\hydralauncher-native\\hydra-db",
       "C:\\Users\\me\\AppData\\Roaming\\hydralauncher\\hydra-db",
       "C:\\Users\\me\\AppData\\Roaming\\Hydra\\hydra-db",
     ]
   );
   assert.deepEqual(hydraDatabaseCandidates("linux", {}, "/home/me"), [
+    "/home/me/.config/hydralauncher-native/hydra-db",
     "/home/me/.config/hydralauncher/hydra-db",
     "/home/me/.config/Hydra/hydra-db",
+    "/home/me/snap/hydralauncher/current/.config/hydralauncher-native/hydra-db",
     "/home/me/snap/hydralauncher/current/.config/hydralauncher/hydra-db",
     "/home/me/snap/hydralauncher/current/.config/Hydra/hydra-db",
   ]);
   assert.equal(
     hydraDatabaseCandidates("linux", { XDG_CONFIG_HOME: "/cfg" }, "/home/me")[0],
-    "/cfg/hydralauncher/hydra-db"
+    "/cfg/hydralauncher-native/hydra-db"
   );
   assert.equal(
     hydraDatabaseCandidates("darwin", {}, "/Users/me")[0],
-    "/Users/me/Library/Application Support/hydralauncher/hydra-db"
+    "/Users/me/Library/Application Support/hydralauncher-native/hydra-db"
   );
 });
 

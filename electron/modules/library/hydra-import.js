@@ -14,8 +14,10 @@ const PREFIXES = {
   sources: "!downloadSources!",
 };
 
-// Hydra's userData folder is named after its package name; "Hydra" covers
-// builds that use the product name instead. The installer and portable builds
+// Hydra 5 (the native rewrite) keeps its data in "hydralauncher-native", copied
+// from the Electron app's folder on first run, so it's the newer one when both
+// exist. The Electron app's folder is named after its package name; "Hydra"
+// covers builds that use the product name instead. The installer and portable builds
 // share %APPDATA% on Windows; on Linux the AppImage, deb and rpm builds use
 // ~/.config and the Snap build keeps its own.
 function hydraDatabaseCandidates(
@@ -34,7 +36,9 @@ function hydraDatabaseCandidates(
             join(home, "snap", "hydralauncher", "current", ".config"),
           ];
   return roots.flatMap(root =>
-    ["hydralauncher", "Hydra"].map(name => join(root, name, "hydra-db"))
+    ["hydralauncher-native", "hydralauncher", "Hydra"].map(name =>
+      join(root, name, "hydra-db")
+    )
   );
 }
 
