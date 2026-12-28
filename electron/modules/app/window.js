@@ -666,7 +666,12 @@ function registerWindowHandlers() {
 
   // Get audio asset as base64 data URL
   ipcMain.handle("get-audio-asset", (_, filename) => {
-    if (typeof filename !== "string" || !/^sounds\/(ascend[1-4]|bigpicture)\.mp3$/.test(filename)) {
+    if (
+      typeof filename !== "string" ||
+      !/^sounds\/((ascend[1-4]|bigpicture)\.mp3|bigpicture\/(move|confirm|back|open|page-next|page-previous)\.wav)$/.test(
+        filename
+      )
+    ) {
       throw new Error("Unknown audio asset");
     }
     const fs = require("fs-extra");
@@ -685,7 +690,8 @@ function registerWindowHandlers() {
     }
 
     const audioBuffer = fs.readFileSync(assetPath);
-    return `data:audio/mpeg;base64,${audioBuffer.toString("base64")}`;
+    const mimeType = filename.endsWith(".wav") ? "audio/wav" : "audio/mpeg";
+    return `data:${mimeType};base64,${audioBuffer.toString("base64")}`;
   });
 }
 
