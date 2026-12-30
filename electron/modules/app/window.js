@@ -364,7 +364,7 @@ function createWindow() {
     if (details.reason === "clean-exit") return;
     // Defer reload so Chromium can finish crash cleanup first (prevents observer assertion)
     setTimeout(() => {
-      if (!mainWindow.isDestroyed()) {
+      if (!mainWindow.isDestroyed() && !app.isQuitting) {
         console.log("Reloading window to recover from renderer crash...");
         mainWindow.reload();
       }

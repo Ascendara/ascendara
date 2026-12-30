@@ -40,6 +40,7 @@ const {
 } = require("electron");
 const http = require("http");
 const { proxyLocalRequest } = require("./modules/core/local-api-proxy");
+const livePing = require("./modules/app/livePing");
 const fs = require("fs-extra");
 const { isLinux } = require("./modules/core/config");
 const {
@@ -56,14 +57,11 @@ if (app.isPackaged) {
   app.commandLine.appendSwitch("host-resolver-rules", APP_HOST_RESOLVER_RULE);
 }
 
-// Disable sandbox for Linux compatibility (must be set before app ready)
-if (process.platform === "linux") {
-  app.commandLine.appendSwitch("--no-sandbox");
-  // Ignore GPU blocklist to prevent WebGL errors in external windows
-  app.commandLine.appendSwitch("--ignore-gpu-blocklist");
-  // Disable GPU process crash limit to prevent crashes from affecting the app
-  app.commandLine.appendSwitch("--disable-gpu-process-crash-limit");
-}
+// Configure Linux sandbox and safe Wayland/GPU defaults before app ready.
+// Respects Chromium's GPU blocklist and crash-limit fallback instead of forcing
+// overrides that break Wayland/Vulkan or cause infinite GPU respawn loops on exit.
+const { configureLinuxGraphics } = require("./modules/core/linux-gpu");
+configureLinuxGraphics({ app });
 
 // Same keyring as the launch that sealed the saved logins (must be set before app ready)
 const { pinPasswordStore } = require("./modules/core/password-store");
@@ -454,6 +452,17 @@ async function initializeApp() {
     return;
   }
 
+  // Log GPU process exits for diagnostics; Chromium handles software fallback
+  // once its crash limit is reached. Registered before async startup awaits
+  // so early GPU exits are never missed.
+  app.on("child-process-gone", (_event, details) => {
+    if (details.type === "GPU") {
+      console.error(
+        `GPU process gone: ${details.reason} (exitCode: ${details.exitCode})`
+      );
+    }
+  });
+
   // Check for broken version
   await updates.checkBrokenVersion();
 
@@ -579,7 +588,7 @@ async function initializeApp() {
       }, 500);
 
       // Only sends anything once the user opted in to the live count
-      require("./modules/app/livePing").startLivePing();
+      livePing.startLivePing();
     });
 
     // Handle pending protocol URLs and command line protocol URL (Windows/Linux)
@@ -619,7 +628,7 @@ async function initializeApp() {
   app.on("window-all-closed", () => {
     // Don't quit - keep running in tray
     // Only quit if explicitly requested via tray menu or app.isQuitting flag
-    if (app.isQuitting) {
+    if (app.isQuitting && !signalShuttingDown) {
       app.quit();
     }
   });
@@ -638,9 +647,13 @@ async function initializeApp() {
       mainWindow.webContents.send("app-closing");
     }
 
-    // Cleanup Discord RPC and achievement watcher
+    // Cleanup Discord RPC, tray, and achievement watcher
     discordRpc.destroyDiscordRPC();
-    require("./modules/app/livePing").stopLivePing();
+    livePing.stopLivePing();
+    if (tray && !tray.isDestroyed()) {
+      tray.destroy();
+    }
+    tray = null;
     terminateWatcher();
     terminateDevServer();
   });
@@ -689,21 +702,52 @@ process.on("exit", code => {
   terminateWatcher();
 });
 
-process.on("SIGINT", () => {
-  console.log("Received SIGINT");
+let signalShuttingDown = false;
+function handleShutdownSignal(signal) {
+  if (signalShuttingDown) {
+    console.log(`Received second ${signal} during shutdown, exiting immediately`);
+    app.exit(0);
+    return;
+  }
+  signalShuttingDown = true;
+  console.log(`Received ${signal}`);
   app.isQuitting = true;
-  discordRpc.destroyDiscordRPC();
-  terminateWatcher();
+  const runCleanup = fn => {
+    try {
+      fn();
+    } catch (error) {
+      console.error(`Error during ${signal} cleanup:`, error);
+    }
+  };
+  runCleanup(() => {
+    closeAppServers(localServers);
+    localServers = [];
+  });
+  runCleanup(() => discordRpc.destroyDiscordRPC());
+  runCleanup(() => livePing.stopLivePing());
+  runCleanup(() => {
+    if (tray && !tray.isDestroyed()) {
+      tray.destroy();
+    }
+    tray = null;
+  });
+  runCleanup(() => terminateWatcher());
+  runCleanup(() => terminateDevServer());
+  // Destroy open windows immediately so Chromium does not wait on dying
+  // renderer/GPU processes while systemd or an AppImage FUSE mount tears down.
+  runCleanup(() => {
+    BrowserWindow.getAllWindows().forEach(win => {
+      if (!win.isDestroyed()) {
+        win.destroy();
+      }
+    });
+  });
   app.quit();
-});
+}
 
-process.on("SIGTERM", () => {
-  console.log("Received SIGTERM");
-  app.isQuitting = true;
-  discordRpc.destroyDiscordRPC();
-  terminateWatcher();
-  app.quit();
-});
+process.on("SIGINT", () => handleShutdownSignal("SIGINT"));
+
+process.on("SIGTERM", () => handleShutdownSignal("SIGTERM"));
 
 // Index covers load through their own scheme; it must be declared before ready
 require("electron").protocol.registerSchemesAsPrivileged([
