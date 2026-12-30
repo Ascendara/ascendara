@@ -18,6 +18,18 @@ const {
 const { getSettingsManager } = require("../core/settings");
 const { linkForLog } = require("../core/log-safe");
 const { prepareDownloaderRuntime } = require("./downloaderRuntime");
+
+async function resolveDownloaderExecutable(
+  sourcePath = getHelperPath("AscendaraDownloader")
+) {
+  if (process.platform === "linux" && !isDev) {
+    return prepareDownloaderRuntime(
+      sourcePath,
+      path.join(app.getPath("userData"), "downloader-runtime")
+    );
+  }
+  return sourcePath;
+}
 const {
   TORRENT_DISABLED_CODE,
   isTorrentLink,
@@ -872,12 +884,7 @@ function registerDownloadHandlers() {
           await updateTimestampFile(timestampData);
 
           console.log(`Spawning executable: ${executablePath}`);
-          if (process.platform === "linux" && !isDev) {
-            executablePath = await prepareDownloaderRuntime(
-              executablePath,
-              path.join(app.getPath("userData"), "downloader-runtime")
-            );
-          }
+          executablePath = await resolveDownloaderExecutable(executablePath);
           if (!isWindows && !isDev && !fs.existsSync(executablePath)) {
             const errMsg = `Binary not found: ${executablePath}`;
             console.error(errMsg);
@@ -1623,14 +1630,8 @@ function registerDownloadHandlers() {
     extractionStarts.add(game);
     try {
       const { metadata, info } = await extractionTarget(game);
-      let executable = getHelperPath("AscendaraDownloader");
+      const executable = await resolveDownloaderExecutable();
       const args = ["--retry-extraction", metadata];
-      if (process.platform === "linux" && !isDev) {
-        executable = await prepareDownloaderRuntime(
-          executable,
-          path.join(app.getPath("userData"), "downloader-runtime")
-        );
-      }
       // Publish a busy state before spawning so repeated clicks cannot start a
       // second extraction. Restore the prior state if the process cannot start.
       const { ownerPid, ...previous } = info.downloadingData;
@@ -1716,7 +1717,7 @@ function registerDownloadHandlers() {
       assertLocalTorrentEnabled(settings, link);
       const gamesDirectory = settings.downloadDirectory;
 
-      const executablePath = getHelperPath("AscendaraDownloader");
+      const executablePath = await resolveDownloaderExecutable();
       const spawnCommand = [
         link,
         game,
@@ -1734,6 +1735,13 @@ function registerDownloadHandlers() {
       });
       retryDownloadProcesses.set(game, downloadProcess);
 
+      downloadProcess.on("error", err => {
+        console.error(`Failed to start retry download process: ${err}`);
+        if (retryDownloadProcesses.get(game) === downloadProcess) {
+          retryDownloadProcesses.delete(game);
+        }
+      });
+
       downloadProcess.stdout.on("data", data => {
         console.log(`stdout: ${data}`);
       });
@@ -1744,7 +1752,9 @@ function registerDownloadHandlers() {
 
       downloadProcess.on("close", code => {
         console.log(`Download process exited with code ${code}`);
-        retryDownloadProcesses.delete(game);
+        if (retryDownloadProcesses.get(game) === downloadProcess) {
+          retryDownloadProcesses.delete(game);
+        }
       });
 
       return true;
@@ -1866,7 +1876,6 @@ function registerDownloadHandlers() {
 
           // Torrents resume in the same downloader, which rechecks pieces on disk.
           const torrentDownload = isTorrentLink(downloadLink);
-          let executablePath = getHelperPath("AscendaraDownloader");
           const targetDirectory = path.dirname(gameDirectory);
           let spawnCommand = [
             downloadLink,
@@ -1890,12 +1899,7 @@ function registerDownloadHandlers() {
             spawnCommand = spawnCommand.concat(["--withNotification", settings.theme]);
           }
 
-          if (process.platform === "linux" && !isDev) {
-            executablePath = await prepareDownloaderRuntime(
-              executablePath,
-              path.join(app.getPath("userData"), "downloader-runtime")
-            );
-          }
+          const executablePath = await resolveDownloaderExecutable();
 
           // Publish a starting state while retaining the last checkpoint for the UI.
           const pausedData = { ...gameInfo.downloadingData };
