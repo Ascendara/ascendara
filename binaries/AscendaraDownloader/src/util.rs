@@ -48,6 +48,29 @@ pub fn compact_name(name: &str) -> String {
         .collect()
 }
 
+/// Longest file name kept, in bytes. File systems allow 255; the rest is left
+/// for the suffixes of partial files.
+const MAX_FILE_NAME: usize = 180;
+
+/// Shorten a name that is too long to create (some hosts put a signed token
+/// where the file name goes), keeping its extension.
+fn shorten_file_name(name: String) -> String {
+    if name.len() <= MAX_FILE_NAME {
+        return name;
+    }
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, e)) if (1..=10).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()) => {
+            (stem, format!(".{e}"))
+        }
+        _ => (name.as_str(), String::new()),
+    };
+    let mut end = (MAX_FILE_NAME - extension.len()).min(stem.len());
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{extension}", stem[..end].trim_end_matches([' ', '.']))
+}
+
 /// A file name that is safe to create on every platform.
 pub fn safe_file_name(name: &str, fallback: &str) -> String {
     let cleaned: String = name
@@ -58,7 +81,7 @@ pub fn safe_file_name(name: &str, fallback: &str) -> String {
     if cleaned.is_empty() || cleaned.eq_ignore_ascii_case("download") || cleaned.eq_ignore_ascii_case("dl") {
         fallback.to_string()
     } else {
-        cleaned
+        shorten_file_name(cleaned)
     }
 }
 
@@ -460,6 +483,15 @@ mod tests {
     fn volumes_are_described() {
         let text = describe_volume(&std::env::temp_dir());
         assert!(text.contains(" free, ") && !text.contains("unknown"), "{text}");
+    }
+
+    #[test]
+    fn long_file_names_are_shortened() {
+        assert_eq!(safe_file_name("Game-SteamRIP.com.rar", "x"), "Game-SteamRIP.com.rar");
+        let token = safe_file_name(&format!("ag1.{}", "eyJh".repeat(200)), "x");
+        assert_eq!(token.len(), MAX_FILE_NAME);
+        let archive = safe_file_name(&format!("{}.rar", "\u{e9}".repeat(200)), "x");
+        assert!(archive.len() <= MAX_FILE_NAME && archive.ends_with("\u{e9}.rar"));
     }
 
     #[test]
