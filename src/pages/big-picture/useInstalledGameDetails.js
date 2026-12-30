@@ -758,7 +758,7 @@ function useInstalledGameDetails({
   const stopMenuOffset = gameSession.canStop ? 1 : 0;
   const menuOffset = stopMenuOffset + (updateInfo && !isRunning ? 1 : 0);
   // "Add to Steam" sits right after "Create shortcut" and shifts the rest
-  const steamOffset = canAddToSteam() ? 1 : 0;
+  const steamOffset = canAddToSteam() && game.executable ? 1 : 0;
   const handleManagementAction = menuIndex => {
     if (stopMenuOffset && menuIndex === 0) {
       openStopGameDialog();

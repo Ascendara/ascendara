@@ -15,6 +15,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useLanguage } from "@/context/LanguageContext";
+import { hasGameFolder } from "@/lib/libraryCollection";
 import { cn } from "@/lib/utils";
 import { formatSessionTime } from "@/hooks/useGameSession";
 import { getGameActions, subscribeGameActions } from "@/lib/plugins";
@@ -104,6 +105,9 @@ export default function GameActions({
       }
     }
   );
+
+  // A game added without an executable has nothing missing
+  const executableMissing = Boolean(game.executable) && !executableExists;
 
   return (
     <TooltipProvider>
@@ -207,10 +211,12 @@ export default function GameActions({
           </TooltipContent>
         </Tooltip>
 
-        <Button variant="outline" className="h-12 gap-2" onClick={onOpenDirectory}>
-          <FolderOpen className="h-4 w-4" />
-          {t("library.openGameDirectory")}
-        </Button>
+        {hasGameFolder(game) && (
+          <Button variant="outline" className="h-12 gap-2" onClick={onOpenDirectory}>
+            <FolderOpen className="h-4 w-4" />
+            {t("library.openGameDirectory")}
+          </Button>
+        )}
 
         {/* Non-modal so the dialogs these items open keep working pointer events */}
         <DropdownMenu modal={false}>
@@ -218,7 +224,7 @@ export default function GameActions({
             <Button data-tour="game-manage" variant="outline" className="h-12 gap-2">
               <Settings2 className="h-4 w-4" />
               {t("library.manage")}
-              {!executableExists && <AlertTriangle className="h-4 w-4 text-yellow-500" />}
+              {executableMissing && <AlertTriangle className="h-4 w-4 text-yellow-500" />}
               <ChevronDown className="h-4 w-4 opacity-60" />
             </Button>
           </DropdownMenuTrigger>
@@ -279,7 +285,7 @@ export default function GameActions({
             >
               <Pencil className="h-4 w-4" />
               {t("library.changeExecutable")}
-              {!executableExists && (
+              {executableMissing && (
                 <AlertTriangle
                   className="ml-auto h-4 w-4 text-yellow-500"
                   title={t("library.executableNotFound")}

@@ -25,7 +25,7 @@ export const getPlayableGames = async () => {
         !state.verifying
       );
     }),
-    ...(custom || []).filter(game => !game._isDeleted),
+    ...(custom || []).filter(game => !game._isDeleted && game.executable),
   ]
     .map(gameName)
     .filter(Boolean);

@@ -3042,6 +3042,7 @@
       "dropInvalidFile": "Please drop a game executable",
       "dropTitle": "Drop your game's executable here",
       "duplicateError": "A game with this name already exists in your library. Please choose a different name.",
+      "executableOptional": "The executable is optional. Without one, the game is added to your library for tracking only. You can edit its playtime or set an executable later on its page.",
       "folderScan": {
         "chooseFolder": "Choose folder to scan",
         "dlc": "Includes DLC",

@@ -1916,7 +1916,7 @@ function registerGameHandlers() {
     // 1. Search in games.json (Custom Games)
     const gameInfo = findCustomGame(game, settings);
     const customDir = getCustomGameDirectory(gameInfo, settings);
-    if (gameInfo?.launcher && type === "header") {
+    if (customDir && gameInfo.assetDirectory && type === "header") {
       searchPatterns = [
         ...searchPatterns,
         "hero.ascendara.jpg",
@@ -1926,8 +1926,8 @@ function registerGameHandlers() {
       ];
     }
     if (
-      gameInfo?.launcher &&
       customDir &&
+      gameInfo.assetDirectory &&
       ["grid", "header"].includes(type) &&
       path.basename(game) === game
     ) {

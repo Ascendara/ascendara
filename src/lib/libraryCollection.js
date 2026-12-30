@@ -147,6 +147,10 @@ export const isInstalledGame = game =>
   !game._isQueued &&
   (!game._isStoreOwned || Boolean(game.installed));
 
+// A game added by hand without an executable is only tracked: it has no folder to open
+export const hasGameFolder = game =>
+  !game.isCustom || Boolean(game.executable || game.installPath);
+
 // The library's source filter options, in the order they're listed
 export const LIBRARY_SOURCES = [
   "ascendara",

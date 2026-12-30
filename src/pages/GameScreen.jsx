@@ -3282,7 +3282,11 @@ function InstalledGameScreen() {
                 toast.error(t("library.shortcutError"));
               }
             }}
-            onAddToSteam={canAddToSteam() ? () => addGamesToSteam([game], t) : undefined}
+            onAddToSteam={
+              canAddToSteam() && game.executable
+                ? () => addGamesToSteam([game], t)
+                : undefined
+            }
             isInSteam={isInSteam}
             onCreateStartMenuShortcut={async () => {
               const success = await window.electron.createStartMenuShortcut(game);

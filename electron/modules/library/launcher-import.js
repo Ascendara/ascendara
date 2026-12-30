@@ -186,6 +186,50 @@ function saveImportedGame(candidate, settings, io = fs, installedCache) {
   return { status: "added", record };
 }
 
+// The title is also the cover's file name, so it can't hold path characters
+const customGameName = name =>
+  String(name || "")
+    // eslint-disable-next-line no-control-regex -- Reject control characters in file names.
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+// Adds a game by hand. The executable is optional: without one the game is only
+// tracked, and its artwork gets a folder of its own since there is no game folder.
+function saveCustomGame(details, settings, io = fs) {
+  const name = customGameName(details.game);
+  if (!name || /^\.+$/.test(name)) throw new Error("Invalid game name");
+  const executable = details.executable || undefined;
+  const data = readLibrary(settings.downloadDirectory, io);
+  if (
+    data.games.some(
+      existing => !existing._isDeleted && sameGame(existing, { game: name, executable })
+    )
+  )
+    throw new Error("This game is already in your library.");
+  const record = {
+    game: name,
+    online: details.online,
+    dlc: details.dlc,
+    version: details.version,
+    ...(executable
+      ? { executable }
+      : {
+          assetDirectory: path.join(
+            settings.downloadDirectory,
+            "games",
+            "imported",
+            crypto.randomBytes(12).toString("hex")
+          ),
+        }),
+    isRunning: false,
+    installedAt: Date.now(),
+  };
+  data.games.push(record);
+  writeLibrary(settings.downloadDirectory, data, io);
+  return record;
+}
+
 function writeLibrary(directory, data, io) {
   io.ensureDirSync(directory);
   const filename = path.join(directory, "games.json");
@@ -460,6 +504,8 @@ function registerLauncherImportHandlers() {
 
 module.exports = {
   createLauncherImporter,
+  customGameName,
+  saveCustomGame,
   saveImportedGame,
   sameGame,
   downloadImportedAssets,

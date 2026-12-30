@@ -1974,14 +1974,15 @@ function registerMiscHandlers() {
           };
         }
 
-        const gamesFilePath = path.join(settings.downloadDirectory, "games.json");
+        const { customGameName, saveCustomGame } = require("../library/launcher-import");
+        const name = customGameName(game);
         const gamesDirectory = path.join(settings.downloadDirectory, "games");
 
         if (!fs.existsSync(gamesDirectory)) {
           fs.mkdirSync(gamesDirectory, { recursive: true });
         }
 
-        if (imageUrl) {
+        if (imageUrl && name) {
           let imageBuffer;
           let extension = ".jpg";
 
@@ -1999,7 +2000,7 @@ function registerMiscHandlers() {
 
             if (imageBuffer) {
               await fs.promises.writeFile(
-                path.join(gamesDirectory, `${game}.ascendara${extension}`),
+                path.join(gamesDirectory, `${name}.ascendara${extension}`),
                 imageBuffer
               );
               console.log(`Successfully saved cover image for: ${game}`);
@@ -2009,35 +2010,9 @@ function registerMiscHandlers() {
           }
         }
 
-        const gamesData = fs.existsSync(gamesFilePath)
-          ? JSON.parse(fs.readFileSync(gamesFilePath, "utf8"))
-          : { games: [] };
-        const { sameGame } = require("../library/launcher-import");
-        if (
-          gamesData.games.some(
-            existing => !existing._isDeleted && sameGame(existing, { game, executable })
-          )
-        ) {
-          return { success: false, error: "This game is already in your library." };
-        }
-        gamesData.games.push({
-          game,
-          online,
-          dlc,
-          version,
-          executable,
-          isRunning: false,
-          installedAt: Date.now(),
-        });
-        const temporary = `${gamesFilePath}.${crypto.randomUUID()}.tmp`;
-        try {
-          fs.writeFileSync(temporary, JSON.stringify(gamesData, null, 2));
-          fs.renameSync(temporary, gamesFilePath);
-        } finally {
-          if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
-        }
-        console.log(`Successfully added custom game: ${game}`);
-        return { success: true };
+        const record = saveCustomGame({ game, online, dlc, version, executable }, settings);
+        console.log(`Successfully added custom game: ${record.game}`);
+        return { success: true, game: record.game };
       } catch (error) {
         console.error("Error saving custom game:", error);
         return { success: false, error: error.message || "Failed to save game" };

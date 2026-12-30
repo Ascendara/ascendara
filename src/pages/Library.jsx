@@ -152,6 +152,7 @@ import {
   collectionSource,
   gameSource,
   LIBRARY_SOURCES,
+  hasGameFolder,
   isInstalledGame,
   isUninstalledEntry,
   resolveFolderItems,
@@ -4577,7 +4578,7 @@ const FavoritesGalleryCard = memo(
                         </div>
                       </button>
                     )}
-                    {!game._isStub && (
+                    {!game._isStub && hasGameFolder(game) && (
                       <button
                         onClick={async () => {
                           setContextMenuOpen(false);
@@ -5326,22 +5327,24 @@ const InstalledGameCard = memo(
                   </div>
                 </button>
 
-                <button
-                  onClick={handleOpenDirectory}
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-all hover:translate-x-0.5 hover:bg-accent"
-                >
-                  <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent/30">
-                    <FolderOpen className="h-4 w-4 text-foreground" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="font-medium text-foreground">
-                      {t("common.contextMenu.openDirectory")}
+                {hasGameFolder(game) && (
+                  <button
+                    onClick={handleOpenDirectory}
+                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-all hover:translate-x-0.5 hover:bg-accent"
+                  >
+                    <div className="flex h-8 w-8 items-center justify-center rounded-md bg-accent/30">
+                      <FolderOpen className="h-4 w-4 text-foreground" />
                     </div>
-                    <div className="text-xs text-muted-foreground">
-                      {t("common.contextMenu.openDirectoryDescription")}
+                    <div className="flex-1">
+                      <div className="font-medium text-foreground">
+                        {t("common.contextMenu.openDirectory")}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {t("common.contextMenu.openDirectoryDescription")}
+                      </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
+                )}
 
                 <button
                   onClick={e => {
@@ -5364,7 +5367,7 @@ const InstalledGameCard = memo(
                   </div>
                 </button>
 
-                {canAddToSteam() && (
+                {canAddToSteam() && game.executable && (
                   <button
                     onClick={e => {
                       e.stopPropagation();
@@ -7104,6 +7107,15 @@ const ManualAddGameForm = ({ onSuccess, onRestorePrompt, initialExecutablePath }
     }
   }, [initialExecutablePath]);
 
+  // Without an executable to search by, the cover search follows the typed name
+  // until the user searches for something else
+  const handleNameChange = name => {
+    if (!formData.executable && coverSearch.query === formData.name) {
+      handleCoverSearch(name);
+    }
+    setFormData(prev => ({ ...prev, name }));
+  };
+
   const handleChooseExecutable = async () => {
     const file = await window.electron.openFileDialog();
     if (file) {
@@ -7179,6 +7191,8 @@ const ManualAddGameForm = ({ onSuccess, onRestorePrompt, initialExecutablePath }
       }
 
       console.log("[AddGameForm] Game added successfully");
+      // Characters a file name can't hold are dropped from the saved title
+      const savedName = result?.game || formData.name;
 
       // Download all game assets (grid, logo, hero) if a cover was selected
       if (coverSearch.selectedCover?.gameID) {
@@ -7229,14 +7243,14 @@ const ManualAddGameForm = ({ onSuccess, onRestorePrompt, initialExecutablePath }
                 const dataUrl = await base64Promise;
 
                 // Save to game directory via IPC
-                await window.electron.saveGameAsset(formData.name, filename, dataUrl);
+                await window.electron.saveGameAsset(savedName, filename, dataUrl);
                 downloadedCount++;
 
                 // If this is the grid image, notify library card via event
                 if (type === "grids") {
                   window.dispatchEvent(
                     new CustomEvent("game-cover-updated", {
-                      detail: { gameName: formData.name, dataUrl },
+                      detail: { gameName: savedName, dataUrl },
                     })
                   );
                 }
@@ -7253,11 +7267,10 @@ const ManualAddGameForm = ({ onSuccess, onRestorePrompt, initialExecutablePath }
       try {
         const freshCustomGames = await window.electron.getCustomGames();
         const stub = (freshCustomGames || []).find(
-          g =>
-            g._isDeleted && normalizeGameName(g.game) === normalizeGameName(formData.name)
+          g => g._isDeleted && normalizeGameName(g.game) === normalizeGameName(savedName)
         );
         if (stub && onRestorePrompt) {
-          onRestorePrompt({ gameName: formData.name, stub });
+          onRestorePrompt({ gameName: savedName, stub });
         }
       } catch (e) {
         console.warn("[AddGameForm] Could not check for restore stub:", e);
@@ -7292,11 +7305,17 @@ const ManualAddGameForm = ({ onSuccess, onRestorePrompt, initialExecutablePath }
         </Button>
       </div>
 
+      {!formData.executable && (
+        <p className="text-xs text-muted-foreground">
+          {t("library.addGame.executableOptional")}
+        </p>
+      )}
+
       {/* ── Game name ── */}
       <Input
         id="name"
         value={formData.name}
-        onChange={e => setFormData(prev => ({ ...prev, name: e.target.value }))}
+        onChange={e => handleNameChange(e.target.value)}
         placeholder={t("library.gameName")}
         className="h-9 bg-background text-sm"
       />
@@ -7453,7 +7472,7 @@ const ManualAddGameForm = ({ onSuccess, onRestorePrompt, initialExecutablePath }
         <Button
           type="button"
           onClick={handleSubmit}
-          disabled={!formData.executable || !formData.name || isSubmitting}
+          disabled={!formData.name.trim() || isSubmitting}
           className="bg-primary text-secondary"
         >
           {isSubmitting ? (
