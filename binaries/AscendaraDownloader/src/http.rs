@@ -389,7 +389,18 @@ pub fn looks_like_page(bytes: &[u8]) -> bool {
     start.starts_with(b"<") || (start.starts_with(b"{") && start.len() < 64 * 1024)
 }
 
+const REMOVED_FILE: &str = "The downloaded file was removed from the download folder before it could be installed. Security software usually does this; allow the game folder in it, then download again";
+
+/// The visible words of a page, shortened for the log.
+fn page_text(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)]);
+    let hidden = regex::Regex::new(r"(?is)<(script|style|head)\b.*?</(script|style|head)\s*>|<!--.*?-->|<[^>]*>").unwrap();
+    hidden.replace_all(&text, " ").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect()
+}
+
 fn page_excerpt(bytes: &[u8]) -> String {
+    // The title rarely says why ("Error - MegaDB"), so keep the page's words in the log.
+    log::info!("The download host's page says: {}", page_text(bytes));
     let text = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
     let title = regex::Regex::new(r"(?is)<title[^>]*>(.*?)</title>")
         .ok()
@@ -1000,7 +1011,11 @@ impl Transfer {
 
     /// Check the finished data and move it into place.
     async fn finish(&self, data_path: &Path, state_path: &Path, total: u64) -> Result<()> {
-        let size = std::fs::metadata(data_path)?.len();
+        let size = match std::fs::metadata(data_path) {
+            Ok(found) => found.len(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!(REMOVED_FILE),
+            Err(error) => return Err(error.into()),
+        };
         if size != total {
             bail!("Downloaded file has the wrong size: {size} of {total} bytes");
         }
@@ -1420,6 +1435,10 @@ mod tests {
     fn page_detection() {
         assert!(looks_like_page(b"  <!DOCTYPE html><html>"));
         assert!(looks_like_page(b"\xef\xbb\xbf<html>"));
+        assert_eq!(
+            page_text(b"<html><head><title>Error</title></head><body><script>x()</script><h1>Limit</h1>\n<p>reached</p></body>"),
+            "Limit reached"
+        );
         assert!(looks_like_page(br#"{"success":false,"value":"not_found"}"#));
         assert!(!looks_like_page(b"Rar!\x1a\x07\x01\x00"));
         assert!(!looks_like_page(b"PK\x03\x04"));

@@ -200,7 +200,7 @@ const LARGE_FILE_BYTES = 256 * 1024 * 1024;
 // A freshly extracted file vanished before it could be moved into place, almost
 // always because antivirus quarantined it. A known cause, not a bug to report.
 const FILE_REMOVED_PATTERN =
-  /^Could not move [\s\S]*(os error 2\b|cannot find the file specified)|^Extracted files are still missing/i;
+  /^Could not move [\s\S]*(os error 2\b|cannot find the file specified)|^Extracted files are still missing|^The downloaded file was removed from/i;
 
 // The host answered, but the file behind the link no longer exists there.
 const FILE_GONE_PATTERN =
