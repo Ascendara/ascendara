@@ -1526,7 +1526,9 @@ function PublicDownloadPage() {
         toast.error(
           result.code === "HELPER_MISSING"
             ? t("download.toast.downloaderMissing")
-            : `${t("download.toast.downloadFailed")}: ${result.error}`
+            : result.code === "DRIVE_MISSING"
+              ? t("download.toast.driveMissing", { drive: result.drive })
+              : `${t("download.toast.downloadFailed")}: ${result.error}`
         );
         setIsStartingDownload(false);
         clearDownloadLock();

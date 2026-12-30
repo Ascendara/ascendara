@@ -40,6 +40,8 @@ const {
   createOperationLock,
   waitForSpawn,
   watchEarlyExit,
+  wasTerminated,
+  missingDriveOf,
 } = require("./downloadControl");
 const megadb = require("./megadb");
 const withDownloadOperation = createOperationLock();
@@ -608,6 +610,13 @@ function registerDownloadHandlers() {
               );
             }
           }
+          // Creating a folder on an unplugged drive only fails with a cryptic path.
+          const missingDrive = missingDriveOf(targetDirectory);
+          if (missingDrive) {
+            const error = `Drive ${missingDrive} is not connected`;
+            console.error(`${error}: ${targetDirectory}`);
+            return { success: false, error, code: "DRIVE_MISSING", drive: missingDrive };
+          }
           gameDirectory = path.join(targetDirectory, sanitizedGame);
 
           if (fileList && fs.existsSync(gameDirectory)) {
@@ -929,7 +938,10 @@ function registerDownloadHandlers() {
             }
             if (code === 0 && !stoppedProcesses.has(downloadProcess)) {
               safekeepStash(sanitizedGame, gameDirectory).catch(error =>
-                console.warn(`[Safekeep] Stash for ${sanitizedGame} skipped:`, error.message)
+                console.warn(
+                  `[Safekeep] Stash for ${sanitizedGame} skipped:`,
+                  error.message
+                )
               );
             }
           });
@@ -1377,7 +1389,10 @@ function registerDownloadHandlers() {
       ) {
         if (typeof options.directory !== "string" || !path.isAbsolute(options.directory))
           throw new Error("Choose a valid folder for Safekeep.");
-        settingsManager.updateSetting("safekeepDirectory", path.resolve(options.directory));
+        settingsManager.updateSetting(
+          "safekeepDirectory",
+          path.resolve(options.directory)
+        );
       }
       settingsManager.updateSetting("safekeep", enabled);
       const vault = safekeep.vaultRoot(settingsManager.getSettings());
@@ -1640,8 +1655,16 @@ function registerDownloadHandlers() {
           env: downloaderEnv(),
         });
         downloadProcesses.set(game, child);
-        child.once("close", async code => {
+        child.once("close", async (code, signal) => {
           if (downloadProcesses.get(game) === child) downloadProcesses.delete(game);
+          // Ended from outside, e.g. by the PC shutting down: not a failure. The
+          // download watchdog sees the helper is gone and extracts again.
+          if (wasTerminated(code, signal)) {
+            console.warn(
+              `Extraction of ${game} was ended by the system (${signal || code})`
+            );
+            return;
+          }
           // An incompatible or crashed binary must not leave the UI extracting forever.
           if (code !== 0) {
             try {

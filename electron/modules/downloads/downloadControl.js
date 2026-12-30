@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const { execFile } = require("child_process");
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -168,7 +170,27 @@ function watchEarlyExit(child, onEarlyExit, windowMs = 5000) {
   });
 }
 
+// Windows exit codes of processes ended by a shutdown or sign-out, or by Ctrl+C.
+const TERMINATED_CODES = [0x40010004, 0xc000013a];
+const TERMINATED_SIGNALS = ["SIGTERM", "SIGKILL", "SIGHUP", "SIGINT"];
+
+/** Whether a helper was ended from outside rather than failing by itself. */
+const wasTerminated = (code, signal) =>
+  TERMINATED_CODES.includes(code) || TERMINATED_SIGNALS.includes(signal);
+
+/** The Windows drive a folder is on when that drive is not connected, else null. */
+function missingDriveOf(
+  directory,
+  { windows = process.platform === "win32", exists = fs.existsSync } = {}
+) {
+  if (!windows) return null;
+  const { root } = path.win32.parse(directory);
+  return /^[a-z]:/i.test(root) && !exists(root) ? root.slice(0, 2).toUpperCase() : null;
+}
+
 module.exports = {
+  wasTerminated,
+  missingDriveOf,
   watchEarlyExit,
   matchingHelpers,
   listHelpers,

@@ -727,7 +727,9 @@ function useBigPicturePage() {
         throw new Error(
           result.code === "HELPER_MISSING"
             ? t("download.toast.downloaderMissing")
-            : result.error || t("bigPicture.downloadError")
+            : result.code === "DRIVE_MISSING"
+              ? t("download.toast.driveMissing", { drive: result.drive })
+              : result.error || t("bigPicture.downloadError")
         );
       }
       toast.success(t("bigPicture.downloadStarted"));

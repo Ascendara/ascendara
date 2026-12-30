@@ -2208,6 +2208,7 @@
       "downloadQueued": "Download added to queue - will start when current download finishes",
       "downloadReady": "Download ready to start",
       "downloadStarted": "Download started successfully",
+      "driveMissing": "Drive {{drive}} isn't connected. Connect it, or choose another download folder in Settings, then try again.",
       "downloaderMissing": "Ascendara's downloader is missing, most likely removed by your antivirus. Restore it from quarantine or reinstall Ascendara, then try again.",
       "invalidLink": "Please enter a valid download link",
       "invalidProtocolUrl": "Sent URL is invalid. Please try again",
