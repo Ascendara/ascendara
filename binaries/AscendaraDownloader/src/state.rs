@@ -30,9 +30,19 @@ pub fn is_cancelled(error: &anyhow::Error) -> bool {
 
 /// Shared stop signal, set when the app asks to stop or removes the download.
 #[derive(Clone, Default)]
-pub struct StopFlag(Arc<AtomicBool>);
+pub struct StopFlag(Arc<AtomicBool>, Arc<AtomicBool>);
 
 impl StopFlag {
+    /// The download is recorded as finished. From here on a game file without
+    /// `downloadingData` is an installed game, not a request to stop.
+    pub fn finish(&self) {
+        self.1.store(true, Ordering::SeqCst);
+    }
+
+    fn is_finished(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
+    }
+
     pub fn is_set(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
@@ -101,10 +111,11 @@ fn read_stop_request(path: &Path) -> Option<bool> {
 /// decoders only check an atomic.
 pub fn watch_for_stop(path: PathBuf, flag: StopFlag) {
     std::thread::spawn(move || loop {
-        if flag.is_set() {
+        if flag.is_set() || flag.is_finished() {
             return;
         }
-        if read_stop_request(&path) == Some(true) {
+        // Checked again after reading: the finished game file may be what was read.
+        if read_stop_request(&path) == Some(true) && !flag.is_finished() {
             log::info!("Stop requested from the app");
             flag.set();
             return;
@@ -176,6 +187,36 @@ impl GameState {
         }
         let text = serde_json::to_vec_pretty(&self.info)?;
         write_atomic(&self.path, &text)
+    }
+
+    /// Record that the download is over: writes the game file without
+    /// `downloadingData`, unless the app asked to stop first.
+    pub fn save_finished(&mut self) -> Result<()> {
+        self.stop.check()?;
+        if read_stop_request(&self.path) == Some(true) {
+            self.stop.set();
+            return Err(Cancelled.into());
+        }
+        self.stop.finish();
+        self.write_unchecked()
+    }
+
+    /// Add values to a finished game's file. The app owns that file again, so its
+    /// current content is kept, and a removed or updating game is left alone.
+    pub fn amend_finished(&mut self, values: Map<String, Value>, remove: &str) -> Result<()> {
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut current: Value = serde_json::from_slice(&bytes)?;
+        let Some(root) = current.as_object_mut() else { return Ok(()) };
+        if root.get("downloadingData").map(Value::is_object).unwrap_or(false) {
+            return Ok(());
+        }
+        root.extend(values);
+        root.remove(remove);
+        write_atomic(&self.path, &serde_json::to_vec_pretty(&current)?)
     }
 
     /// Coalesced progress snapshot. Tolerates the file being locked briefly by
@@ -544,4 +585,43 @@ pub fn load_info(path: &Path) -> Result<Value> {
     let text = String::from_utf8_lossy(&bytes);
     let text = text.trim_start_matches('\u{feff}');
     Ok(serde_json::from_str(text)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finishing_is_not_a_stop_request() {
+        let path = std::env::temp_dir().join(format!("ascendara-finish-{}.json", std::process::id()));
+        std::fs::write(&path, br#"{"game":"G","downloadingData":{"downloading":true}}"#).unwrap();
+        let stop = StopFlag::default();
+        let mut state = GameState::new(path.clone(), load_info(&path).unwrap(), stop.clone());
+        watch_for_stop(path.clone(), stop.clone());
+        state.root().remove("downloadingData");
+        state.save_finished().unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(!stop.is_set());
+
+        // The app changed the file meanwhile; its values stay.
+        std::fs::write(&path, br#"{"game":"G","launchCount":1,"sizeReported":true}"#).unwrap();
+        let size = || json!({"size": "1 GB"}).as_object().unwrap().clone();
+        state.amend_finished(size(), "sizeReported").unwrap();
+        assert_eq!(load_info(&path).unwrap(), json!({"game": "G", "launchCount": 1, "size": "1 GB"}));
+
+        // A removed game is not brought back.
+        std::fs::remove_file(&path).unwrap();
+        state.amend_finished(size(), "sizeReported").unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_stop_before_finishing_wins() {
+        let path = std::env::temp_dir().join(format!("ascendara-finish-stop-{}.json", std::process::id()));
+        std::fs::write(&path, br#"{"downloadingData":{"stopped":true}}"#).unwrap();
+        let mut state = GameState::new(path.clone(), json!({}), StopFlag::default());
+        assert!(is_cancelled(&state.save_finished().unwrap_err()));
+        assert!(load_info(&path).unwrap()["downloadingData"]["stopped"].as_bool().unwrap());
+        let _ = std::fs::remove_file(&path);
+    }
 }

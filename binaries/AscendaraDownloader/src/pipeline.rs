@@ -1212,7 +1212,11 @@ impl Job {
             self.state.root().remove("downloadingData");
         }
         self.state.root().remove("extractionSources");
-        self.state.save()?;
+        if installer_pending {
+            self.state.save()?;
+        } else {
+            self.state.save_finished()?;
+        }
 
         let downloads = self.game_dir.join(DOWNLOADS);
         for path in archives {
@@ -1247,12 +1251,19 @@ impl Job {
         // The catalog size is the compressed download; record what the install occupies.
         // The game is already recorded as installed, so this write is best effort.
         let measured = util::tree_size(&self.game_dir);
-        let root = self.state.root();
-        root.insert("size".into(), json!(read_size(measured as f64)));
-        root.insert("sizeMeasured".into(), json!(true));
-        root.insert("installedBytes".into(), json!(measured));
-        root.remove("sizeReported");
-        if let Err(error) = self.state.save() {
+        let mut size = serde_json::Map::new();
+        size.insert("size".into(), json!(read_size(measured as f64)));
+        size.insert("sizeMeasured".into(), json!(true));
+        size.insert("installedBytes".into(), json!(measured));
+        let recorded = if installer_pending {
+            let root = self.state.root();
+            root.extend(size);
+            root.remove("sizeReported");
+            self.state.save()
+        } else {
+            self.state.amend_finished(size, "sizeReported")
+        };
+        if let Err(error) = recorded {
             log::warn!("Could not record the installed size: {error:#}");
         }
         if !installer_pending {
