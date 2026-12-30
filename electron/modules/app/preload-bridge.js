@@ -13,14 +13,43 @@ function legacyBridgeIsStrict() {
   return process.env[STRICT_LEGACY_IPC_ENV] === "1";
 }
 
-// Keep the wrapper that Electron receives so unsubscribe can remove the right listener.
+// Keep a single ipcRenderer listener per channel so many subscribed UI cards
+// never trigger Node's MaxListenersExceededWarning, while preserving exact
+// unsubscribe/removeAllListeners behavior.
 function createPreloadIpcTransport(ipcRenderer) {
   if (!ipcRenderer || typeof ipcRenderer.invoke !== "function") {
     throw new TypeError("A valid ipcRenderer instance is required");
   }
 
+  const channelDispatchers = new Map();
   const listenerRegistry = new Map();
   const warnedLegacyCalls = new Set();
+
+  function attachListener(channel, listener) {
+    let entry = channelDispatchers.get(channel);
+    if (!entry) {
+      const listeners = new Set();
+      const dispatcher = (event, ...args) => {
+        for (const fn of [...listeners]) {
+          fn(event, ...args);
+        }
+      };
+      entry = { dispatcher, listeners };
+      channelDispatchers.set(channel, entry);
+      ipcRenderer.on(channel, dispatcher);
+    }
+    entry.listeners.add(listener);
+  }
+
+  function detachListener(channel, listener) {
+    const entry = channelDispatchers.get(channel);
+    if (!entry) return;
+    entry.listeners.delete(listener);
+    if (entry.listeners.size === 0) {
+      channelDispatchers.delete(channel);
+      ipcRenderer.removeListener(channel, entry.dispatcher);
+    }
+  }
 
   function rememberListener(channel, callback, listener) {
     let callbacks = listenerRegistry.get(channel);
@@ -72,11 +101,11 @@ function createPreloadIpcTransport(ipcRenderer) {
       }
     };
 
-    ipcRenderer.on(safeChannel, listener);
+    attachListener(safeChannel, listener);
     rememberListener(safeChannel, callback, listener);
 
     return () => {
-      ipcRenderer.removeListener(safeChannel, listener);
+      detachListener(safeChannel, listener);
       forgetListener(safeChannel, callback, listener);
     };
   }
@@ -88,13 +117,18 @@ function createPreloadIpcTransport(ipcRenderer) {
     if (!listeners) return;
 
     for (const listener of listeners) {
-      ipcRenderer.removeListener(safeChannel, listener);
+      detachListener(safeChannel, listener);
     }
     callbacks.delete(callback);
   }
 
   function removeAllListeners(channel) {
     const safeChannel = validateIpcChannel(channel);
+    const entry = channelDispatchers.get(safeChannel);
+    if (entry) {
+      entry.listeners.clear();
+      channelDispatchers.delete(safeChannel);
+    }
     ipcRenderer.removeAllListeners(safeChannel);
     listenerRegistry.delete(safeChannel);
   }
