@@ -342,10 +342,12 @@ const NON_GAME_DIRS: [&str; 17] = [
     "easyanticheat", "battleye",
 ];
 
-const SKIP_KEYWORDS: [&str; 19] = [
+const SKIP_KEYWORDS: [&str; 22] = [
     "unins", "uninstall", "setup", "installer", "redist", "vcredist", "directx", "dotnet", "prerequisite",
     "launcher", "updater", "crash", "report", "config", "settings", "easyanticheat", "battleye", "steam_api",
     "cleanup",
+    // .NET runtime installers, and the Xbox app's registration tool
+    "desktop-runtime", "aspnetcore-runtime", "wdapp",
 ];
 
 fn skip_exe_dir(name: &str) -> bool {
@@ -670,6 +672,20 @@ mod tests {
         write(&base, "Game.exe", &[1u8; 64]);
         write(&base, "readme.txt", b"run Game.exe");
         assert_eq!(detect_executable_for(&base, "Game", Native::Linux).unwrap(), base.join("Game.exe"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn skips_runtime_installers_and_tools() {
+        let base = std::env::temp_dir().join(format!("ascendara-exe-tools-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        write(&base, "bin/bg3.exe", &[1u8; 64]);
+        write(&base, "DotNetCore/windowsdesktop-runtime-6.0.11-win-x64.exe", &vec![1u8; 11 << 20]);
+        assert_eq!(detect_executable_for(&base, "Baldurs Gate 3", Native::None).unwrap(), base.join("bin/bg3.exe"));
+        let _ = fs::remove_dir_all(&base);
+        write(&base, "wdapp.exe", &[1u8; 64]);
+        write(&base, "Binaries/NMS.exe", &[1u8; 64]);
+        assert_eq!(detect_executable_for(&base, "No Mans Sky", Native::None).unwrap(), base.join("Binaries/NMS.exe"));
         let _ = fs::remove_dir_all(&base);
     }
 
