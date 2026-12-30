@@ -315,6 +315,12 @@ function useInstalledGameDetails({
   // Fetch Steam data
   useEffect(() => {
     let isMounted = true;
+    // The user removed a wrong match; the name search would only find it again
+    if (game.matchCleared) {
+      setSteamData(null);
+      setLoadingMedia(false);
+      return;
+    }
     const fetchGameData = async () => {
       console.log("[InstalledGameDetailsView] Fetching Steam data for:", gameName);
       setSteamData(null);
@@ -356,7 +362,7 @@ function useInstalledGameDetails({
     return () => {
       isMounted = false;
     };
-  }, [gameName]);
+  }, [gameName, game.matchCleared]);
 
   // Input delay on opening
   useEffect(() => {

@@ -2165,10 +2165,10 @@ function InstalledGameScreen() {
       fetchSteamDataByAppId(game.steamAppId);
     } else if (game.metadataId) {
       fetchOtherPlatformData(game.metadataId);
-    } else {
+    } else if (!game.matchCleared) {
       fetchSteamData(game.game || game.name);
     }
-  }, [game?.steamAppId, game?.metadataId, game?.game, game?.name]);
+  }, [game?.steamAppId, game?.metadataId, game?.matchCleared, game?.game, game?.name]);
 
   // Set up event listeners
   useEffect(() => {
@@ -2970,6 +2970,10 @@ function InstalledGameScreen() {
         } else {
           delete updatedData.metadataId;
         }
+        // Without this the name search finds the same wrong match again
+        const matchCleared = !appId && !metadataId;
+        if (matchCleared) updatedData.matchCleared = true;
+        else delete updatedData.matchCleared;
 
         // Save updated entry
         const saveResult = await window.electron.writeGameEntry(
@@ -2984,6 +2988,7 @@ function InstalledGameScreen() {
             ...prev,
             steamAppId: appId || undefined,
             metadataId: (!appId && metadataId) || undefined,
+            matchCleared: matchCleared || undefined,
           }));
           // Clear current steam data and re-fetch
           setSteamData(null);
