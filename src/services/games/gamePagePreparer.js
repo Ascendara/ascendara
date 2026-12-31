@@ -75,20 +75,13 @@ const loadIndexImage = async game => {
 
 // A cached answer is used right away and refreshed in the background, so a
 // round trip to the API only holds the page the first time a game is opened
-const resolveOverride = async game => {
+const resolveOverride = async (game, cachedOverride) => {
   if (!game.gameID || game.privateSource) return null;
-  const cached = artworkOverrideService.peek(game.gameID);
-  if (cached !== undefined) {
+  if (cachedOverride !== undefined) {
     artworkOverrideService.fetch(game.gameID).catch(() => {});
-    return cached;
+    return cachedOverride;
   }
   return settle(artworkOverrideService.fetch(game.gameID));
-};
-
-const resolveCover = async (game, overridePromise) => {
-  const override = await overridePromise;
-  if (override?.gridUrl) return override.gridUrl;
-  return game.game ? settle(steamGridImageService.getCover(game.game)) : null;
 };
 
 // Steam could not be reached: the page offers a retry instead of "not found"
@@ -96,7 +89,23 @@ const STEAM_FAILED = Symbol("steamFailed");
 
 const resolveGamePage = async game => {
   const usesOverrides = !!(game.gameID && !game.privateSource);
-  const overridePromise = resolveOverride(game);
+  const cachedOverride = usesOverrides
+    ? artworkOverrideService.peek(game.gameID)
+    : undefined;
+  const overridePromise = resolveOverride(game, cachedOverride);
+  // Start SteamGrid cover lookup in parallel with the override API call instead
+  // of waiting serially for the override response first (unless a cached override
+  // already supplies a gridUrl). Once overridePromise settles with a gridUrl, do
+  // not block Promise.all on a slower SteamGridDB response.
+  const gridCoverPromise = cachedOverride?.gridUrl
+    ? Promise.resolve(cachedOverride.gridUrl)
+    : game.game
+      ? settle(steamGridImageService.getCover(game.game))
+      : Promise.resolve(null);
+  const coverPromise = overridePromise.then(override =>
+    override?.gridUrl ? override.gridUrl : gridCoverPromise
+  );
+
   const [override, steamResult, indexImage, coverGridUrl] = await Promise.all([
     overridePromise,
     game.game
@@ -106,7 +115,7 @@ const resolveGamePage = async game => {
         })
       : null,
     settle(loadIndexImage(game)),
-    resolveCover(game, overridePromise),
+    coverPromise,
   ]);
 
   const steamFailed = steamResult === STEAM_FAILED;
