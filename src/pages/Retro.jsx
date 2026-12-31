@@ -24,6 +24,7 @@ import {
   ExternalLink,
   Sparkles,
   ArrowRight,
+  MonitorPlay,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import RetroCloudSaves from "@/components/RetroCloudSaves";
 import RetroConsoles from "@/components/RetroConsoles";
 import RetroEmulators from "@/components/RetroEmulators";
+import RetroPorts from "@/components/RetroPorts";
 import RetroQuickAdd from "@/components/RetroQuickAdd";
 import useRetroAccess from "@/hooks/useRetroAccess";
 import expanded from "../../electron/modules/retro/expanded-catalogue.json";
@@ -1174,7 +1176,7 @@ export default function Retro() {
           onExplore={() => setShowEmulators(true)}
           onSelect={id => {
             setFilter(id);
-            if (id === "all") setMode("library");
+            if (id === "all" || mode === "ports") setMode("library");
           }}
         />
         <section className="min-w-0 space-y-5">
@@ -1201,17 +1203,21 @@ export default function Retro() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-semibold tracking-tight">
-                {activePlatform?.name || t("retro.layout.yourCollection")}
+                {mode === "ports"
+                  ? t("retro.ports.title")
+                  : activePlatform?.name || t("retro.layout.yourCollection")}
               </h2>
               <p className="mt-1 text-xs text-muted-foreground">
-                {activePlatform
-                  ? state.profiles[filter]?.executable
-                    ? t("retro.layout.ready")
-                    : t("retro.layout.setupHint")
-                  : t("retro.layout.collectionHint")}
+                {mode === "ports"
+                  ? t("retro.ports.hint")
+                  : activePlatform
+                    ? state.profiles[filter]?.executable
+                      ? t("retro.layout.ready")
+                      : t("retro.layout.setupHint")
+                    : t("retro.layout.collectionHint")}
               </p>
             </div>
-            {activePlatform && (
+            {activePlatform && mode !== "ports" && (
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => setSetup(filter)}>
                   <Settings2 className="mr-2 h-3.5 w-3.5" />
@@ -1257,6 +1263,16 @@ export default function Retro() {
               <BookOpen className="mr-2 h-4 w-4" />
               {t("retro.tabs.catalogue")}
             </Button>
+            {state.portsSupported && (
+              <Button
+                variant={mode === "ports" ? "default" : "outline"}
+                className={mode === "ports" ? "text-secondary" : undefined}
+                onClick={() => setMode("ports")}
+              >
+                <MonitorPlay className="mr-2 h-4 w-4" />
+                {t("retro.ports.title")}
+              </Button>
+            )}
             {state.catalogue.count > 0 && (
               <span className="ml-auto text-xs text-muted-foreground">
                 {t("retro.tabs.catalogueCount", {
@@ -1265,56 +1281,60 @@ export default function Retro() {
               </span>
             )}
           </div>
-          <div className="flex flex-wrap gap-3">
-            <div className="relative min-w-[200px] flex-1">
-              <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-              <Input
-                aria-label={t("retro.search.label")}
-                placeholder={
-                  mode === "catalogue"
-                    ? t("retro.search.cataloguePlaceholder")
-                    : t("retro.search.libraryPlaceholder")
-                }
-                className="h-10 rounded-lg bg-background pl-9"
-                value={query}
-                onChange={event => setQuery(event.target.value)}
-              />
-            </div>
-            {mode === "library" && (
-              <>
-                <RetroSelect
-                  label={t("retro.filters.sort")}
-                  icon={ArrowDownWideNarrow}
-                  className="w-full sm:w-[200px]"
-                  value={sort}
-                  onValueChange={setSort}
-                  options={[
-                    { value: "title", label: t("retro.filters.sortTitle") },
-                    { value: "recent", label: t("retro.filters.sortRecent") },
-                    { value: "playtime", label: t("retro.filters.sortPlaytime") },
-                  ]}
+          {mode !== "ports" && (
+            <div className="flex flex-wrap gap-3">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                <Input
+                  aria-label={t("retro.search.label")}
+                  placeholder={
+                    mode === "catalogue"
+                      ? t("retro.search.cataloguePlaceholder")
+                      : t("retro.search.libraryPlaceholder")
+                  }
+                  className="h-10 rounded-lg bg-background pl-9"
+                  value={query}
+                  onChange={event => setQuery(event.target.value)}
                 />
-                <Button
-                  variant={favorites ? "default" : "outline"}
-                  className={favorites ? "text-secondary" : undefined}
-                  onClick={() => setFavorites(!favorites)}
-                  aria-pressed={favorites}
-                >
-                  <Star className="mr-2 h-4 w-4" />
-                  {t("retro.filters.favorites")}
-                </Button>
-                <Button
-                  variant={review ? "default" : "outline"}
-                  className={review ? "text-secondary" : undefined}
-                  onClick={() => setReview(!review)}
-                  aria-pressed={review}
-                >
-                  {t("retro.filters.needsMatching")}
-                </Button>
-              </>
-            )}
-          </div>
-          {mode === "library" ? (
+              </div>
+              {mode === "library" && (
+                <>
+                  <RetroSelect
+                    label={t("retro.filters.sort")}
+                    icon={ArrowDownWideNarrow}
+                    className="w-full sm:w-[200px]"
+                    value={sort}
+                    onValueChange={setSort}
+                    options={[
+                      { value: "title", label: t("retro.filters.sortTitle") },
+                      { value: "recent", label: t("retro.filters.sortRecent") },
+                      { value: "playtime", label: t("retro.filters.sortPlaytime") },
+                    ]}
+                  />
+                  <Button
+                    variant={favorites ? "default" : "outline"}
+                    className={favorites ? "text-secondary" : undefined}
+                    onClick={() => setFavorites(!favorites)}
+                    aria-pressed={favorites}
+                  >
+                    <Star className="mr-2 h-4 w-4" />
+                    {t("retro.filters.favorites")}
+                  </Button>
+                  <Button
+                    variant={review ? "default" : "outline"}
+                    className={review ? "text-secondary" : undefined}
+                    onClick={() => setReview(!review)}
+                    aria-pressed={review}
+                  >
+                    {t("retro.filters.needsMatching")}
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+          {mode === "ports" ? (
+            <RetroPorts />
+          ) : mode === "library" ? (
             <>
               {!games.length ? (
                 <div className="rounded-xl border border-dashed px-6 py-16 text-center">

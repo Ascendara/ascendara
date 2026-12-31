@@ -4871,6 +4871,49 @@
       "pointFrontend": "Ascendara doesn't download or run the games itself — it launches everything through your own emulators.",
       "title": "Welcome to Retro"
     },
+    "ports": {
+      "about": {
+        "2ship": "A native version of Majora's Mask from the 2 Ship 2 Harkinian team, with widescreen, mods and many optional improvements.",
+        "shipwright": "A native version of Ocarina of Time with widescreen, a built-in randomizer, mods and many optional improvements.",
+        "starship": "A native version of Star Fox 64 with high frame rates, widescreen and mod support.",
+        "zelda64recomp": "A native version of Majora's Mask with high frame rates, widescreen, gyro aiming and mod support."
+      },
+      "addToLibrary": "Add to library",
+      "changeRom": "Change",
+      "chooseRom": "Choose ROM",
+      "description": "Native PC versions of console games, made by fans. They run without an emulator, but each one needs your own ROM of the original game.",
+      "findRoms": "Find my ROMs",
+      "hint": "Console classics that run natively on PC",
+      "install": "Install",
+      "installSize": "Install ({{size}} MB)",
+      "installed": "Installed · {{version}}",
+      "installedToast": "{{name}} is installed",
+      "notice": "Ports are downloaded from each project's official GitHub releases. Ascendara doesn't provide ROMs. It looks for yours in your Nintendo 64 folders in Retro.",
+      "open": "Open in library",
+      "openFolder": "Open the {{name}} folder",
+      "phases": {
+        "downloading": "Downloading…",
+        "installing": "Installing…",
+        "removing": "Removing…"
+      },
+      "project": "Project page",
+      "removedToast": "{{name}} was moved to the Recycle Bin",
+      "romFound": "Your ROM is ready ({{version}})",
+      "romNeeded": "Needs your ROM. Supported versions: {{versions}}",
+      "romNeededMost": "Needs your ROM. Most US, European and Japanese versions work",
+      "searching": "Looking for ROMs…",
+      "setup": {
+        "confirm": "The first time it starts, choose Yes when it asks to use the ROM it found.",
+        "pick": "The first time it starts, select the ROM in the window that opens. Ascendara puts a copy in the game's folder.",
+        "ready": "Your ROM is set up for you, so it's ready to play once installed."
+      },
+      "title": "PC Ports",
+      "uninstall": "Uninstall {{name}}",
+      "uninstallConfirm": "Uninstall",
+      "uninstallDescription": "The game's folder moves to the Recycle Bin, including its saves, settings and mods. Your original ROM isn't touched.",
+      "update": "Update to {{version}}",
+      "updatedToast": "{{name}} is up to date"
+    },
     "quickAdd": {
       "addAndScan_one": "Add {{count}} console and scan",
       "addAndScan_other": "Add {{count}} consoles and scan",
