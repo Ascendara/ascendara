@@ -18,6 +18,11 @@ let syncFailures = 0;
 // while a companion is open, slowly otherwise. Older servers send no hint.
 const DEFAULT_COMMAND_POLL_MS = 3000;
 let nextCommandPoll = 0;
+// Hardware doesn't change while the app runs, so specs are sent once per sign-in
+let specsSent = false;
+let specsBusy = false;
+let specsFailures = 0;
+let nextSpecsAttempt = 0;
 const handled = new Map();
 
 function scheduleCommandPoll(pollAfterMs) {
@@ -83,6 +88,45 @@ async function authorizedFetch(path, options = {}) {
   if (!response.ok)
     throw new Error(result.error || `Monitor returned ${response.status}`);
   return result;
+}
+
+/** Send this PC's specs so the companion can compare them with a game's minimum. */
+async function syncSpecs() {
+  if (specsSent || specsBusy || !user || !window.electron?.fetchSystemSpecs) return;
+  if (Date.now() < nextSpecsAttempt) return;
+  const currentUser = user;
+  specsBusy = true;
+  try {
+    const specs = await window.electron.fetchSystemSpecs();
+    if (currentUser !== user) return;
+    await authorizedFetch("/desktop/specs", {
+      method: "POST",
+      body: JSON.stringify({
+        specs: {
+          os: specs.os,
+          platform: specs.platform,
+          osRelease: specs.osRelease,
+          arch: specs.arch,
+          cpu: specs.cpu,
+          gpu: specs.gpu,
+          directx: specs.directx,
+          totalMemory: specs.totalMemory,
+          cpuCores: specs.cpuCores,
+          cpuSpeedMhz: specs.cpuSpeedMhz,
+        },
+      }),
+    });
+    if (currentUser === user) specsSent = true;
+  } catch (error) {
+    if (currentUser !== user) return;
+    // A monitor without this route keeps failing, so back off up to an hour
+    specsFailures += 1;
+    nextSpecsAttempt =
+      Date.now() + Math.min(3600000, 60000 * 2 ** Math.min(specsFailures - 1, 6));
+    console.error("[DesktopLibrary] Specs sync failed:", error);
+  } finally {
+    specsBusy = false;
+  }
 }
 
 async function tick() {
@@ -305,8 +349,10 @@ export function initializeDesktopLibrarySync(signedInUser) {
   if (!signedInUser) return;
   user = signedInUser;
   void tick();
+  void syncSpecs();
   timer = setInterval(() => {
     void tick();
+    void syncSpecs();
   }, 3000);
 }
 
@@ -324,5 +370,8 @@ export function stopDesktopLibrarySync() {
   retryAt = 0;
   syncFailures = 0;
   nextCommandPoll = 0;
+  specsSent = false;
+  specsFailures = 0;
+  nextSpecsAttempt = 0;
   handled.clear();
 }
