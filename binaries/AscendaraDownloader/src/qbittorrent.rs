@@ -19,7 +19,6 @@ const CATEGORY: &str = "Ascendara";
 /// How long a just-added torrent may take to show up in the torrent list.
 const APPEAR_TIMEOUT: Duration = Duration::from_secs(60);
 /// No progress for this long means no peers are sending data.
-const STALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, Default)]
 pub struct QbitConfig {
@@ -336,7 +335,7 @@ pub async fn download(
     qbit.start(&hash).await;
 
     let added = Instant::now();
-    let mut last_progress = (0i64, Instant::now());
+    let mut stall = crate::torrent::StallTimer::new();
     let info = loop {
         if stop.is_set() {
             qbit.stop(&hash).await;
@@ -364,9 +363,7 @@ pub async fn download(
         if size > 0 && info.amount_left == 0 && info.progress >= 1.0 && !busy {
             break info;
         }
-        if done > last_progress.0 {
-            last_progress = (done, Instant::now());
-        } else if last_progress.1.elapsed() > STALL_TIMEOUT {
+        if stall.stalled(done as u64, Instant::now()) {
             bail!("The torrent has had no peers sending data for 30 minutes. Try again later or choose another download source.");
         }
         tokio::time::sleep(Duration::from_secs(1)).await;

@@ -229,7 +229,7 @@ async fn run(
         AddTorrentResponse::ListOnly(_) => bail!("The torrent could not be started"),
     };
     log::info!("Torrent added: {}", handle.name().unwrap_or_else(|| "unnamed".into()));
-    let mut last_progress = (0u64, Instant::now());
+    let mut stall = StallTimer::new();
     let mut last_interface_check = Instant::now();
     loop {
         if stop.is_set() {
@@ -260,12 +260,35 @@ async fn run(
         if stats.finished && stats.total_bytes > 0 {
             return Ok(());
         }
-        if stats.progress_bytes > last_progress.0 {
-            last_progress = (stats.progress_bytes, Instant::now());
-        } else if last_progress.1.elapsed() > Duration::from_secs(30 * 60) && stats.total_bytes > 0 {
+        if stall.stalled(stats.progress_bytes, Instant::now()) && stats.total_bytes > 0 {
             bail!("The torrent has had no peers sending data for 30 minutes. Try again later or choose another download source.");
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// How long a torrent may go without any progress before it is given up on.
+const STALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// Notices a torrent that stopped moving. Any change counts, not only a new
+/// highest value: while files are checked the engine reports the bytes checked,
+/// up to the full size, and then starts over from what is really downloaded.
+pub struct StallTimer {
+    done: u64,
+    since: Instant,
+}
+
+impl StallTimer {
+    pub fn new() -> Self {
+        Self { done: 0, since: Instant::now() }
+    }
+
+    pub fn stalled(&mut self, done: u64, now: Instant) -> bool {
+        if done != self.done {
+            self.done = done;
+            self.since = now;
+        }
+        now.duration_since(self.since) > STALL_TIMEOUT
     }
 }
 
@@ -287,6 +310,20 @@ async fn wait_for_stop(stop: &StopFlag) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stall_timer_survives_the_initial_check() {
+        let start = Instant::now();
+        let minutes = |m: u64| start + Duration::from_secs(m * 60);
+        let mut stall = StallTimer::new();
+        // The check reports the full size, then the download starts from zero
+        assert!(!stall.stalled(1000, minutes(1)));
+        assert!(!stall.stalled(0, minutes(2)));
+        assert!(!stall.stalled(200, minutes(25)));
+        assert!(!stall.stalled(400, minutes(50)));
+        assert!(!stall.stalled(400, minutes(79)));
+        assert!(stall.stalled(400, minutes(81)));
+    }
 
     #[test]
     fn accepts_bencoded_torrent() {
