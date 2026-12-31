@@ -61,6 +61,15 @@ contextBridge.exposeInMainWorld("electron", {
     cardAction: (id, original, name, duplicate) =>
       ipcRenderer.invoke("retro-card-action", id, original, name, duplicate),
     onChanged: callback => preloadIpc.subscribe("retro-changed", callback),
+    portsState: () => ipcRenderer.invoke("retro-ports-state"),
+    portsCheck: () => ipcRenderer.invoke("retro-ports-check"),
+    portsFindRoms: () => ipcRenderer.invoke("retro-ports-find-roms"),
+    portsChooseRom: id => ipcRenderer.invoke("retro-ports-choose-rom", id),
+    portsInstall: id => ipcRenderer.invoke("retro-ports-install", id),
+    portsUninstall: id => ipcRenderer.invoke("retro-ports-uninstall", id),
+    portsAddToLibrary: id => ipcRenderer.invoke("retro-ports-add-to-library", id),
+    portsReveal: id => ipcRenderer.invoke("retro-ports-reveal", id),
+    onPortsChanged: callback => preloadIpc.subscribe("retro-ports-changed", callback),
   },
   //===========================================================================
   // IPC RENDERER (Legacy low-level access)

@@ -230,6 +230,34 @@ function saveCustomGame(details, settings, io = fs) {
   return record;
 }
 
+// The library entry that starts an executable, whatever the user has named it.
+function findGameByExecutable(executable, settings, io = fs) {
+  for (const directory of [
+    settings.downloadDirectory,
+    ...(settings.additionalDirectories || []),
+  ].filter(Boolean)) {
+    const data = readLibrary(directory, io);
+    const record = data.games.find(
+      game =>
+        !game._isDeleted && normalizePath(game.executable) === normalizePath(executable)
+    );
+    if (record) return { directory, data, record };
+  }
+  return null;
+}
+
+// Adds a PC port to the library, or brings its entry up to date after an update.
+function savePortGame(details, settings, io = fs) {
+  const existing = findGameByExecutable(details.executable, settings, io);
+  if (!existing)
+    return saveCustomGame({ ...details, online: false, dlc: false }, settings, io);
+  if (existing.record.version !== details.version) {
+    existing.record.version = details.version;
+    writeLibrary(existing.directory, existing.data, io);
+  }
+  return existing.record;
+}
+
 function writeLibrary(directory, data, io) {
   io.ensureDirSync(directory);
   const filename = path.join(directory, "games.json");
@@ -505,6 +533,8 @@ function registerLauncherImportHandlers() {
 module.exports = {
   createLauncherImporter,
   customGameName,
+  savePortGame,
+  findGameByExecutable,
   saveCustomGame,
   saveImportedGame,
   sameGame,

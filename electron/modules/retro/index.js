@@ -10,6 +10,9 @@ const { scan, mergeScan, emptyScanHint, normalizeTitle, pathKey } = require("./s
 const saves = require("./saves");
 const { identifyEmulator, detectFolders } = require("./detect");
 const { setPlayingActivity, updateDiscordRPCToLibrary } = require("../app/discord-rpc");
+const { createPorts } = require("./ports");
+const { findGameByExecutable, savePortGame } = require("../library/launcher-import");
+const { getSettingsManager } = require("../core/settings");
 const { isMatureGame } = require("../core/mature-content");
 const { API_URL } = require("../core/config");
 
@@ -146,7 +149,7 @@ function registerRetroHandlers() {
   const platformList = () => Object.values(platforms).map(platform => platform.id === "other" && state.profiles.other?.consoleName ? { ...platform, name: state.profiles.other.consoleName } : platform);
   handle("state", () => {
     refreshCatalogueStatus();
-    return { ...state, platforms: platformList(), job, running: [...running.keys()], catalogue: { count: catalogueStatus.count, updatedAt: catalogueStatus.updatedAt } };
+    return { ...state, platforms: platformList(), portsSupported: process.platform === "win32", job, running: [...running.keys()], catalogue: { count: catalogueStatus.count, updatedAt: catalogueStatus.updatedAt } };
   });
   handle("pick", async kind => {
     const folders = ["romFolder", "saveFolder"].includes(kind);
@@ -369,6 +372,52 @@ function registerRetroHandlers() {
       await fs.unlink(source);
     }
   }));
+  const settings = () => getSettingsManager().getSettings();
+  const ports = createPorts({
+    stateFile: path.join(directory, "ports.json"),
+    getSettings: settings,
+    getRomSources: () => ({
+      files: state.games.filter(game => game.platform === "n64").flatMap(game => game.files),
+      folders: state.profiles.n64?.romFolders || [],
+    }),
+    publish: (event = {}) => {
+      for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send("retro-ports-changed", event);
+    },
+    // Looked up by ID, which stays the same if a project is renamed or moved
+    getRelease: async repositoryId => {
+      try {
+        return (await axios.get(`https://api.github.com/repositories/${repositoryId}/releases/latest`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "Ascendara-Launcher" }, timeout: 20000 })).data;
+      } catch (error) {
+        if ([403, 429].includes(error.response?.status)) throw new Error("GitHub is limiting requests right now. Try again in a while.");
+        throw new Error("Couldn't reach GitHub. Check your internet connection.");
+      }
+    },
+    openDownload: async url => {
+      const response = await axios.get(url, { responseType: "stream", timeout: 60000, headers: { "User-Agent": "Ascendara-Launcher" } });
+      return { stream: response.data, cancel: error => response.data.destroy(error) };
+    },
+    trash: folder => shell.trashItem(folder),
+    library: {
+      find: executable => findGameByExecutable(executable, settings())?.record,
+      save: details => savePortGame(details, settings()),
+    },
+  });
+  handle("ports-state", () => ports.list());
+  handle("ports-check", () => ports.check());
+  handle("ports-find-roms", () => ports.findRoms());
+  handle("ports-choose-rom", async id => {
+    const result = await dialog.showOpenDialog({ title: "Select ROM", properties: ["openFile"], filters: [{ name: "Nintendo 64 ROM", extensions: ["z64", "n64", "v64", "zip"] }] });
+    if (result.canceled) return false;
+    await ports.chooseRom(id, result.filePaths[0]);
+    return true;
+  });
+  handle("ports-install", id => ports.install(id));
+  handle("ports-uninstall", id => ports.uninstall(id));
+  handle("ports-add-to-library", id => ports.addToLibrary(id));
+  handle("ports-reveal", async id => {
+    const error = await shell.openPath(ports.folder(id));
+    if (error) throw new Error(error);
+  });
   if (!loadError) matchGames();
 }
 
