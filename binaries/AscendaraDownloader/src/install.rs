@@ -336,10 +336,12 @@ fn undo(journal: &[(PathBuf, Option<PathBuf>)], filemap: &Path, old_map: Option<
 
 // ---------------------------------------------------------------- executables
 
-const NON_GAME_DIRS: [&str; 17] = [
+const NON_GAME_DIRS: [&str; 18] = [
     "__installer", "_installer", "installer", "installers", "_commonredist", "commonredist", "redist",
     "redistributables", "_redist", "support", "directx", "dotnet", "vcredist", "prerequisites", "__support",
     "easyanticheat", "battleye",
+    // Python packages, which ship small helper programs
+    "site-packages",
 ];
 
 const SKIP_KEYWORDS: [&str; 22] = [
@@ -354,10 +356,13 @@ fn skip_exe_dir(name: &str) -> bool {
     name.starts_with(".ascendara") || NON_GAME_DIRS.contains(&name.to_lowercase().as_str())
 }
 
+/// Extras sold with a game, named after it. Skipped unless the game itself is one.
+const EXTRA_KEYWORDS: [&str; 3] = ["artbook", "art book", "soundtrack"];
+
 /// An executable named in the release's text files, if any.
 fn exe_from_text(game_dir: &Path) -> Option<String> {
     let pattern = Regex::new(r"(?i)([a-z0-9_\-\s]+\.exe)").unwrap();
-    for (name, path, _) in walk_files(game_dir, &|d| d.starts_with(".ascendara")) {
+    for (name, path, _) in walk_files(game_dir, &skip_exe_dir) {
         let lower = name.to_lowercase();
         if ![".txt", ".nfo", ".md", ".readme", ".diz"].iter().any(|e| lower.ends_with(e)) {
             continue;
@@ -451,6 +456,9 @@ fn best_match<'a>(
     for (relative, path, size) in candidates {
         let file = relative.rsplit('/').next().unwrap_or(relative).to_lowercase();
         if SKIP_KEYWORDS.iter().any(|k| file.contains(k)) {
+            continue;
+        }
+        if EXTRA_KEYWORDS.iter().any(|k| file.contains(k) && !game_lower.contains(k)) {
             continue;
         }
         let ext = extension(&file);
@@ -686,6 +694,29 @@ mod tests {
         write(&base, "wdapp.exe", &[1u8; 64]);
         write(&base, "Binaries/NMS.exe", &[1u8; 64]);
         assert_eq!(detect_executable_for(&base, "No Mans Sky", Native::None).unwrap(), base.join("Binaries/NMS.exe"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn skips_extras_and_bundled_python() {
+        let base = std::env::temp_dir().join(format!("ascendara-exe-extras-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        write(&base, "nightreign.exe", &[1u8; 64]);
+        write(&base, "ArtbookOST/ELDEN RING NIGHTREIGN Digital Artbook & Mini Soundtrack.exe", &[1u8; 64]);
+        write(&base, "ArtbookOST/UnityCrashHandler64.exe", &[1u8; 64]);
+        assert_eq!(
+            detect_executable_for(&base, "ELDEN RING NIGHTREIGN", Native::None).unwrap(),
+            base.join("nightreign.exe")
+        );
+        let _ = fs::remove_dir_all(&base);
+        let packages = "dlc/pymidas/lib/site-packages";
+        write(&base, "wallpaper32.exe", &[1u8; 64]);
+        write(&base, &format!("{packages}/setuptools/cli-32.exe"), &[1u8; 64]);
+        write(&base, &format!("{packages}/setuptools.dist-info/RECORD.txt"), b"setuptools/cli-32.exe,sha256");
+        assert_eq!(
+            detect_executable_for(&base, "Wallpaper Engine", Native::None).unwrap(),
+            base.join("wallpaper32.exe")
+        );
         let _ = fs::remove_dir_all(&base);
     }
 
