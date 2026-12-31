@@ -16,11 +16,17 @@ const MIN_SIMILARITY = 0.85;
 
 const baseHeaders = { "User-Agent": USER_AGENT, Referer: `${BASE_URL}/` };
 
+const CHUNK_FETCH_CONCURRENCY = 6;
+
+let cacheEpoch = 0;
 let cachedSearchPath = null;
 let cachedAuth = null;
 let authExpiresAt = 0;
+let inFlightSearchPath = null;
+let inFlightAuth = null;
 // Per-session results, including misses, keyed by normalized name
 const resultCache = new Map();
+const inFlightGames = new Map();
 
 const http = axios.create({
   baseURL: BASE_URL,
@@ -29,9 +35,12 @@ const http = axios.create({
 });
 
 function invalidate() {
+  cacheEpoch += 1;
   cachedSearchPath = null;
   cachedAuth = null;
   authExpiresAt = 0;
+  inFlightSearchPath = null;
+  inFlightAuth = null;
 }
 
 function collectApiPaths(content, paths) {
@@ -49,53 +58,101 @@ function findSearchPath(paths) {
 
 async function getSearchPath() {
   if (cachedSearchPath) return cachedSearchPath;
+  if (inFlightSearchPath) return inFlightSearchPath;
 
-  const { data: homepage } = await http.get("/", { responseType: "text" });
-  const paths = new Set();
+  const epoch = cacheEpoch;
+  const pending = (async () => {
+    const { data: homepage } = await http.get("/", { responseType: "text" });
+    const paths = new Set();
 
-  const manifest = homepage.match(/["'](\/_next\/static\/[^"']+\/_buildManifest\.js)["']/);
-  if (manifest) {
-    const { data } = await http.get(manifest[1], { responseType: "text" });
-    collectApiPaths(data, paths);
-  }
-
-  // Older builds only reference the API routes from the page chunks
-  if (!findSearchPath(paths)) {
-    const chunks = new Set(
-      [...homepage.matchAll(/["'](\/_next\/static\/chunks\/[^"']+\.js)["']/g)].map(m => m[1])
+    const manifest = homepage.match(
+      /["'](\/_next\/static\/[^"']+\/_buildManifest\.js)["']/
     );
-    for (const chunk of chunks) {
-      try {
-        const { data } = await http.get(chunk, { responseType: "text" });
-        collectApiPaths(data, paths);
-      } catch {
-        // Skip chunks that fail to load
+    if (manifest) {
+      const { data } = await http.get(manifest[1], { responseType: "text" });
+      collectApiPaths(data, paths);
+    }
+
+    // Older builds only reference the API routes from the page chunks.
+    // Fetch chunks in bounded parallel batches and stop as soon as we find the endpoint.
+    if (!findSearchPath(paths)) {
+      const chunks = [
+        ...new Set(
+          [...homepage.matchAll(/["'](\/_next\/static\/chunks\/[^"']+\.js)["']/g)].map(
+            m => m[1]
+          )
+        ),
+      ];
+      for (
+        let i = 0;
+        i < chunks.length && !findSearchPath(paths);
+        i += CHUNK_FETCH_CONCURRENCY
+      ) {
+        const batch = chunks.slice(i, i + CHUNK_FETCH_CONCURRENCY);
+        await Promise.all(
+          batch.map(async chunk => {
+            try {
+              const { data } = await http.get(chunk, { responseType: "text" });
+              collectApiPaths(data, paths);
+            } catch {
+              // Skip chunks that fail to load
+            }
+          })
+        );
       }
     }
-  }
 
-  const searchPath = findSearchPath(paths);
-  if (!searchPath) throw new Error("Could not find HLTB search endpoint");
+    const searchPath = findSearchPath(paths);
+    if (!searchPath) throw new Error("Could not find HLTB search endpoint");
 
-  cachedSearchPath = searchPath;
-  return searchPath;
+    if (epoch === cacheEpoch) {
+      cachedSearchPath = searchPath;
+    }
+    return searchPath;
+  })().finally(() => {
+    if (inFlightSearchPath === pending) {
+      inFlightSearchPath = null;
+    }
+  });
+
+  inFlightSearchPath = pending;
+  return pending;
 }
 
 async function getAuth() {
   if (cachedAuth && Date.now() < authExpiresAt) return cachedAuth;
+  if (inFlightAuth) return inFlightAuth;
 
-  const searchPath = await getSearchPath();
-  const { data } = await http.get(`${searchPath}/init`, { params: { t: Date.now() } });
-  if (!data?.token) throw new Error("No token in HLTB init response");
+  const epoch = cacheEpoch;
+  const pending = (async () => {
+    const searchPath = await getSearchPath();
+    const { data } = await http.get(`${searchPath}/init`, { params: { t: Date.now() } });
+    if (!data?.token) throw new Error("No token in HLTB init response");
 
-  cachedAuth = { token: data.token, key: data.hpKey, value: data.hpVal };
-  authExpiresAt = Date.now() + TOKEN_TTL_MS;
-  return cachedAuth;
+    const auth = {
+      token: data.token,
+      key: data.hpKey,
+      value: data.hpVal,
+      searchPath,
+    };
+    if (epoch === cacheEpoch) {
+      cachedAuth = auth;
+      authExpiresAt = Date.now() + TOKEN_TTL_MS;
+    }
+    return auth;
+  })().finally(() => {
+    if (inFlightAuth === pending) {
+      inFlightAuth = null;
+    }
+  });
+
+  inFlightAuth = pending;
+  return pending;
 }
 
 async function searchOnce(query) {
   const auth = await getAuth();
-  const searchPath = await getSearchPath();
+  const { searchPath } = auth;
 
   const payload = {
     searchType: "games",
@@ -221,23 +278,33 @@ async function getGameTimes(gameName) {
   const key = normalizeName(gameName);
   if (!key) return null;
   if (resultCache.has(key)) return resultCache.get(key);
+  if (inFlightGames.has(key)) return inFlightGames.get(key);
 
-  // Names like "Grand Theft Auto V - GTA 5" only match without the suffix
-  const queries = [gameName];
-  const dashMatch = gameName.match(/^(.+?)\s+[-–—]\s+.+$/);
-  if (dashMatch) queries.push(dashMatch[1]);
+  const pending = (async () => {
+    // Names like "Grand Theft Auto V - GTA 5" only match without the suffix
+    const queries = [gameName];
+    const dashMatch = gameName.match(/^(.+?)\s+[-–—]\s+.+$/);
+    if (dashMatch) queries.push(dashMatch[1]);
 
-  let times = null;
-  for (const query of queries) {
-    const searchTerms = normalizeName(query);
-    if (!searchTerms) continue;
-    const match = pickMatch(await search(searchTerms), query);
-    times = match ? formatResult(match) : null;
-    if (times) break;
-  }
+    let times = null;
+    for (const query of queries) {
+      const searchTerms = normalizeName(query);
+      if (!searchTerms) continue;
+      const match = pickMatch(await search(searchTerms), query);
+      times = match ? formatResult(match) : null;
+      if (times) break;
+    }
 
-  resultCache.set(key, times);
-  return times;
+    resultCache.set(key, times);
+    return times;
+  })().finally(() => {
+    if (inFlightGames.get(key) === pending) {
+      inFlightGames.delete(key);
+    }
+  });
+
+  inFlightGames.set(key, pending);
+  return pending;
 }
 
 function registerHltbHandlers() {

@@ -5,6 +5,8 @@
 
 import gameApiCache from "../games/gameInfoCacheService";
 
+const inFlight = new Map();
+
 /**
  * Get completion times for a game
  * @param {string} gameName - Name of the game
@@ -16,14 +18,26 @@ const getGameTimes = async gameName => {
   const cachedData = gameApiCache.getCachedGame(gameName, "hltb");
   if (cachedData) return cachedData;
 
-  try {
-    const times = await window.electron.getHltbGameTimes(gameName);
-    if (times) gameApiCache.cacheGame(gameName, times, "hltb");
-    return times || null;
-  } catch (error) {
-    console.error("Error fetching HowLongToBeat data:", error);
-    return null;
-  }
+  const key = String(gameName).trim().toLowerCase();
+  if (inFlight.has(key)) return inFlight.get(key);
+
+  const pending = (async () => {
+    try {
+      const times = await window.electron.getHltbGameTimes(gameName);
+      if (times) gameApiCache.cacheGame(gameName, times, "hltb");
+      return times || null;
+    } catch (error) {
+      console.error("Error fetching HowLongToBeat data:", error);
+      return null;
+    }
+  })().finally(() => {
+    if (inFlight.get(key) === pending) {
+      inFlight.delete(key);
+    }
+  });
+
+  inFlight.set(key, pending);
+  return pending;
 };
 
 /**
