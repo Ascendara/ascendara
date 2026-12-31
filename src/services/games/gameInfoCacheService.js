@@ -5,6 +5,7 @@
 
 // Constants
 const CACHE_EXPIRY = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
+const NEGATIVE_CACHE_EXPIRY = 24 * 60 * 60 * 1000; // 24 hours for confirmed misses
 
 // Cache prefixes for different APIs
 const CACHE_PREFIXES = {
@@ -12,6 +13,86 @@ const CACHE_PREFIXES = {
   HLTB: "hltb_cache_",
   LAUNCHBOX: "launchbox_cache_",
   DEFAULT: "game_cache_",
+};
+
+// In-memory L1 cache to avoid repeated synchronous localStorage reads + JSON.parse
+const memoryCache = new Map();
+
+const removeKey = key => {
+  memoryCache.delete(key);
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+const readEntry = cacheKey => {
+  if (memoryCache.has(cacheKey)) {
+    return memoryCache.get(cacheKey);
+  }
+
+  const cachedData = localStorage.getItem(cacheKey);
+  if (!cachedData) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(cachedData);
+    if (!parsed || typeof parsed !== "object") {
+      removeKey(cacheKey);
+      return null;
+    }
+
+    memoryCache.set(cacheKey, parsed);
+    return parsed;
+  } catch {
+    removeKey(cacheKey);
+    return null;
+  }
+};
+
+/**
+ * Look up a cached API result, distinguishing uncached (`undefined`) from a
+ * cached negative miss (`null`) and a cached positive hit (object).
+ * @param {string} gameName - Name of the game
+ * @param {string} apiType - API type ("steam", "hltb", "launchbox")
+ * @param {string} [lang] - Language the data must be in; other languages miss
+ * @returns {Object|null|undefined} Cached game data, null for cached miss, or undefined
+ */
+const getCachedLookup = (gameName, apiType = "steam", lang) => {
+  try {
+    const normalized = normalizeGameName(gameName);
+    if (!normalized) return undefined;
+
+    const prefix = getCachePrefix(apiType);
+    const cacheKey = `${prefix}${normalized}`;
+    const entry = readEntry(cacheKey);
+    if (!entry) return undefined;
+
+    const { data, miss, timestamp, lang: cachedLang } = entry;
+
+    // Entries from before languages were tracked were fetched in English
+    if (lang && (cachedLang || "en") !== lang) {
+      return undefined;
+    }
+
+    const ttl = miss ? NEGATIVE_CACHE_EXPIRY : CACHE_EXPIRY;
+    if (!Number.isFinite(timestamp) || Date.now() - timestamp > ttl) {
+      removeKey(cacheKey);
+      return undefined;
+    }
+
+    if (!miss && !data) {
+      removeKey(cacheKey);
+      return undefined;
+    }
+
+    return miss ? null : data;
+  } catch (error) {
+    console.error(`Error retrieving cached ${apiType} game data:`, error);
+    return undefined;
+  }
 };
 
 /**
@@ -22,39 +103,8 @@ const CACHE_PREFIXES = {
  * @returns {Object|null} Cached game data or null if not found/expired
  */
 const getCachedGame = (gameName, apiType = "steam", lang) => {
-  try {
-    // Get the appropriate cache prefix
-    const prefix = getCachePrefix(apiType);
-
-    // Normalize game name for consistent cache keys
-    const cacheKey = `${prefix}${normalizeGameName(gameName)}`;
-
-    // Get from localStorage
-    const cachedData = localStorage.getItem(cacheKey);
-
-    if (!cachedData) {
-      return null;
-    }
-
-    const { data, timestamp, lang: cachedLang } = JSON.parse(cachedData);
-
-    // Entries from before languages were tracked were fetched in English
-    if (lang && (cachedLang || "en") !== lang) {
-      return null;
-    }
-
-    // Check if cache is expired
-    if (!Number.isFinite(timestamp) || Date.now() - timestamp > CACHE_EXPIRY) {
-      // Remove expired cache
-      localStorage.removeItem(cacheKey);
-      return null;
-    }
-
-    return data;
-  } catch (error) {
-    console.error(`Error retrieving cached ${apiType} game data:`, error);
-    return null;
-  }
+  const result = getCachedLookup(gameName, apiType, lang);
+  return result ?? null;
 };
 
 /**
@@ -87,8 +137,9 @@ const evictForSpace = (targetBytes = 512 * 1024) => {
       if (!isGameApiCacheKey(key)) continue;
       try {
         const raw = localStorage.getItem(key);
-        const { timestamp } = JSON.parse(raw);
-        if (!timestamp || Date.now() - timestamp > CACHE_EXPIRY) {
+        const { timestamp, miss } = JSON.parse(raw);
+        const ttl = miss ? NEGATIVE_CACHE_EXPIRY : CACHE_EXPIRY;
+        if (!Number.isFinite(timestamp) || Date.now() - timestamp > ttl) {
           expiredKeys.push({ key, size: raw ? raw.length : 0 });
         }
       } catch (e) {
@@ -97,7 +148,7 @@ const evictForSpace = (targetBytes = 512 * 1024) => {
       }
     }
     expiredKeys.forEach(({ key, size }) => {
-      localStorage.removeItem(key);
+      removeKey(key);
       removed++;
       freed += size;
     });
@@ -124,7 +175,7 @@ const evictForSpace = (targetBytes = 512 * 1024) => {
     entries.sort((a, b) => a.timestamp - b.timestamp);
     for (const { key, size } of entries) {
       if (freed >= targetBytes) break;
-      localStorage.removeItem(key);
+      removeKey(key);
       removed++;
       freed += size;
     }
@@ -176,7 +227,9 @@ const cacheGame = (gameName, gameData, apiType = "steam", lang) => {
     const prefix = getCachePrefix(apiType);
 
     // Normalize game name for consistent cache keys
-    const cacheKey = `${prefix}${normalizeGameName(gameName)}`;
+    const normalized = normalizeGameName(gameName);
+    if (!normalized) return;
+    const cacheKey = `${prefix}${normalized}`;
 
     // Create cache object with timestamp
     const cacheObject = {
@@ -208,8 +261,41 @@ const cacheGame = (gameName, gameData, apiType = "steam", lang) => {
         throw error;
       }
     }
+
+    // Set L1 after persistence/eviction so evictForSpace cannot drop the fresh entry
+    memoryCache.set(cacheKey, cacheObject);
   } catch (error) {
     console.error(`Error caching ${apiType} game data:`, error);
+  }
+};
+
+/**
+ * Cache a confirmed negative lookup ("not found") so repeated visits don't
+ * re-run multi-request searches. Never call this for transient network errors.
+ * @param {string} gameName - Name of the game
+ * @param {string} apiType - API type ("steam", "launchbox")
+ * @param {string} [lang] - Language the lookup used
+ */
+const cacheMiss = (gameName, apiType = "steam", lang) => {
+  try {
+    const normalized = normalizeGameName(gameName);
+    if (!normalized) return;
+    const prefix = getCachePrefix(apiType);
+    const cacheKey = `${prefix}${normalized}`;
+    const cacheObject = {
+      data: null,
+      miss: true,
+      timestamp: Date.now(),
+      lang,
+    };
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(cacheObject));
+    } catch {
+      // Best-effort persistence – L1 memory cache still prevents repeat lookups
+    }
+    memoryCache.set(cacheKey, cacheObject);
+  } catch (error) {
+    console.error(`Error caching ${apiType} miss:`, error);
   }
 };
 
@@ -244,16 +330,31 @@ const clearExpiredCache = () => {
       if (isGameApiCacheKey(key)) {
         try {
           const cachedData = localStorage.getItem(key);
-          const { timestamp } = JSON.parse(cachedData);
+          const { timestamp, miss } = JSON.parse(cachedData);
+          const ttl = miss ? NEGATIVE_CACHE_EXPIRY : CACHE_EXPIRY;
 
           // Remove if expired
-          if (!Number.isFinite(timestamp) || Date.now() - timestamp > CACHE_EXPIRY) {
-            localStorage.removeItem(key);
+          if (!Number.isFinite(timestamp) || Date.now() - timestamp > ttl) {
+            removeKey(key);
           }
         } catch (e) {
           // If entry is corrupted, remove it
-          localStorage.removeItem(key);
+          removeKey(key);
         }
+      }
+    }
+
+    // Also prune expired memory-only entries
+    const now = Date.now();
+    for (const [key, entry] of Array.from(memoryCache.entries())) {
+      const ttl = entry?.miss ? NEGATIVE_CACHE_EXPIRY : CACHE_EXPIRY;
+      if (
+        !entry ||
+        !Number.isFinite(entry.timestamp) ||
+        now - entry.timestamp > ttl ||
+        (!entry.miss && !entry.data)
+      ) {
+        memoryCache.delete(key);
       }
     }
   } catch (error) {
@@ -298,7 +399,16 @@ const clearAllCache = (apiType = null) => {
     }
 
     // Remove all matching cache keys
-    keysToRemove.forEach(key => localStorage.removeItem(key));
+    keysToRemove.forEach(key => removeKey(key));
+
+    // Also drop any memory-only entries (e.g. when localStorage was over quota)
+    for (const key of Array.from(memoryCache.keys())) {
+      if (apiType) {
+        if (key.startsWith(getCachePrefix(apiType))) memoryCache.delete(key);
+      } else if (isGameApiCacheKey(key)) {
+        memoryCache.delete(key);
+      }
+    }
 
     return keysToRemove.length;
   } catch (error) {
@@ -314,9 +424,10 @@ const clearAllCache = (apiType = null) => {
  */
 const normalizeGameName = gameName => {
   if (!gameName) return "";
-  return gameName
+  return String(gameName)
     .toLowerCase()
-    .replace(/[^\w\s]/g, "") // Remove special characters
+    .replace(/[^\p{L}\p{N}_\s]/gu, "") // Preserve Unicode letters/digits while dropping punctuation
+    .trim()
     .replace(/\s+/g, "_"); // Replace spaces with underscores
 };
 
@@ -407,7 +518,7 @@ const enforceCacheBudget = (maxBytes = 2 * 1024 * 1024) => {
     let removed = 0;
     for (const { key, size } of entries) {
       if (total <= maxBytes) break;
-      localStorage.removeItem(key);
+      removeKey(key);
       total -= size;
       removed++;
     }
@@ -458,10 +569,69 @@ const purgeLegacyImageCache = () => {
   }
 };
 
-// Run cleanup on service initialization
-purgeLegacyImageCache();
-clearExpiredCache();
-enforceCacheBudget();
+/**
+ * Single-pass startup cleanup: drops expired/corrupted entries and enforces
+ * the soft byte budget in one localStorage scan instead of parsing every entry
+ * twice synchronously during boot.
+ */
+const runStartupCleanup = (maxBytes = 2 * 1024 * 1024) => {
+  purgeLegacyImageCache();
+  try {
+    const now = Date.now();
+    const expired = [];
+    const live = [];
+    let total = 0;
+
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!isGameApiCacheKey(key)) continue;
+      const raw = localStorage.getItem(key);
+      const size = raw ? raw.length : 0;
+      try {
+        const { timestamp, miss } = JSON.parse(raw);
+        const ttl = miss ? NEGATIVE_CACHE_EXPIRY : CACHE_EXPIRY;
+        if (!Number.isFinite(timestamp) || now - timestamp > ttl) {
+          expired.push(key);
+        } else {
+          live.push({ key, size, timestamp });
+          total += size;
+        }
+      } catch {
+        expired.push(key);
+      }
+    }
+
+    expired.forEach(key => removeKey(key));
+
+    if (total > maxBytes) {
+      live.sort((a, b) => a.timestamp - b.timestamp);
+      let pruned = 0;
+      for (const { key, size } of live) {
+        if (total <= maxBytes) break;
+        removeKey(key);
+        total -= size;
+        pruned++;
+      }
+      if (pruned > 0) {
+        console.log(
+          `[gameInfoCache] Pruned ${pruned} cache entries to stay within budget`
+        );
+      }
+    }
+  } catch (error) {
+    console.warn("Error running startup cache cleanup:", error);
+  }
+};
+
+// Defer cleanup off the synchronous module-import path at startup
+if (typeof localStorage !== "undefined") {
+  if (typeof requestIdleCallback === "function") {
+    requestIdleCallback(() => runStartupCleanup(), { timeout: 5000 });
+  } else {
+    const timer = setTimeout(() => runStartupCleanup(), 1500);
+    timer?.unref?.();
+  }
+}
 
 /**
  * Quota-safe wrapper around `localStorage.setItem`. Attempts to set the value,
@@ -495,14 +665,18 @@ const safeSetItem = (key, value) => {
 };
 
 // Export the service functions
-export { isQuotaExceededError, evictForSpace, safeSetItem };
+export { isQuotaExceededError, evictForSpace, safeSetItem, normalizeGameName };
 
 export default {
   // New API
   getCachedGame,
+  getCachedLookup,
   cacheGame,
+  cacheMiss,
+  normalizeGameName,
   clearExpiredCache,
   clearAllCache,
+  enforceCacheBudget,
   getCacheStats,
   evictForSpace,
   safeSetItem,

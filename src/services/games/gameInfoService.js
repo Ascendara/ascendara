@@ -67,6 +67,53 @@ const fetchSteam = async url => {
   throw failure;
 };
 
+// Session-level deduplication and L1 app-details cache (bounded)
+const inFlightDetails = new Map();
+const inFlightSteam = new Map();
+const inFlightAppDetails = new Map();
+const inFlightOtherPlatform = new Map();
+const appDetailsCache = new Map();
+const MAX_APP_DETAILS_CACHE = 500;
+
+const cacheKeyFor = name => {
+  if (typeof gameApiCache.normalizeGameName === "function") {
+    const normalized = gameApiCache.normalizeGameName(name);
+    if (normalized) return normalized;
+  } else {
+    const normalized = String(name || "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}_\s]/gu, "")
+      .trim()
+      .replace(/\s+/g, "_");
+    if (normalized) return normalized;
+  }
+  return String(name || "")
+    .trim()
+    .toLowerCase();
+};
+
+const readCachedLookup = (gameName, apiType, lang) => {
+  if (typeof gameApiCache.getCachedLookup === "function") {
+    return gameApiCache.getCachedLookup(gameName, apiType, lang);
+  }
+  const hit = gameApiCache.getCachedGame(gameName, apiType, lang);
+  return hit || undefined;
+};
+
+const writeCachedMiss = (gameName, apiType, lang) => {
+  if (typeof gameApiCache.cacheMiss === "function") {
+    gameApiCache.cacheMiss(gameName, apiType, lang);
+  }
+};
+
+const setAppDetailsCache = (key, value) => {
+  if (appDetailsCache.has(key)) appDetailsCache.delete(key);
+  appDetailsCache.set(key, value);
+  if (appDetailsCache.size > MAX_APP_DETAILS_CACHE) {
+    appDetailsCache.delete(appDetailsCache.keys().next().value);
+  }
+};
+
 // UI language, sent so Steam returns descriptions, genres etc. in that language
 const getDetailsLanguage = () => i18n.language || "en";
 
@@ -126,114 +173,125 @@ const generateSearchVariations = title => {
     variations.push(noSpaces);
   }
 
-  // Remove duplicates while preserving order
-  return [...new Set(variations)];
+  // Remove case-insensitive duplicates while preserving order
+  const seen = new Set();
+  const unique = [];
+  for (const variant of variations) {
+    const trimmed = String(variant || "").trim();
+    const key = trimmed.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(trimmed);
+  }
+  return unique;
+};
+
+const pickBestSteamMatch = (items, normalizedSearch) => {
+  let bestMatch = null;
+  let bestScore = 0;
+
+  for (const item of items) {
+    const normalizedItemName = normalizeGameTitle(item.name);
+
+    // Exact match gets highest priority
+    if (normalizedItemName === normalizedSearch) {
+      return { appid: item.id, name: item.name };
+    }
+
+    const score = calculateSimilarity(normalizedSearch, normalizedItemName);
+    if (score > bestScore && score > 0.5) {
+      bestScore = score;
+      bestMatch = { appid: item.id, name: item.name };
+    }
+  }
+
+  return bestMatch;
+};
+
+const searchSteamVariation = async (searchTerm, normalizedSearch) => {
+  const encodedSearch = encodeURIComponent(searchTerm);
+  const storeSearchUrl = `${STEAM_STORE_SEARCH_URL}?term=${encodedSearch}`;
+  const response = await fetchSteam(storeSearchUrl);
+  if (!response.ok) {
+    return { match: null, failed: true };
+  }
+
+  let storeData;
+  try {
+    storeData = await response.json();
+  } catch {
+    return { match: null, failed: true };
+  }
+
+  if (!storeData || typeof storeData !== "object") {
+    return { match: null, failed: true };
+  }
+
+  if (!Array.isArray(storeData.items) || storeData.items.length === 0) {
+    return { match: null, failed: false };
+  }
+
+  return {
+    match: pickBestSteamMatch(storeData.items, normalizedSearch),
+    failed: false,
+  };
 };
 
 /**
- * Search for a game by name using Steam Store Search API
- * @param {string} gameName - Name of the game to search for
- * @param {string} apiKey - Steam API Key (not used for store search)
- * @returns {Promise<Object>} Game data with appid
+ * Search for a game by name using Steam Store Search API.
+ * Returns `{ match, confirmedMiss }` so callers only negative-cache confirmed
+ * empty/non-matching responses and never cache 4xx/malformed-JSON failures.
  */
-const searchGameSteam = async (gameName, apiKey) => {
-  let lookupError = null;
+const searchGameSteamWithStatus = async gameName => {
   try {
-    // Generate search variations
     const searchVariations = generateSearchVariations(gameName);
-    console.log(
-      `Generated ${searchVariations.length} search variations:`,
-      searchVariations
-    );
-
-    const normalizedSearch = normalizeGameTitle(gameName);
-    console.log(`Searching Steam for: "${gameName}" (normalized: "${normalizedSearch}")`);
-
-    // Try each search variation until we find results
-    for (let i = 0; i < searchVariations.length; i++) {
-      const searchTerm = searchVariations[i];
-      const encodedSearch = encodeURIComponent(searchTerm);
-
-      console.log(
-        `[Attempt ${i + 1}/${searchVariations.length}] Trying: "${searchTerm}"`
-      );
-
-      const storeSearchUrl = `${STEAM_STORE_SEARCH_URL}?term=${encodedSearch}`;
-      let response;
-      try {
-        response = await fetchSteam(storeSearchUrl);
-      } catch (error) {
-        // Steam is busy or down: more variations would only add to the load
-        lookupError = error;
-        console.log(`Store search failed for: "${searchTerm}"`, error.message);
-        break;
-      }
-      const storeResult = {
-        success: response.ok,
-        data: response.ok ? await response.json() : null,
-      };
-
-      if (storeResult.success) {
-        const storeData = storeResult.data;
-        console.log(`Search response for "${searchTerm}":`, storeData);
-
-        if (storeData.items && storeData.items.length > 0) {
-          console.log(`Found ${storeData.items.length} items from Steam Store Search`);
-
-          // Find best match using normalized titles
-          let bestMatch = null;
-          let bestScore = 0;
-
-          for (const item of storeData.items) {
-            console.log(`Checking item: ${item.name} (type: ${item.type})`);
-
-            const normalizedItemName = normalizeGameTitle(item.name);
-
-            // Exact match gets highest priority
-            if (normalizedItemName === normalizedSearch) {
-              bestMatch = { appid: item.id, name: item.name };
-              console.log(`Found exact match: ${item.name}`);
-              break;
-            }
-
-            // Calculate similarity score
-            const score = calculateSimilarity(normalizedSearch, normalizedItemName);
-            console.log(`Similarity score for "${item.name}": ${score}`);
-            if (score > bestScore && score > 0.5) {
-              // Only consider matches with >50% similarity
-              bestScore = score;
-              bestMatch = { appid: item.id, name: item.name };
-            }
-          }
-
-          if (bestMatch) {
-            console.log(
-              `Steam Store Search found: ${bestMatch.name} (AppID: ${bestMatch.appid}, score: ${bestScore})`
-            );
-            return bestMatch;
-          } else {
-            console.log("No suitable match found in store search results");
-          }
-        } else {
-          console.log(`No items returned for search term: "${searchTerm}"`);
-        }
-      } else {
-        console.log(`Store search failed for: "${searchTerm}"`);
-      }
-
-      // Small delay between requests to avoid rate limiting
-      if (i < searchVariations.length - 1) {
-        await new Promise(resolve => setTimeout(resolve, 300));
-      }
+    if (searchVariations.length === 0) {
+      return { match: null, confirmedMiss: false };
     }
 
-    if (lookupError) throw lookupError;
-    console.log(`No Steam app found for: ${gameName}`);
-    return null;
+    const normalizedSearch = normalizeGameTitle(gameName);
+
+    // Try the primary query first so common hits only send a single request
+    const primary = await searchSteamVariation(searchVariations[0], normalizedSearch);
+    if (primary.match) {
+      return { match: primary.match, confirmedMiss: false };
+    }
+
+    let anyFailed = primary.failed;
+
+    // If the primary query missed, probe fallback variations concurrently instead
+    // of waiting sequentially with artificial sleeps between each variation
+    const fallbacks = searchVariations.slice(1);
+    if (fallbacks.length > 0) {
+      const results = await Promise.allSettled(
+        fallbacks.map(term => searchSteamVariation(term, normalizedSearch))
+      );
+
+      let firstLookupError = null;
+      for (const result of results) {
+        if (result.status === "fulfilled") {
+          if (result.value?.match) {
+            return { match: result.value.match, confirmedMiss: false };
+          }
+          if (result.value?.failed) {
+            anyFailed = true;
+          }
+        } else {
+          anyFailed = true;
+          if (result.reason instanceof SteamLookupError && !firstLookupError) {
+            firstLookupError = result.reason;
+          }
+        }
+      }
+
+      if (firstLookupError) throw firstLookupError;
+    }
+
+    return { match: null, confirmedMiss: !anyFailed };
   } catch (error) {
     console.error("Error searching for game on Steam:", error);
     if (error instanceof SteamLookupError) throw error;
-    return null;
+    return { match: null, confirmedMiss: false };
   }
 };
 
@@ -284,84 +342,111 @@ const calculateSimilarity = (str1, str2) => {
  * @param {string} apiKey - Steam API Key
  * @returns {Promise<Object>} Detailed game data
  */
-const getGameDetailByIdSteam = async (appId, apiKey) => {
-  try {
-    console.log(`Fetching Steam details for app ID: ${appId}`);
-
-    // Get game details from Steam Store API via proxy
-    const url = `${STEAM_APP_DETAILS_URL}?appids=${appId}&lang=${encodeURIComponent(getDetailsLanguage())}`;
-
-    const response = await fetchSteam(url);
-    if (!response.ok) {
-      throw new Error(`Steam API error: ${response.status}`);
-    }
-
-    const data = await response.json();
-
-    console.log("Steam detail response:", data);
-
-    // The proxy can return a stale outer key. Trust the payload's identity,
-    // never an unrelated game's data just because its envelope key matches.
-    const entries = data && typeof data === "object" ? Object.values(data) : [];
-    const match = entries.find(
-      entry =>
-        entry?.success && entry.data && String(entry.data.steam_appid) === String(appId)
-    );
-    if (match) return match.data;
-
-    return null;
-  } catch (error) {
-    console.error("Error getting game details from Steam:", error);
-    if (error instanceof SteamLookupError) throw error;
-    return null;
+const getGameDetailByIdSteam = async (appId, apiKey, lang = getDetailsLanguage()) => {
+  const cacheKey = `${lang}::${appId}`;
+  if (appDetailsCache.has(cacheKey)) {
+    return appDetailsCache.get(cacheKey);
   }
+  if (inFlightAppDetails.has(cacheKey)) {
+    return inFlightAppDetails.get(cacheKey);
+  }
+
+  const pending = (async () => {
+    try {
+      // Get game details from Steam Store API via proxy
+      const url = `${STEAM_APP_DETAILS_URL}?appids=${appId}&lang=${encodeURIComponent(lang)}`;
+
+      const response = await fetchSteam(url);
+      if (!response.ok) {
+        throw new Error(`Steam API error: ${response.status}`);
+      }
+
+      const data = await response.json();
+
+      // The proxy can return a stale outer key. Trust the payload's identity,
+      // never an unrelated game's data just because its envelope key matches.
+      const entries = data && typeof data === "object" ? Object.values(data) : [];
+      const match = entries.find(
+        entry =>
+          entry?.success && entry.data && String(entry.data.steam_appid) === String(appId)
+      );
+      if (match) {
+        setAppDetailsCache(cacheKey, match.data);
+        return match.data;
+      }
+
+      return null;
+    } catch (error) {
+      console.error("Error getting game details from Steam:", error);
+      if (error instanceof SteamLookupError) throw error;
+      return null;
+    }
+  })().finally(() => {
+    if (inFlightAppDetails.get(cacheKey) === pending) {
+      inFlightAppDetails.delete(cacheKey);
+    }
+  });
+
+  inFlightAppDetails.set(cacheKey, pending);
+  return pending;
 };
 
 /**
  * Get game details from Steam
  * @param {string} gameName - Name of the game
  * @param {Object} config - Configuration (apiKey is loaded from electron config)
+ * @param {string} [lang] - Explicit language tag to avoid mid-flight language drift
  * @returns {Promise<Object>} Game details
  */
-const getGameDetailsSteam = async (gameName, config) => {
-  try {
-    console.log(`Fetching Steam data for: ${gameName}`);
+const getGameDetailsSteam = async (gameName, config, lang = getDetailsLanguage()) => {
+  const key = cacheKeyFor(gameName);
+  if (!key) return null;
 
-    // No API key needed - using proxy endpoints
-    // Search for the game
-    const searchResult = await searchGameSteam(gameName, null);
-
-    console.log("Steam search result:", searchResult);
-
-    if (!searchResult) {
-      console.log(`No Steam results found for: ${gameName}`);
-      return null;
-    }
-
-    // Get detailed game info
-    const gameDetails = await getGameDetailByIdSteam(searchResult.appid, null);
-
-    if (!gameDetails) {
-      console.log(
-        `No detailed Steam data found for: ${gameName} (${searchResult.appid})`
-      );
-      return null;
-    }
-
-    // Process and format the game data
-    const formattedDetails = formatSteamData(gameDetails);
-
-    console.log(`Successfully processed Steam data for: ${gameName}`);
-
-    // Cache the processed game data
-    gameApiCache.cacheGame(gameName, formattedDetails, "steam", getDetailsLanguage());
-
-    return formattedDetails;
-  } catch (error) {
-    console.error("Error getting game details from Steam:", error);
-    if (error instanceof SteamLookupError) throw error;
-    return null;
+  const dedupeKey = `${lang}::${key}`;
+  if (inFlightSteam.has(dedupeKey)) {
+    return inFlightSteam.get(dedupeKey);
   }
+
+  const pending = (async () => {
+    try {
+      // Search for the game
+      const { match: searchResult, confirmedMiss } =
+        await searchGameSteamWithStatus(gameName);
+
+      if (!searchResult) {
+        if (confirmedMiss) {
+          writeCachedMiss(gameName, "steam", lang);
+        }
+        return null;
+      }
+
+      // Get detailed game info in the exact language captured for this lookup
+      const gameDetails = await getGameDetailByIdSteam(searchResult.appid, null, lang);
+
+      if (!gameDetails) {
+        return null;
+      }
+
+      // Process and format the game data
+      const formattedDetails = formatSteamData(gameDetails);
+
+      // Cache the processed game data
+      gameApiCache.cacheGame(gameName, formattedDetails, "steam", lang);
+
+      return formattedDetails;
+    } catch (error) {
+      console.error("Error getting game details from Steam:", error);
+      if (error instanceof SteamLookupError) throw error;
+      return null;
+    }
+  })().finally(() => {
+    if (inFlightSteam.get(dedupeKey) === pending) {
+      inFlightSteam.delete(dedupeKey);
+    }
+  });
+
+  inFlightSteam.set(dedupeKey, pending);
+  return pending;
 };
 
 /**
@@ -875,18 +960,40 @@ const getOtherPlatformGame = async metadataId => {
  * an exact title is used without asking, so a game never gets another's info.
  */
 const findOtherPlatformGame = async gameName => {
-  const cached = gameApiCache.getCachedGame(gameName, "launchbox");
-  if (cached) return cached;
-  let matches = [];
-  try {
-    matches = await searchOtherPlatforms(gameName);
-  } catch (error) {
-    console.warn("Other platforms search failed:", error);
+  const cached = readCachedLookup(gameName, "launchbox");
+  if (cached !== undefined) return cached;
+
+  const dedupeKey = cacheKeyFor(gameName);
+  if (!dedupeKey) return null;
+  if (inFlightOtherPlatform.has(dedupeKey)) {
+    return inFlightOtherPlatform.get(dedupeKey);
   }
-  const exact = matches.find(entry => entry.match === "exact");
-  const formatted = formatOtherPlatformData(exact);
-  if (formatted) gameApiCache.cacheGame(gameName, formatted, "launchbox");
-  return formatted;
+
+  const pending = (async () => {
+    let matches = [];
+    let failed = false;
+    try {
+      matches = await searchOtherPlatforms(gameName);
+    } catch (error) {
+      failed = true;
+      console.warn("Other platforms search failed:", error);
+    }
+    const exact = matches.find(entry => entry.match === "exact");
+    const formatted = formatOtherPlatformData(exact);
+    if (formatted) {
+      gameApiCache.cacheGame(gameName, formatted, "launchbox");
+    } else if (!failed) {
+      writeCachedMiss(gameName, "launchbox");
+    }
+    return formatted;
+  })().finally(() => {
+    if (inFlightOtherPlatform.get(dedupeKey) === pending) {
+      inFlightOtherPlatform.delete(dedupeKey);
+    }
+  });
+
+  inFlightOtherPlatform.set(dedupeKey, pending);
+  return pending;
 };
 
 /**
@@ -897,38 +1004,57 @@ const findOtherPlatformGame = async gameName => {
  * @returns {Promise<Object>} Game details from Steam
  */
 const getGameDetails = async (gameName, config = {}) => {
-  console.log("getGameDetails for:", gameName);
+  const key = cacheKeyFor(gameName);
+  if (!key) return null;
 
-  // No API key needed - using proxy endpoints
-  console.log("Using Steam proxy endpoints");
+  const lang = getDetailsLanguage();
+  const useOtherPlatforms = Boolean(config.otherPlatforms);
 
-  // Check cache first
-  let cachedData = gameApiCache.getCachedGame(gameName, "steam", getDetailsLanguage());
-  if (cachedData) {
-    console.log(`Using cached Steam data for: ${gameName}`);
+  // Check cache first (handles both cached hits and confirmed negative misses)
+  const cachedSteam = readCachedLookup(gameName, "steam", lang);
+  if (cachedSteam) {
     // Ensure appid field exists in cached data (migration for old cache)
-    if (!cachedData.appid && cachedData.id) {
-      cachedData.appid = cachedData.id;
+    if (!cachedSteam.appid && cachedSteam.id) {
+      cachedSteam.appid = cachedSteam.id;
     }
-    return cachedData;
+    return cachedSteam;
   }
 
-  // Get Steam data via proxy
-  const gameData = await getGameDetailsSteam(gameName, {
-    enabled: true,
+  if (cachedSteam === null) {
+    return useOtherPlatforms ? findOtherPlatformGame(gameName) : null;
+  }
+
+  const dedupeKey = `${lang}::${useOtherPlatforms ? 1 : 0}::${key}`;
+  if (inFlightDetails.has(dedupeKey)) {
+    return inFlightDetails.get(dedupeKey);
+  }
+
+  const pending = (async () => {
+    // Get Steam data via proxy (getGameDetailsSteam handles caching hits and misses)
+    const gameData = await getGameDetailsSteam(
+      gameName,
+      {
+        enabled: true,
+      },
+      lang
+    );
+
+    if (gameData) {
+      return gameData;
+    }
+    if (useOtherPlatforms) {
+      const other = await findOtherPlatformGame(gameName);
+      if (other) return other;
+    }
+    return null;
+  })().finally(() => {
+    if (inFlightDetails.get(dedupeKey) === pending) {
+      inFlightDetails.delete(dedupeKey);
+    }
   });
 
-  // Cache the data if we found any
-  if (gameData) {
-    gameApiCache.cacheGame(gameName, gameData, "steam", getDetailsLanguage());
-    return gameData;
-  }
-  if (config.otherPlatforms) {
-    const other = await findOtherPlatformGame(gameName);
-    if (other) return other;
-  }
-  console.log(`No game data found for: ${gameName}`);
-  return null;
+  inFlightDetails.set(dedupeKey, pending);
+  return pending;
 };
 
 /**
