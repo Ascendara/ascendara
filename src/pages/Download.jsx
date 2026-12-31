@@ -346,27 +346,6 @@ function PublicDownloadPage() {
     }
   };
 
-  // Clear data when leaving the page
-  useEffect(() => {
-    return () => {
-      // Only clear if we're actually navigating away from the download page
-      if (!location.pathname.includes("download")) {
-        // Clear all state
-        setSelectedProvider("");
-        setInputLink("");
-        setIsStartingDownload(false);
-        setShowNoDownloadPath(false);
-        setCachedImage(null);
-        setIsValidLink(true);
-        setShowCopySuccess(false);
-        setShowShareCopySuccess(false);
-
-        // Remove the state from history
-        window.history.replaceState({}, document.title, location.pathname);
-      }
-    };
-  }, [location]);
-
   // Log and validate game data
   useEffect(() => {
     if (!gameData) {
