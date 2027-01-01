@@ -631,6 +631,47 @@ const Home = memo(() => {
         // skeleton when there's genuinely nothing to show yet.
         if (forceRefresh || !hasWarmCache()) setLoading(true);
 
+        // On the initial cold load there is no cached Home catalog yet, so
+        // fetch settings, catalog, installed games, and custom games together.
+        const isColdStart = !forceRefresh && !gamesCache && gamesCacheSourceKey === null;
+        if (isColdStart) {
+          gamesCacheRevision = imageCacheService.getRevision();
+          console.log("[Home] Loading fresh game data");
+          const [currentSettings, gamesData, installedGames, customGames] =
+            await Promise.all([
+              window.electron.getSettings().catch(e => {
+                console.warn("[Home] Failed to check source key:", e);
+                return null;
+              }),
+              gameService.getAllGames(),
+              window.electron.getGames(),
+              window.electron.getCustomGames(),
+            ]);
+
+          if (currentSettings) {
+            gamesCacheSourceKey = computeSourceKey(currentSettings);
+          }
+
+          const games = gamesData?.games || [];
+          gamesCache = games;
+
+          const actuallyInstalledGames = [
+            ...(installedGames || []).map(game => ({
+              ...game,
+              isCustom: false,
+            })),
+            ...(customGames || []).map(game => ({
+              ...game,
+              isCustom: true,
+            })),
+          ];
+
+          installedGamesCache = actuallyInstalledGames;
+          setApiGames(games);
+          setInstalledGames(actuallyInstalledGames);
+          return;
+        }
+
         // Invalidate the module-level cache if the active source changed
         // while Home was unmounted (e.g. user toggled custom mode on
         // LocalRefresh then came back).
@@ -663,8 +704,10 @@ const Home = memo(() => {
           setApiGames(gamesCache);
 
           // Still need to get installed games as they might have changed
-          const installedGames = await window.electron.getGames();
-          const customGames = await window.electron.getCustomGames();
+          const [installedGames, customGames] = await Promise.all([
+            window.electron.getGames(),
+            window.electron.getCustomGames(),
+          ]);
 
           const actuallyInstalledGames = [
             ...(installedGames || []).map(game => ({
@@ -688,15 +731,15 @@ const Home = memo(() => {
           "[Home] Loading fresh game data",
           forceRefresh ? "(forced refresh)" : ""
         );
-        const gamesData = await gameService.getAllGames();
-        const games = gamesData.games || [];
+        const [gamesData, installedGames, customGames] = await Promise.all([
+          gameService.getAllGames(),
+          window.electron.getGames(),
+          window.electron.getCustomGames(),
+        ]);
+        const games = gamesData?.games || [];
 
         // Update caches
         gamesCache = games;
-
-        // Get actually installed games from electron
-        const installedGames = await window.electron.getGames();
-        const customGames = await window.electron.getCustomGames();
 
         // Combine installed and custom games
         const actuallyInstalledGames = [

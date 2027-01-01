@@ -245,8 +245,10 @@ test("electron/app.js and window.js enforce safe Linux GPU setup and clean shutd
   assert.doesNotMatch(appSource, /appendSwitch\([^)]*disable-gpu-process-crash-limit/);
   assert.ok(
     appSource.indexOf('app.on("child-process-gone"') <
-      appSource.indexOf("await updates.checkBrokenVersion()"),
-    "child-process-gone listener must be registered before async startup awaits"
+      appSource.indexOf("void updates.checkBrokenVersion()") &&
+      appSource.indexOf('app.on("child-process-gone"') <
+        appSource.indexOf("app.whenReady().then"),
+    "child-process-gone listener must be registered before async startup work"
   );
 
   const windowSource = fs.readFileSync(

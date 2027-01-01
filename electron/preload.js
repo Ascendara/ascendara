@@ -760,6 +760,10 @@ contextBridge.exposeInMainWorld("electron", {
   getAutomaticUpdateCapability: () =>
     ipcRenderer.invoke("get-automatic-update-capability"),
   isBrokenVersion: () => ipcRenderer.invoke("is-broken-version"),
+  onBrokenVersionDetected: callback =>
+    preloadIpc.subscribe("broken-version-detected", callback, {
+      selectArgs: args => [args[0]],
+    }),
   deleteInstaller: () => ipcRenderer.invoke("delete-installer"),
   uninstallAscendara: () => ipcRenderer.invoke("uninstall-ascendara"),
   switchBranch: branch => ipcRenderer.invoke("switch-branch", branch),

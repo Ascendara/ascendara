@@ -463,8 +463,9 @@ async function initializeApp() {
     }
   });
 
-  // Check for broken version
-  await updates.checkBrokenVersion();
+  // Check for broken version in the background so app.whenReady() and window
+  // creation are not blocked by network latency or offline timeouts.
+  void updates.checkBrokenVersion();
 
   // Check installed tools
   tools.checkInstalledTools();

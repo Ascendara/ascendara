@@ -13,20 +13,19 @@ const LanguageContext = createContext();
 
 export function LanguageProvider({ children }) {
   const [resourceRevision, setResourceRevision] = useState(0);
-  const [language, setLanguage] = useState(() => {
-    // Default to browser language or English
-    return getClosestSupportedLanguage(navigator.language);
-  });
+  const [language, setLanguage] = useState(() => i18n.language || "en");
 
   // Initialize language from electron settings
   useEffect(() => {
     const initLanguage = async () => {
       try {
-        const installed = await getAvailableLanguages();
+        const [installed, settings] = await Promise.all([
+          getAvailableLanguages(),
+          window.electron.getSettings(),
+        ]);
         installed.forEach(({ id, name, nativeName }) =>
           addLanguage(id, name, nativeName)
         );
-        const settings = await window.electron.getSettings();
         if (settings?.language) {
           const targetLang = getClosestSupportedLanguage(settings.language);
           try {
@@ -78,7 +77,10 @@ export function LanguageProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    const onLanguageChanged = newLanguage => setLanguage(newLanguage);
+    const onLanguageChanged = newLanguage => {
+      setLanguage(newLanguage);
+      setResourceRevision(revision => revision + 1);
+    };
     const onResourcesAdded = code => {
       if (code === i18n.language) setResourceRevision(revision => revision + 1);
     };

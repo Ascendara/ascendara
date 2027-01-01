@@ -1,4 +1,12 @@
-import { useState, useEffect, useLayoutEffect, memo, useRef } from "react";
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  memo,
+  useRef,
+  lazy,
+  Suspense,
+} from "react";
 import { useOutlet, useSearchParams, useLocation } from "react-router-dom";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { useSettings } from "@/context/SettingsContext";
@@ -6,9 +14,30 @@ import Navigation from "./Navigation";
 import Tour from "./Tour";
 import PageTours from "./PageTours";
 import { useNaturalDownloadScroll } from "@/hooks/useNaturalDownloadScroll";
-import Search from "@/pages/Search";
+import { memoizeChunkLoad, registerPagePreload } from "@/lib/preloadPages";
 import { PAGE_CONTENT_TOP_OFFSET_STYLE } from "@/lib/appChromeGeometry";
 import { getNavigationBottomSafeArea } from "@/lib/navigationGeometry";
+
+let LoadedSearch = null;
+const preloadSearch = registerPagePreload(
+  memoizeChunkLoad(() =>
+    import("@/pages/Search").then(module => {
+      LoadedSearch = module.default;
+      return module;
+    })
+  )
+);
+const LazySearch = lazy(preloadSearch);
+
+const PersistentSearch = memo(function PersistentSearch(props) {
+  const [Ready] = useState(() => LoadedSearch);
+  if (Ready) return <Ready {...props} />;
+  return (
+    <Suspense fallback={null}>
+      <LazySearch {...props} />
+    </Suspense>
+  );
+});
 
 const EASE_OUT = [0.22, 1, 0.36, 1];
 // The leaving page is pinned on top of the new one, so it has to drop off
@@ -173,6 +202,13 @@ const Layout = memo(() => {
   }, [animate]);
   const fixedClass = fixedPageClass(location.pathname);
   const isSearchPage = location.pathname === "/search";
+  const [hasVisitedSearch, setHasVisitedSearch] = useState(isSearchPage);
+  useEffect(() => {
+    if (isSearchPage && !hasVisitedSearch) {
+      setHasVisitedSearch(true);
+    }
+  }, [isSearchPage, hasVisitedSearch]);
+  const shouldMountSearch = hasVisitedSearch || isSearchPage;
   const isDownloadPage = location.pathname === "/download";
   const navigationBottomSafeArea = getNavigationBottomSafeArea(location.pathname);
   const hasNavigationBottomSafeArea = navigationBottomSafeArea > 0;
@@ -225,7 +261,7 @@ const Layout = memo(() => {
         aria-hidden="true"
         style={PAGE_CONTENT_TOP_OFFSET_STYLE}
       />
-      {/* Search is rendered persistently so scroll position and loaded games survive navigation */}
+      {/* Search mounts lazily on first visit to /search, then stays mounted so scroll position and loaded games survive navigation */}
       <motion.main
         ref={searchScrollRef}
         className="flex-1 overflow-y-auto px-4 pb-24"
@@ -252,7 +288,12 @@ const Layout = memo(() => {
               }
         }
       >
-        <Search scrollContainerRef={searchScrollRef} isVisible={isSearchPage} />
+        {shouldMountSearch && (
+          <PersistentSearch
+            scrollContainerRef={searchScrollRef}
+            isVisible={isSearchPage}
+          />
+        )}
       </motion.main>
       {/* Other pages render normally via Outlet */}
       <main

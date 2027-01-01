@@ -1,5 +1,11 @@
 import i18n from "i18next";
-import { addLanguage } from "@/i18n";
+import {
+  addLanguage,
+  applyLocaleOverlays,
+  isBundledLanguage,
+  isBundledLanguageLoaded,
+  loadBundledLanguage,
+} from "@/i18n";
 import { baseLanguages, getLanguageInfo } from "@/lib/languages";
 
 const { electron } = window;
@@ -18,8 +24,8 @@ function notifyLanguageListChange() {
   languageListeners.forEach(listener => listener());
 }
 
-async function loadLanguage(code) {
-  const translation = await electron.getLanguageFile(code);
+async function loadLanguage(code, preloadedTranslation = null) {
+  const translation = preloadedTranslation ?? (await electron.getLanguageFile(code));
   if (
     !translation ||
     typeof translation !== "object" ||
@@ -29,6 +35,7 @@ async function loadLanguage(code) {
     throw new Error("The language file is missing or invalid");
   }
   i18n.addResourceBundle(code, "translation", translation, true, true);
+  applyLocaleOverlays(code);
   const info = getLanguageInfo(code);
   addLanguage(code, info.name, info.nativeName);
   notifyLanguageListChange();
@@ -112,13 +119,24 @@ export const cancelTranslation = async () => {
   // Keep the controls locked until the process actually exits.
 };
 
-export const isLanguageLoaded = code => i18n.hasResourceBundle(code, "translation");
+export const isLanguageLoaded = code =>
+  isBundledLanguage(code)
+    ? isBundledLanguageLoaded(code)
+    : i18n.hasResourceBundle(code, "translation");
 
 export const changeLanguage = async code => {
   if (!isLanguageLoaded(code)) {
-    // Installed languages remain selectable while another language is updating.
-    if (await electron.getLanguageFile(code)) await loadLanguage(code);
-    else await downloadLanguage(code);
+    if (isBundledLanguage(code)) {
+      await loadBundledLanguage(code);
+    } else {
+      const existing = await electron.getLanguageFile(code);
+      if (existing) {
+        // Installed languages remain selectable while another language is updating.
+        await loadLanguage(code, existing);
+      } else {
+        await downloadLanguage(code);
+      }
+    }
   }
   await i18n.changeLanguage(code);
 };

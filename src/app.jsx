@@ -54,6 +54,12 @@ import {
   takeBootIndexSync,
   whenBootReady,
 } from "@/lib/loadGate";
+import {
+  getRegisteredPagePreloads,
+  memoizeChunkLoad,
+  registerPagePreload,
+  scheduleDeferredPagePreloads,
+} from "@/lib/preloadPages";
 import { useLibrarySearch } from "@/hooks/useLibrarySearch";
 import {
   initializeStatusService,
@@ -173,21 +179,21 @@ const REPLAY_MIN_AGE_MS = 21 * 24 * 60 * 60 * 1000;
 // Pause between one startup dialog closing and the next opening
 const STARTUP_DIALOG_GAP_MS = 400;
 
-const pagePreloads = [];
-
 // Code-split page that renders synchronously once its chunk has loaded.
 // React.lazy alone suspends on every first render, even for a warmed chunk,
 // and React holds a Suspense fallback for ~300ms. Page transitions would then
 // animate the spinner and the real page would pop in afterwards.
 function lazyPage(load) {
   let Loaded = null;
-  const preload = () =>
-    load().then(module => {
-      Loaded = module.default;
-      return module;
-    });
+  const preload = registerPagePreload(
+    memoizeChunkLoad(() =>
+      load().then(module => {
+        Loaded = module.default;
+        return module;
+      })
+    )
+  );
   const Page = React.lazy(preload);
-  pagePreloads.push(preload);
   return function LazyPage(props) {
     // Decided once per mount so a chunk finishing mid-render can't swap the
     // tree under a page and reset its state.
@@ -261,10 +267,6 @@ function RetroRedirect() {
   params.set("tab", "retro");
   return <Navigate to={`/library?${params}`} replace />;
 }
-
-// Warm every page chunk in the background while the splash screen is up so
-// navigating between pages renders instantly instead of flashing a fallback.
-pagePreloads.forEach(preload => preload().catch(() => {}));
 
 // Check for trial expiration warning and show dialog
 const TrialWarningChecker = () => {
@@ -1324,9 +1326,11 @@ const AppRoutes = () => {
   const checkWelcomeStatus = async () => {
     try {
       console.log("Checking welcome status...");
-      const isNew = await window.electron.isNew();
+      const [isNew, isV7] = await Promise.all([
+        window.electron.isNew(),
+        window.electron.isV7(),
+      ]);
       console.log("Is new install:", isNew);
-      const isV7 = await window.electron.isV7();
       console.log("Is V7:", isV7);
 
       setIsNewInstall(isNew);
@@ -1421,7 +1425,6 @@ const AppRoutes = () => {
       setIsAdmin(hasAdmin);
       if (hasAdmin) {
         console.log("Running in admin mode - blocking app usage");
-        await ensureMinLoadingTime();
         setIsLoading(false);
         return;
       }
@@ -1520,25 +1523,48 @@ const AppRoutes = () => {
         };
         unsubscribePlayRef.current =
           window.electron.onProtocolPlayGame?.(handlePlayProtocol);
-        try {
-          const pendingPlays = await window.electron.getPendingPlayGames?.();
-          for (const game of pendingPlays || []) {
-            await handlePlayProtocol(null, { game });
-          }
-        } catch (error) {
-          console.error("Error reading pending play links:", error);
+
+        // Run independent read-only startup IPC checks in parallel instead of
+        // waiting on a serial waterfall before mounting Home.
+        const [
+          pendingPlays,
+          pendingGameIds,
+          isUpdatingValue,
+          isNew,
+          isV7,
+          isWindows,
+          bootSettings,
+        ] = await Promise.all([
+          Promise.resolve(window.electron.getPendingPlayGames?.()).catch(error => {
+            console.error("Error reading pending play links:", error);
+            return [];
+          }),
+          Promise.resolve(window.electron.getPendingGameUrls?.()).catch(error => {
+            console.error("Error reading pending game protocol URLs:", error);
+            return [];
+          }),
+          window.electron.getTimestampValue("isUpdating"),
+          window.electron.isNew().catch(error => {
+            console.error("Error checking welcome status (isNew):", error);
+            return null;
+          }),
+          window.electron.isV7().catch(error => {
+            console.error("Error checking welcome status (isV7):", error);
+            return null;
+          }),
+          window.electron.isOnWindows(),
+          window.electron.getSettings(),
+        ]);
+
+        for (const game of pendingPlays || []) {
+          await handlePlayProtocol(null, { game });
         }
 
         // Drain any game protocol URLs that arrived while the app was starting up
-        try {
-          const pendingGameIds = await window.electron.getPendingGameUrls?.();
-          if (Array.isArray(pendingGameIds) && pendingGameIds.length > 0) {
-            for (const pendingId of pendingGameIds) {
-              await handleGameProtocol(null, { gameID: pendingId });
-            }
+        if (Array.isArray(pendingGameIds) && pendingGameIds.length > 0) {
+          for (const pendingId of pendingGameIds) {
+            await handleGameProtocol(null, { gameID: pendingId });
           }
-        } catch (error) {
-          console.error("Error reading pending game protocol URLs:", error);
         }
 
         // Check if we're forcing a loading screen from settings
@@ -1564,7 +1590,6 @@ const AppRoutes = () => {
         }
 
         // Check if we're finishing up an update
-        const isUpdatingValue = await window.electron.getTimestampValue("isUpdating");
         setIsUpdating(isUpdatingValue);
 
         if (isUpdatingValue) {
@@ -1617,35 +1642,53 @@ const AppRoutes = () => {
           return;
         }
 
-        const hasLaunched = await checkAndSetWelcomeStatus();
-        // hasLaunched is false on every cold start, so gate on the welcome
-        // flow instead (it sets the index up itself)
-        const welcomeShowing =
-          !(await window.electron.isV7()) ||
-          (!hasLaunched && (await window.electron.isNew()));
-        if (!welcomeShowing) {
-          // Pick up a newer game index while the splash is still up, so Home
-          // doesn't load the old one and then refresh in front of the user.
-          const bootSync = await syncIndexDuringBoot(await window.electron.getSettings());
-          if (bootSync?.updated) gameService.clearMemoryCache();
-        }
-        const isWindows = await window.electron.isOnWindows();
-        if (hasLaunched && isWindows) {
-          const isWatchdogActive = await window.electron.isWatchdogRunning();
-          if (!isWatchdogActive) {
-            await ensureMinLoadingTime();
-            setIsLoading(false);
-            setShowWatcherWarn(true);
-            return;
+        const hasLaunched = await window.electron.hasLaunched();
+        let welcomeShowing = false;
+        if (!hasLaunched) {
+          if (isNew === null || isV7 === null) {
+            setShowWelcome(false);
+          } else {
+            setIsNewInstall(isNew);
+            setWelcomeData({ isNew, isV7 });
+            welcomeShowing = isNew || !isV7;
+            setShowWelcome(welcomeShowing);
           }
+          // Update launch count in the background without blocking first mount
+          Promise.resolve(window.electron.updateLaunchCount())
+            .then(count => {
+              if (count === 5) {
+                setTimeout(() => {
+                  setShowSupportDialog(true);
+                }, 4000);
+              }
+            })
+            .catch(error => console.error("Error updating launch count:", error));
+        } else {
+          const effectiveIsV7 = isV7 ?? true;
+          welcomeShowing = !effectiveIsV7;
+          setShowWelcome(welcomeShowing);
+          setWelcomeData({ isNew: false, isV7: effectiveIsV7 });
         }
 
-        // Always ensure loading is set to false after initialization completes
-        await ensureMinLoadingTime();
+        const [bootSync, isWatchdogActive] = await Promise.all([
+          !welcomeShowing ? syncIndexDuringBoot(bootSettings) : Promise.resolve(null),
+          hasLaunched && isWindows
+            ? window.electron.isWatchdogRunning()
+            : Promise.resolve(true),
+        ]);
+        if (bootSync?.updated) gameService.clearMemoryCache();
+
+        if (hasLaunched && isWindows && !isWatchdogActive) {
+          setIsLoading(false);
+          setShowWatcherWarn(true);
+          return;
+        }
+
+        // StartupSplash + loadGate hold the splash smoothly until Home's data
+        // and visible images are decoded, so mount Home immediately.
         setIsLoading(false);
       } catch (error) {
         console.error("Error in app initialization:", error);
-        await ensureMinLoadingTime();
         setIsLoading(false);
         setShowWelcome(false);
       }
@@ -1868,6 +1911,12 @@ const AppRoutes = () => {
     setShowWelcome(false);
   };
 
+  // Warm lazy route chunks in the background only after boot completes so they
+  // never compete with initial paint or Home data loading.
+  useEffect(() => {
+    return scheduleDeferredPagePreloads(getRegisteredPagePreloads(), afterBoot);
+  }, []);
+
   // Keeps the cached version status fresh so pages like Ascend don't
   // have to check on every visit
   useEffect(() => {
@@ -1875,12 +1924,24 @@ const AppRoutes = () => {
   }, []);
 
   useEffect(() => {
+    let active = true;
     const checkVersion = async () => {
-      const isBroken = await window.electron.isBrokenVersion();
-      console.log("Is broken version:", isBroken);
-      setIsBrokenVersion(isBroken);
+      try {
+        const isBroken = await window.electron.isBrokenVersion();
+        console.log("Is broken version:", isBroken);
+        if (active) setIsBrokenVersion(Boolean(isBroken));
+      } catch (error) {
+        console.error("Error checking broken version:", error);
+      }
     };
     checkVersion();
+    const unsubscribe = window.electron?.onBrokenVersionDetected?.(broken => {
+      if (active && broken) setIsBrokenVersion(true);
+    });
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, []);
 
   // Developer tools can replay the welcome flow from Settings
