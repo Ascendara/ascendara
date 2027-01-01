@@ -820,7 +820,7 @@ test("achievement handlers skip _isDeleted stubs, handle malformed executable, d
   assert.equal(updatedExtra[1].achievementWatcher.achievements[1].achieved, true);
 });
 
-function createGamesHarness(settingsRef, spies = {}) {
+function createGamesHarness(settingsRef, spies = {}, extraMocks = {}) {
   const handlers = new Map();
   const noop = () => {};
   loadWithMocks(
@@ -893,11 +893,91 @@ function createGamesHarness(settingsRef, spies = {}) {
         createLinuxShortcut: async () => {},
       },
       "./gameMove": { registerGameMoveHandlers: noop },
+      ...extraMocks,
     },
     mod => mod.registerGameHandlers()
   );
   return (channel, ...args) => handlers.get(channel)({}, ...args);
 }
+
+test("delete-game prefers original-fs.promises.rm when available (asar-safe on Windows) and never calls rmSync", async t => {
+  const root = makeTempDir(t, "ascendara-delete-origfs-");
+  const libraryDir = path.join(root, "Library");
+  const gameName = "ElectronGame";
+  const gameDir = path.join(libraryDir, gameName);
+  fs.mkdirSync(path.join(gameDir, "resources"), { recursive: true });
+  fs.writeFileSync(path.join(gameDir, `${gameName}.ascendara.json`), "{}");
+  fs.writeFileSync(path.join(gameDir, "resources", "app.asar"), "asar-bytes");
+
+  const realRmSync = fse.rmSync;
+  const realRm = fse.promises.rm;
+
+  const originalFsRmCalls = [];
+  let timerFiredDuringDelete = false;
+  const mockOriginalFs = {
+    promises: {
+      rm: async (target, opts) => {
+        originalFsRmCalls.push({ target, opts });
+        await new Promise(resolve => setTimeout(resolve, 15));
+        return realRm.call(fsp, target, opts);
+      },
+    },
+  };
+
+  let fseRmSyncCalled = false;
+  let fseAsyncRmCalled = false;
+  fse.rmSync = function (...args) {
+    fseRmSyncCalled = true;
+    return realRmSync.apply(this, args);
+  };
+  fse.promises.rm = async function (...args) {
+    fseAsyncRmCalled = true;
+    return realRm.apply(this, args);
+  };
+  t.after(() => {
+    fse.rmSync = realRmSync;
+    fse.promises.rm = realRm;
+  });
+
+  const spies = {};
+  const invoke = createGamesHarness(
+    { current: { downloadDirectory: libraryDir, additionalDirectories: [] } },
+    spies,
+    { "original-fs": mockOriginalFs }
+  );
+
+  const timer = new Promise(resolve =>
+    setTimeout(() => {
+      timerFiredDuringDelete = true;
+      resolve();
+    }, 5)
+  );
+
+  const result = await invoke("delete-game", gameName, null, { deleteSaves: true });
+  await timer;
+
+  assert.equal(result, true);
+  assert.equal(fseRmSyncCalled, false);
+  assert.equal(fseAsyncRmCalled, false);
+  assert.equal(timerFiredDuringDelete, true);
+  assert.deepEqual(originalFsRmCalls, [
+    { target: gameDir, opts: { recursive: true, force: true } },
+  ]);
+  assert.equal(fs.existsSync(gameDir), false);
+  assert.deepEqual(spies.deletedPrefixes, [gameName]);
+
+  // Propagates errors from original-fs.promises.rm without swallowing them
+  const failingGame = "LockedAsarGame";
+  const failingDir = path.join(libraryDir, failingGame);
+  fs.mkdirSync(failingDir, { recursive: true });
+  fs.writeFileSync(path.join(failingDir, `${failingGame}.ascendara.json`), "{}");
+  mockOriginalFs.promises.rm = async () => {
+    const err = new Error("EBUSY: resource busy");
+    err.code = "EBUSY";
+    throw err;
+  };
+  await assert.rejects(() => invoke("delete-game", failingGame), /EBUSY/);
+});
 
 test("delete-game removes game directory asynchronously via fs.promises.rm without blocking or calling rmSync", async t => {
   const root = makeTempDir(t, "ascendara-delete-");
