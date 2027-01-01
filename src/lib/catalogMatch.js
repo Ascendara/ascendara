@@ -151,11 +151,52 @@ export function titlesMatch(left, right) {
   return titlesMatchNormalized(normalizeCatalogTitle(left), normalizeCatalogTitle(right));
 }
 
+/**
+ * High-recall candidate bucket keys for indexing normalized titles before running
+ * `titlesMatchNormalized`. Groups titles by their `numberSignature` plus leading,
+ * trailing, raw-prefix (for short spaced titles), and ±1 middle trigrams so
+ * lookups test only a tiny candidate set instead of scanning the full catalog.
+ */
+export function titleMatchBuckets(key) {
+  if (!key || key.length < 3 || key.startsWith("__untitled__ ")) return [];
+  const sig = numberSignature(key);
+  const compact = key.replace(/\s+/g, "");
+  if (compact.length < 3) return [`${sig}|${compact}`];
+
+  const buckets = new Set();
+  const head = compact.slice(0, 3);
+  buckets.add(`${sig}|h:${head}`);
+  buckets.add(`${sig}|t:${compact.slice(-3)}`);
+
+  // Preserve raw Winkler-prefix matches on short spaced titles (e.g. "ab cde" vs "ab dce")
+  const rawHead = key.slice(0, 3);
+  if (rawHead !== head) {
+    buckets.add(`${sig}|r:${rawHead}`);
+  }
+
+  // Emit a ±1 sliding trigram window around the midpoint so 2-edit head+tail
+  // mismatches and 1-char front insert/delete shifts still share a bucket.
+  if (compact.length >= 10) {
+    const mid = Math.floor((compact.length - 3) / 2);
+    const maxStart = compact.length - 3;
+    for (let offset = -1; offset <= 1; offset++) {
+      const start = Math.max(0, Math.min(maxStart, mid + offset));
+      buckets.add(`${sig}|m:${compact.slice(start, start + 3)}`);
+    }
+  }
+  return [...buckets];
+}
+
 /** Compare two titles that are already in normalizeCatalogTitle form. */
 export function titlesMatchNormalized(left, right) {
   if (!left || !right) return false;
   if (left === right) return true;
   if (left.length < 3 || right.length < 3) return false;
+  // Even with the max 4-char Winkler prefix boost (0.4), jaroWinkler >= 0.95
+  // requires jaro >= 0.9167, which is impossible when shorter / longer < 0.75.
+  const minLen = Math.min(left.length, right.length);
+  const maxLen = Math.max(left.length, right.length);
+  if (minLen * 4 < maxLen * 3) return false;
   // Different sequel/entry numbers mean different games, however close the text.
   if (numberSignature(left) !== numberSignature(right)) return false;
 
@@ -265,25 +306,47 @@ export function groupCatalogGames(games) {
     return key;
   };
 
+  let nextOrder = 0;
+
   for (const game of games || []) {
     const rawTitle = game?.game || game?.name || "";
-    const key = normalized(rawTitle) || `__untitled__ ${String(rawTitle).toLowerCase()}`;
-    const bucket = key.split(" ").slice(0, 2).join(" ");
+    const norm = normalized(rawTitle);
+    const key = norm || `__untitled__ ${String(rawTitle).toLowerCase()}`;
 
     let group = groups.get(aliases.get(key) || key);
     if (!group) {
-      for (const candidateKey of buckets.get(bucket) || []) {
-        if (titlesMatchNormalized(candidateKey, key)) {
-          group = groups.get(candidateKey);
-          break;
+      const keyBuckets = norm ? titleMatchBuckets(key) : [];
+      if (keyBuckets.length > 0) {
+        const checked = new Set();
+        let bestGroup = null;
+        for (const bucket of keyBuckets) {
+          for (const candidateKey of buckets.get(bucket) || []) {
+            if (checked.has(candidateKey)) continue;
+            checked.add(candidateKey);
+            const candidateGroup = groups.get(candidateKey);
+            if (
+              candidateGroup &&
+              (!bestGroup || candidateGroup.order < bestGroup.order) &&
+              titlesMatchNormalized(candidateKey, key)
+            ) {
+              bestGroup = candidateGroup;
+            }
+          }
+        }
+        group = bestGroup;
+      }
+      if (!group) {
+        group = { key, order: nextOrder++, entries: [] };
+        groups.set(key, group);
+        for (const bucket of keyBuckets) {
+          let list = buckets.get(bucket);
+          if (!list) {
+            list = [];
+            buckets.set(bucket, list);
+          }
+          list.push(key);
         }
       }
-    }
-
-    if (!group) {
-      group = { key, entries: [] };
-      groups.set(key, group);
-      buckets.set(bucket, [...(buckets.get(bucket) || []), key]);
     }
 
     aliases.set(key, group.key);
