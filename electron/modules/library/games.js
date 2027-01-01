@@ -1672,8 +1672,12 @@ function registerGameHandlers() {
           gameDirectory,
           `${path.basename(gameDirectory)}.ascendara.json`
         );
-        if (!fs.existsSync(metadata)) continue;
-        fs.rmSync(gameDirectory, { recursive: true, force: true });
+        try {
+          await fs.promises.access(metadata);
+        } catch {
+          continue;
+        }
+        await fs.promises.rm(gameDirectory, { recursive: true, force: true });
         if (isWindows || isLinux) {
           deleteGameShortcut(game);
           deleteStartMenuShortcut(game);
