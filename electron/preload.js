@@ -326,6 +326,7 @@ contextBridge.exposeInMainWorld("electron", {
   downloadSharedIndex: outputPath =>
     ipcRenderer.invoke("download-shared-index", outputPath),
   getLocalIndexHealth: () => ipcRenderer.invoke("get-local-index-health"),
+  hasLocalIndexFile: () => ipcRenderer.invoke("has-local-index-file"),
   repairLocalIndex: () => ipcRenderer.invoke("repair-local-index"),
   syncCommunityIndex: () => ipcRenderer.invoke("sync-community-index"),
   getIndexCover: imgID => ipcRenderer.invoke("get-index-cover", imgID),

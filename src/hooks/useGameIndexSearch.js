@@ -31,12 +31,14 @@ export function buildSearchableIndexGames(games, showMature) {
 }
 
 export const useGameIndexSearch = () => {
-  const { isOpen, registerSearchable, unregisterSearchable } = useSearch();
+  const { isOpen, searchContext, registerSearchable, unregisterSearchable } = useSearch();
   const [isLoading, setIsLoading] = useState(false);
   const [indexVersion, setIndexVersion] = useState(0);
   const { settings } = useSettings();
   const showMature = Boolean(settings?.seeInappropriateContent);
   const loadedKeyRef = useRef(null);
+  const shouldLoadIndex =
+    isOpen && (!searchContext || searchContext === "global" || searchContext === "index");
 
   // Track background index refreshes even while the search palette is closed so
   // the next open reloads fresh entries instead of serving stale data.
@@ -51,10 +53,11 @@ export const useGameIndexSearch = () => {
     return () => window.removeEventListener("index-refreshed", handleIndexRefreshed);
   }, [unregisterSearchable]);
 
-  // Defer loading and mapping the full catalog until global search opens.
+  // Defer loading and mapping the full catalog until global/index search opens.
   useEffect(() => {
     const targetKey = `${indexVersion}:${showMature}`;
-    if (!isOpen) {
+    if (!shouldLoadIndex) {
+      setIsLoading(false);
       if (loadedKeyRef.current && loadedKeyRef.current !== targetKey) {
         loadedKeyRef.current = null;
         unregisterSearchable("index");
@@ -93,7 +96,13 @@ export const useGameIndexSearch = () => {
     return () => {
       isMounted = false;
     };
-  }, [isOpen, indexVersion, showMature, registerSearchable, unregisterSearchable]);
+  }, [
+    shouldLoadIndex,
+    indexVersion,
+    showMature,
+    registerSearchable,
+    unregisterSearchable,
+  ]);
 
   useEffect(() => () => unregisterSearchable("index"), [unregisterSearchable]);
 

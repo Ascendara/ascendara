@@ -5,8 +5,15 @@ import {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
 } from "react";
-import i18n, { languages, addLanguage, getClosestSupportedLanguage } from "@/i18n";
+import i18n, {
+  languages,
+  addLanguage,
+  getClosestSupportedLanguage,
+  isBundledLanguage,
+} from "@/i18n";
+import { holdLoad } from "@/lib/loadGate";
 import { changeLanguage, getAvailableLanguages } from "@/services/app/languageService";
 
 const LanguageContext = createContext();
@@ -14,58 +21,95 @@ const LanguageContext = createContext();
 export function LanguageProvider({ children }) {
   const [resourceRevision, setResourceRevision] = useState(0);
   const [language, setLanguage] = useState(() => i18n.language || "en");
+  const userChangedRef = useRef(false);
 
   // Initialize language from electron settings
   useEffect(() => {
+    let cancelled = false;
+    const releaseLoad = holdLoad();
+
     const initLanguage = async () => {
       try {
-        const [installed, settings] = await Promise.all([
-          getAvailableLanguages(),
-          window.electron.getSettings(),
-        ]);
-        installed.forEach(({ id, name, nativeName }) =>
-          addLanguage(id, name, nativeName)
-        );
-        if (settings?.language) {
-          const targetLang = getClosestSupportedLanguage(settings.language);
-          try {
-            await changeLanguage(targetLang);
-            setLanguage(targetLang);
-          } catch (error) {
-            console.warn(
-              `Failed to load language ${targetLang}, falling back to English`,
-              error
-            );
-            await i18n.changeLanguage("en");
-            setLanguage("en");
-          }
+        // Populate downloaded languages in the background so bundled locales
+        // never wait on disk scans of LANG_DIR before loading.
+        const availablePromise = getAvailableLanguages()
+          .then(installed => {
+            if (!cancelled) {
+              installed.forEach(({ id, name, nativeName }) =>
+                addLanguage(id, name, nativeName)
+              );
+            }
+            return installed;
+          })
+          .catch(error => {
+            console.warn("Failed to list available languages:", error);
+            return [];
+          });
+
+        const settings = await window.electron.getSettings();
+        if (cancelled || userChangedRef.current) return;
+
+        const requestedLang = settings?.language || navigator.language;
+        let targetLang;
+        if (requestedLang && isBundledLanguage(requestedLang)) {
+          targetLang = requestedLang;
         } else {
-          // No language in settings, initialize with browser language
-          const browserLang = getClosestSupportedLanguage(navigator.language);
-          try {
-            await changeLanguage(browserLang);
-            setLanguage(browserLang);
-          } catch (error) {
-            console.warn(
-              `Failed to load browser language ${browserLang}, falling back to English`,
-              error
-            );
-            await i18n.changeLanguage("en");
+          await availablePromise;
+          if (cancelled || userChangedRef.current) return;
+          targetLang = getClosestSupportedLanguage(requestedLang);
+        }
+
+        // Keep the startup splash held while loading a local bundled chunk or
+        // an already-downloaded language file so non-English users never see an
+        // English flash, but release before any network translation download.
+        if (!isBundledLanguage(targetLang)) {
+          const hasLocalFile = await window.electron
+            .getLanguageFile?.(targetLang)
+            .catch(() => null);
+          if (cancelled || userChangedRef.current) return;
+          if (!hasLocalFile) {
+            releaseLoad();
+          }
+        }
+
+        try {
+          await changeLanguage(targetLang);
+          if (!cancelled && !userChangedRef.current) {
+            setLanguage(targetLang);
+          }
+        } catch (error) {
+          if (cancelled || userChangedRef.current) return;
+          console.warn(
+            `Failed to load language ${targetLang}, falling back to English`,
+            error
+          );
+          await i18n.changeLanguage("en");
+          if (!cancelled && !userChangedRef.current) {
             setLanguage("en");
           }
         }
       } catch (error) {
+        if (cancelled || userChangedRef.current) return;
         console.error("Error loading language from settings:", error);
         // Fall back to English on error
         await i18n.changeLanguage("en");
-        setLanguage("en");
+        if (!cancelled && !userChangedRef.current) {
+          setLanguage("en");
+        }
+      } finally {
+        releaseLoad();
       }
     };
 
     initLanguage();
+    return () => {
+      cancelled = true;
+      releaseLoad();
+    };
   }, []);
 
   const setLanguageAndSave = useCallback(async newLanguage => {
+    userChangedRef.current = true;
     try {
       await changeLanguage(newLanguage);
       setLanguage(newLanguage);

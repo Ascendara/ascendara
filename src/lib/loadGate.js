@@ -89,14 +89,15 @@ export function whenBootReady() {
 export const afterBoot = () => ready;
 
 async function hasExistingLocalIndex(settings) {
-  if (!settings?.usingLocalIndex || !settings?.localIndex) return false;
-  if (typeof window.electron?.getLocalRefreshProgress !== "function") return false;
-  try {
-    const progress = await window.electron.getLocalRefreshProgress(settings.localIndex);
-    return Boolean(progress?.status === "completed" || progress?.lastSuccessfulTimestamp);
-  } catch {
-    return false;
+  if (!settings?.localIndex) return false;
+  if (typeof window.electron?.hasLocalIndexFile === "function") {
+    try {
+      return Boolean(await window.electron.hasLocalIndexFile());
+    } catch {
+      return false;
+    }
   }
+  return false;
 }
 
 /**

@@ -9,11 +9,14 @@ import {
 } from "react";
 import { useOutlet, useSearchParams, useLocation } from "react-router-dom";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
+import { useTranslation } from "react-i18next";
+import { RefreshCwIcon } from "lucide-react";
 import { useSettings } from "@/context/SettingsContext";
 import Navigation from "./Navigation";
 import Tour from "./Tour";
 import PageTours from "./PageTours";
 import { useNaturalDownloadScroll } from "@/hooks/useNaturalDownloadScroll";
+import { holdLoad } from "@/lib/loadGate";
 import { memoizeChunkLoad, registerPagePreload } from "@/lib/preloadPages";
 import { PAGE_CONTENT_TOP_OFFSET_STYLE } from "@/lib/appChromeGeometry";
 import { getNavigationBottomSafeArea } from "@/lib/navigationGeometry";
@@ -29,11 +32,29 @@ const preloadSearch = registerPagePreload(
 );
 const LazySearch = lazy(preloadSearch);
 
+const SearchLoadingFallback = () => {
+  const { t } = useTranslation();
+  // Hold the startup splash if the user boots straight onto /search
+  // (e.g. defaultOpenPage === "search"); no-op once boot completes.
+  useEffect(() => holdLoad(), []);
+  return (
+    <div
+      className="flex min-h-screen w-full items-center justify-center bg-background text-primary"
+      role="status"
+    >
+      <RefreshCwIcon className="h-8 w-8 animate-spin" aria-hidden="true" />
+      <span className="sr-only">
+        {t("common.loading", { defaultValue: "Loading..." })}
+      </span>
+    </div>
+  );
+};
+
 const PersistentSearch = memo(function PersistentSearch(props) {
   const [Ready] = useState(() => LoadedSearch);
   if (Ready) return <Ready {...props} />;
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<SearchLoadingFallback />}>
       <LazySearch {...props} />
     </Suspense>
   );

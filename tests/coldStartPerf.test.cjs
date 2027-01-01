@@ -170,6 +170,36 @@ test("is-broken-version awaits in-flight checkBrokenVersion and notifies windows
   assert.equal(await handlers["is-broken-version"](), true);
 });
 
+test("is-broken-version returns false cleanly on bounded IPC timeout and late broken detection still broadcasts", async () => {
+  let resolveStalled;
+  const { updates, handlers, sentEvents } = loadUpdatesHarness({
+    appVersion: "12.5.0",
+    axiosGet: () =>
+      new Promise(resolve => {
+        resolveStalled = resolve;
+      }),
+  });
+
+  // Intercept setTimeout to trigger the 10s IPC timeout immediately in-test.
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) =>
+    realSetTimeout(fn, ms >= 10000 ? 10 : ms, ...args);
+
+  try {
+    const checkPromise = updates.checkBrokenVersion();
+    const timedOutResult = await handlers["is-broken-version"]();
+    assert.equal(timedOutResult, false);
+
+    // Late arrival still marks broken and notifies open windows.
+    resolveStalled({ data: ["12.5.0"] });
+    assert.equal(await checkPromise, true);
+    assert.deepEqual(sentEvents, [{ channel: "broken-version-detected", payload: true }]);
+    assert.equal(await handlers["is-broken-version"](), true);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+});
+
 test("checkBrokenVersion resolves cleanly to false on offline error or malformed payload", async () => {
   const offline = loadUpdatesHarness({
     axiosGet: async () => {
@@ -407,13 +437,63 @@ test("lazy bundled locale loading keeps English sync, merges overlays on load, d
 // 3. Deferred route-chunk preloading until after boot
 // ---------------------------------------------------------------------------
 
-test("src/app.jsx defers pagePreloads until afterBoot instead of running at module load", () => {
+test("src/app.jsx defers pagePreloads until splashDone and afterBoot instead of running at module load", () => {
   const appSource = readSource("src/app.jsx");
   assert.doesNotMatch(appSource, /pagePreloads\.forEach\s*\(/);
   assert.match(
     appSource,
-    /scheduleDeferredPagePreloads\s*\(\s*getRegisteredPagePreloads\(\)\s*,\s*afterBoot\s*\)/
+    /if \(!splashDone\) return undefined;\s*return scheduleDeferredPagePreloads\s*\(\s*getRegisteredPagePreloads\(\)\s*,\s*afterBoot\s*\)/
   );
+});
+
+test("scheduleDeferredPagePreloads uses requestIdleCallback and cancelIdleCallback when available", async () => {
+  const { scheduleDeferredPagePreloads } = await loadModule("src/lib/preloadPages.js", {
+    fresh: true,
+  });
+
+  const prevRIC = globalThis.requestIdleCallback;
+  const prevCIC = globalThis.cancelIdleCallback;
+  const scheduled = new Map();
+  let nextHandle = 1;
+  const cancelledHandles = [];
+
+  globalThis.requestIdleCallback = cb => {
+    const id = nextHandle++;
+    scheduled.set(id, cb);
+    return id;
+  };
+  globalThis.cancelIdleCallback = id => {
+    cancelledHandles.push(id);
+    scheduled.delete(id);
+  };
+
+  try {
+    const runs = [];
+    const cancel = scheduleDeferredPagePreloads(
+      [async () => runs.push("first"), async () => runs.push("second")],
+      () => Promise.resolve()
+    );
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(scheduled.size, 1);
+    assert.deepEqual(runs, []);
+
+    // Fire the first idle callback -> schedules the second one.
+    const [[firstId, firstCb]] = [...scheduled.entries()];
+    scheduled.delete(firstId);
+    firstCb();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(runs, ["first"]);
+    assert.equal(scheduled.size, 1);
+
+    // Cancelling clears the pending idle callback so the second chunk never runs.
+    const [[secondId]] = [...scheduled.entries()];
+    cancel();
+    assert.deepEqual(cancelledHandles, [secondId]);
+    assert.equal(scheduled.size, 0);
+  } finally {
+    globalThis.requestIdleCallback = prevRIC;
+    globalThis.cancelIdleCallback = prevCIC;
+  }
 });
 
 test("scheduleDeferredPagePreloads waits for boot, staggers chunks, tolerates errors, and cancels cleanly", async () => {
@@ -485,7 +565,7 @@ test("scheduleDeferredPagePreloads waits for boot, staggers chunks, tolerates er
 // 4. Lazy persistent <Search /> mount & deferred useGameIndexSearch
 // ---------------------------------------------------------------------------
 
-test("Layout.jsx lazily mounts persistent Search only on first /search visit", () => {
+test("Layout.jsx lazily mounts persistent Search with loading fallback and boot loadGate hold", () => {
   const layoutSource = readSource("src/components/Layout.jsx");
   assert.doesNotMatch(layoutSource, /import\s+Search\s+from\s+["']@\/pages\/Search["']/);
   assert.match(layoutSource, /import\(["']@\/pages\/Search["']\)/);
@@ -498,15 +578,18 @@ test("Layout.jsx lazily mounts persistent Search only on first /search visit", (
     /const shouldMountSearch = hasVisitedSearch \|\| isSearchPage/
   );
   assert.match(layoutSource, /\{shouldMountSearch && \(\s*<PersistentSearch/);
+  assert.doesNotMatch(layoutSource, /<Suspense\s+fallback=\{null\}/);
+  assert.match(layoutSource, /<Suspense\s+fallback=\{<SearchLoadingFallback \/>\}/);
+  assert.match(layoutSource, /useEffect\(\(\) => holdLoad\(\), \[\]\)/);
 });
 
 test("useGameIndexSearch defers catalog loading until search opens and invalidates on refresh/mature change", async () => {
   const hookSource = readSource("src/hooks/useGameIndexSearch.js");
   assert.match(
     hookSource,
-    /const \{ isOpen, registerSearchable, unregisterSearchable \} = useSearch\(\)/
+    /const \{ isOpen, searchContext, registerSearchable, unregisterSearchable \} = useSearch\(\)/
   );
-  assert.match(hookSource, /if \(!isOpen\)/);
+  assert.match(hookSource, /if \(!shouldLoadIndex\)/);
 
   // Execute the real hook with React + JSDOM to verify runtime deferral and invalidation.
   const { JSDOM } = require("jsdom");
@@ -524,9 +607,12 @@ test("useGameIndexSearch defers catalog loading until search opens and invalidat
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
   let isOpenState = false;
+  let searchContextState = "global";
   let showMatureState = false;
   let getAllGamesCalls = 0;
   let clearCacheCalls = 0;
+  let latestLoading = false;
+  let pendingGamesResolver = null;
   const registered = new Map();
   let gamesPayload = [
     { gameID: "1", game: "Safe Game", category: ["Action"], online: true },
@@ -561,6 +647,7 @@ test("useGameIndexSearch defers catalog loading until search opens and invalidat
   globalThis.__TEST_REACT__ = React;
   globalThis.__TEST_SEARCH__ = () => ({
     isOpen: isOpenState,
+    searchContext: searchContextState,
     registerSearchable,
     unregisterSearchable,
   });
@@ -570,6 +657,11 @@ test("useGameIndexSearch defers catalog loading until search opens and invalidat
   globalThis.__TEST_GAME_SERVICE__ = {
     getAllGames: async () => {
       getAllGamesCalls++;
+      if (pendingGamesResolver === "defer") {
+        return new Promise(resolve => {
+          pendingGamesResolver = resolve;
+        });
+      }
       return { games: gamesPayload };
     },
     clearMemoryCache: () => {
@@ -587,7 +679,8 @@ test("useGameIndexSearch defers catalog loading until search opens and invalidat
     );
 
     function Harness() {
-      useGameIndexSearch();
+      const { isLoading } = useGameIndexSearch();
+      latestLoading = isLoading;
       return null;
     }
 
@@ -598,8 +691,17 @@ test("useGameIndexSearch defers catalog loading until search opens and invalidat
     assert.equal(getAllGamesCalls, 0);
     assert.equal(registered.has("index"), false);
 
-    // Opening search loads once and filters mature games when showMature is false.
+    // Scoped library search does not trigger full catalog indexing.
     isOpenState = true;
+    searchContextState = "library";
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+    assert.equal(getAllGamesCalls, 0);
+    assert.equal(registered.has("index"), false);
+
+    // Opening global search loads once and filters mature games when showMature is false.
+    searchContextState = "global";
     await act(async () => {
       root.render(React.createElement(Harness));
     });
@@ -634,6 +736,15 @@ test("useGameIndexSearch defers catalog loading until search opens and invalidat
     assert.equal(getAllGamesCalls, 2);
     assert.equal(registered.get("index").length, 2);
 
+    // index-refreshed while open reloads immediately.
+    gamesPayload = [{ gameID: "4", game: "Open Refresh Game", category: ["RPG"] }];
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.Event("index-refreshed"));
+    });
+    assert.equal(clearCacheCalls, 1);
+    assert.equal(getAllGamesCalls, 3);
+    assert.equal(registered.get("index")[0].label, "Open Refresh Game");
+
     // index-refreshed while closed clears cache, unregisters stale entries, and reloads on next open.
     isOpenState = false;
     await act(async () => {
@@ -643,15 +754,36 @@ test("useGameIndexSearch defers catalog loading until search opens and invalidat
     await act(async () => {
       dom.window.dispatchEvent(new dom.window.Event("index-refreshed"));
     });
-    assert.equal(clearCacheCalls, 1);
+    assert.equal(clearCacheCalls, 2);
     assert.equal(registered.has("index"), false);
-    assert.equal(getAllGamesCalls, 2);
+    assert.equal(getAllGamesCalls, 3);
 
+    // Closing while a load is still in flight resets isLoading cleanly.
+    pendingGamesResolver = "defer";
     isOpenState = true;
     await act(async () => {
       root.render(React.createElement(Harness));
     });
-    assert.equal(getAllGamesCalls, 3);
+    assert.equal(latestLoading, true);
+    isOpenState = false;
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
+    assert.equal(latestLoading, false);
+    const finishDeferred = pendingGamesResolver;
+    pendingGamesResolver = null;
+    if (typeof finishDeferred === "function") {
+      await act(async () => {
+        finishDeferred({ games: gamesPayload });
+      });
+    }
+    assert.equal(registered.has("index"), false);
+
+    // Reopening completes cleanly.
+    isOpenState = true;
+    await act(async () => {
+      root.render(React.createElement(Harness));
+    });
     assert.equal(registered.get("index").length, 1);
     assert.equal(registered.get("index")[0].label, "Fresh Game");
 
@@ -718,18 +850,99 @@ test("buildSearchableIndexGames filters mature content and maps searchable field
 // 5. Parallelized boot/Home loads & non-blocking syncIndexDuringBoot
 // ---------------------------------------------------------------------------
 
-test("syncIndexDuringBoot does not block boot when a local index already exists, but waits when none exists", async () => {
+test("has-local-index-file IPC checks non-empty ascendara_games.json without trusting progress.json", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ascendara-local-idx-"));
+  const handlers = {};
+  let currentSettings = { localIndex: tmpDir, customSourcesMode: false };
+  const LOCAL_REFRESH_PATH =
+    require.resolve("../electron/modules/sources/local-refresh.js");
+
+  const realLoad = Module._load;
+  Module._load = function (request, ...rest) {
+    if (request === "fs-extra") return fs;
+    if (request === "electron") {
+      return {
+        ipcMain: {
+          handle(name, fn) {
+            handlers[name] = fn;
+          },
+        },
+        BrowserWindow: { getAllWindows: () => [] },
+        app: { getPath: () => tmpDir },
+        protocol: { handle() {} },
+        net: { fetch: async () => new Response() },
+      };
+    }
+    if (request === "../core/settings") {
+      return {
+        getSettingsManager: () => ({
+          getSettings: () => currentSettings,
+          updateSetting: () => true,
+        }),
+      };
+    }
+    if (request === "./community-index") {
+      return {
+        COVER_SCHEME: "ascendara-cover",
+        IMG_ID_PATTERN: /^[A-Za-z0-9_-]{1,64}$/,
+        syncCommunityIndex: async () => ({ updated: false }),
+        ensureIndexCover: async () => null,
+        getIndexCover: async () => null,
+        prefetchCovers: () => {},
+      };
+    }
+    if (request === "./index-relay") {
+      return { getIndexStatus: async () => ({}), runIndexRelay: async () => ({}) };
+    }
+    return realLoad.call(this, request, ...rest);
+  };
+
+  delete require.cache[LOCAL_REFRESH_PATH];
+  try {
+    const { registerLocalRefreshHandlers } = require(LOCAL_REFRESH_PATH);
+    registerLocalRefreshHandlers();
+
+    // Even if progress.json claims completed, missing ascendara_games.json returns false.
+    fs.writeFileSync(
+      path.join(tmpDir, "progress.json"),
+      JSON.stringify({ status: "completed", lastSuccessfulTimestamp: 1700000000 })
+    );
+    assert.equal(await handlers["has-local-index-file"](), false);
+
+    // 0-byte ascendara_games.json also returns false.
+    fs.writeFileSync(path.join(tmpDir, "ascendara_games.json"), "");
+    assert.equal(await handlers["has-local-index-file"](), false);
+
+    // Non-empty ascendara_games.json returns true even without JSON parsing.
+    fs.writeFileSync(
+      path.join(tmpDir, "ascendara_games.json"),
+      '{"games":[{"game":"A"}]}'
+    );
+    assert.equal(await handlers["has-local-index-file"](), true);
+
+    // Custom-only mode returns false.
+    currentSettings = {
+      localIndex: tmpDir,
+      customSourcesMode: true,
+      combineSources: false,
+    };
+    assert.equal(await handlers["has-local-index-file"](), false);
+  } finally {
+    Module._load = realLoad;
+    delete require.cache[LOCAL_REFRESH_PATH];
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("syncIndexDuringBoot does not block boot when a local index file exists, but waits when missing", async () => {
   const prevWindow = globalThis.window;
 
-  // Case A: local index exists on disk -> sync starts in background without blocking boot.
+  // Case A: non-empty local index file exists on disk -> sync starts in background without blocking boot.
   let resolveSlowSync;
   let syncCalls = 0;
   globalThis.window = {
     electron: {
-      getLocalRefreshProgress: async () => ({
-        status: "completed",
-        lastSuccessfulTimestamp: 1700000000,
-      }),
+      hasLocalIndexFile: async () => true,
       syncCommunityIndex: () => {
         syncCalls++;
         return new Promise(resolve => {
@@ -743,7 +956,6 @@ test("syncIndexDuringBoot does not block boot when a local index already exists,
     const loadGate = await loadModule("src/lib/loadGate.js", { fresh: true });
     const t0 = Date.now();
     const res = await loadGate.syncIndexDuringBoot({
-      usingLocalIndex: true,
       localIndex: "/mock/localindex",
       backgroundIndexSync: true,
     });
@@ -760,15 +972,14 @@ test("syncIndexDuringBoot does not block boot when a local index already exists,
     resolveSlowSync({ success: true, updated: true });
     assert.deepEqual(await inFlight, { success: true, updated: true });
 
-    // Case B: no local index yet -> waits for initial sync to finish.
-    globalThis.window.electron.getLocalRefreshProgress = async () => null;
+    // Case B: local index file missing -> waits for initial sync to finish.
+    globalThis.window.electron.hasLocalIndexFile = async () => false;
     globalThis.window.electron.syncCommunityIndex = async () => ({
       success: true,
       updated: true,
     });
     const initialRes = await loadGate.syncIndexDuringBoot({
-      usingLocalIndex: false,
-      localIndex: "",
+      localIndex: "/mock/localindex",
       backgroundIndexSync: true,
     });
     assert.deepEqual(initialRes, { success: true, updated: true });
@@ -780,7 +991,6 @@ test("syncIndexDuringBoot does not block boot when a local index already exists,
       return { success: true };
     };
     const skippedRes = await loadGate.syncIndexDuringBoot({
-      usingLocalIndex: true,
       localIndex: "/mock/localindex",
       backgroundIndexSync: false,
     });
@@ -789,6 +999,35 @@ test("syncIndexDuringBoot does not block boot when a local index already exists,
   } finally {
     globalThis.window = prevWindow;
   }
+});
+
+test("LanguageContext holds loadGate for bundled locales without waiting on downloaded-language disk scan", () => {
+  const ctxSource = readSource("src/context/LanguageContext.jsx");
+  assert.match(ctxSource, /const releaseLoad = holdLoad\(\)/);
+  assert.match(ctxSource, /isBundledLanguage\(requestedLang\)/);
+  assert.match(ctxSource, /userChangedRef\.current = true/);
+  assert.match(ctxSource, /if \(!hasLocalFile\)\s*\{\s*releaseLoad\(\);/);
+  assert.match(ctxSource, /if \(cancelled \|\| userChangedRef\.current\) return;/);
+});
+
+test("Home.jsx guards concurrent cold-start and index-refreshed loads with monotonic request ID and disposal flag", () => {
+  const homeSource = readSource("src/pages/Home.jsx");
+  const loadStart = homeSource.indexOf("let disposed = false;");
+  const loadEnd = homeSource.indexOf("loadGames();", loadStart);
+  assert.ok(loadStart !== -1 && loadEnd !== -1);
+  const loadBody = homeSource.slice(loadStart, loadEnd);
+
+  assert.match(loadBody, /const requestId = \+\+latestRequestId;/);
+  assert.match(
+    loadBody,
+    /const isStale = \(\) => disposed \|\| requestId !== latestRequestId;/
+  );
+  assert.match(loadBody, /if \(isStale\(\)\) return;/);
+  assert.match(loadBody, /if \(!isStale\(\)\)\s*\{\s*setLoading\(false\);/);
+  assert.match(loadBody, /Promise\.all\(\[\s*window\.electron\.getSettings\(\)/);
+  assert.match(loadBody, /gameService\.getAllGames\(\)/);
+  assert.match(loadBody, /window\.electron\.getGames\(\)/);
+  assert.match(loadBody, /window\.electron\.getCustomGames\(\)/);
 });
 
 test("AppRoutes.initializeApp parallelizes boot IPC, eliminates duplicate isV7, and drops 1s floor outside forceLoading", () => {

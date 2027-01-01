@@ -623,7 +623,12 @@ const Home = memo(() => {
   }, []);
 
   useEffect(() => {
+    let disposed = false;
+    let latestRequestId = 0;
+
     const loadGames = async (forceRefresh = false) => {
+      const requestId = ++latestRequestId;
+      const isStale = () => disposed || requestId !== latestRequestId;
       // Hold the startup splash until the games are in (no-op after boot)
       const releaseLoad = holdLoad();
       try {
@@ -635,7 +640,7 @@ const Home = memo(() => {
         // fetch settings, catalog, installed games, and custom games together.
         const isColdStart = !forceRefresh && !gamesCache && gamesCacheSourceKey === null;
         if (isColdStart) {
-          gamesCacheRevision = imageCacheService.getRevision();
+          const revisionBeforeFetch = imageCacheService.getRevision();
           console.log("[Home] Loading fresh game data");
           const [currentSettings, gamesData, installedGames, customGames] =
             await Promise.all([
@@ -648,6 +653,9 @@ const Home = memo(() => {
               window.electron.getCustomGames(),
             ]);
 
+          if (isStale()) return;
+
+          gamesCacheRevision = revisionBeforeFetch;
           if (currentSettings) {
             gamesCacheSourceKey = computeSourceKey(currentSettings);
           }
@@ -675,11 +683,14 @@ const Home = memo(() => {
         // Invalidate the module-level cache if the active source changed
         // while Home was unmounted (e.g. user toggled custom mode on
         // LocalRefresh then came back).
+        let currentKey = gamesCacheSourceKey;
+        const currentRevision = imageCacheService.getRevision();
         try {
           const currentSettings = await window.electron.getSettings();
-          const currentKey = computeSourceKey(currentSettings);
+          if (isStale()) return;
+          currentKey = computeSourceKey(currentSettings);
           if (
-            gamesCacheRevision !== imageCacheService.getRevision() ||
+            gamesCacheRevision !== currentRevision ||
             (gamesCacheSourceKey && gamesCacheSourceKey !== currentKey)
           ) {
             console.log(
@@ -694,7 +705,7 @@ const Home = memo(() => {
             setLoading(true);
           }
           gamesCacheSourceKey = currentKey;
-          gamesCacheRevision = imageCacheService.getRevision();
+          gamesCacheRevision = currentRevision;
         } catch (e) {
           console.warn("[Home] Failed to check source key:", e);
         }
@@ -709,6 +720,8 @@ const Home = memo(() => {
             window.electron.getCustomGames(),
           ]);
 
+          if (isStale()) return;
+
           const actuallyInstalledGames = [
             ...(installedGames || []).map(game => ({
               ...game,
@@ -722,7 +735,6 @@ const Home = memo(() => {
 
           installedGamesCache = actuallyInstalledGames;
           setInstalledGames(actuallyInstalledGames);
-          setLoading(false);
           return;
         }
 
@@ -736,6 +748,9 @@ const Home = memo(() => {
           window.electron.getGames(),
           window.electron.getCustomGames(),
         ]);
+
+        if (isStale()) return;
+
         const games = gamesData?.games || [];
 
         // Update caches
@@ -759,7 +774,9 @@ const Home = memo(() => {
       } catch (error) {
         console.error("Error loading games:", error);
       } finally {
-        setLoading(false);
+        if (!isStale()) {
+          setLoading(false);
+        }
         releaseLoad();
       }
     };
@@ -777,7 +794,10 @@ const Home = memo(() => {
     };
 
     window.addEventListener("index-refreshed", handleIndexRefresh);
-    return () => window.removeEventListener("index-refreshed", handleIndexRefresh);
+    return () => {
+      disposed = true;
+      window.removeEventListener("index-refreshed", handleIndexRefresh);
+    };
   }, []);
 
   useEffect(() => {

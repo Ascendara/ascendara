@@ -171,7 +171,7 @@ function checkBrokenVersion() {
       );
       if (isBrokenVersion) {
         BrowserWindow.getAllWindows().forEach(window => {
-          if (!window?.isDestroyed?.()) {
+          if (!window?.isDestroyed?.() && !window?.webContents?.isDestroyed?.()) {
             window?.webContents?.send("broken-version-detected", true);
           }
         });

@@ -1911,11 +1911,12 @@ const AppRoutes = () => {
     setShowWelcome(false);
   };
 
-  // Warm lazy route chunks in the background only after boot completes so they
-  // never compete with initial paint or Home data loading.
+  // Warm lazy route chunks in the background only after the startup splash has
+  // finished exiting so chunk parsing never competes with first paint or reveal.
   useEffect(() => {
+    if (!splashDone) return undefined;
     return scheduleDeferredPagePreloads(getRegisteredPagePreloads(), afterBoot);
-  }, []);
+  }, [splashDone]);
 
   // Keeps the cached version status fresh so pages like Ascend don't
   // have to check on every visit

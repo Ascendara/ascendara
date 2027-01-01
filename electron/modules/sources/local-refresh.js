@@ -173,6 +173,21 @@ function registerLocalRefreshHandlers() {
 
   ipcMain.handle("sync-community-index", syncIndexQuietly);
 
+  // Fast non-parsing check used during boot to confirm a non-empty catalog
+  // exists on disk without parsing the multi-MB JSON on the main thread.
+  ipcMain.handle("has-local-index-file", async () => {
+    const settings = settingsManager.getSettings();
+    if (settings.customSourcesMode && !settings.combineSources) return false;
+    const indexPath = settings.localIndex;
+    if (!indexPath) return false;
+    try {
+      const stat = await fs.promises.stat(path.join(indexPath, "ascendara_games.json"));
+      return stat.isFile() && stat.size > 0;
+    } catch {
+      return false;
+    }
+  });
+
   // Inspect the file itself: a saved path or previous successful download is
   // not proof that the catalog still exists and can be read.
   // Parsing the multi-MB catalog stalls the main thread, so reuse the last
@@ -180,7 +195,8 @@ function registerLocalRefreshHandlers() {
   let healthCache = null;
   const inspectLocalIndex = async () => {
     const settings = settingsManager.getSettings();
-    if (settings.customSourcesMode && !settings.combineSources) return { status: "custom" };
+    if (settings.customSourcesMode && !settings.combineSources)
+      return { status: "custom" };
     const indexPath = settings.localIndex;
     if (!indexPath) return { status: "missing-path" };
     try {
