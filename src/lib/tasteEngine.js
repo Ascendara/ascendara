@@ -18,6 +18,10 @@ const NO_GENRE = new Set(["uncategorized"]);
 const RPG = "Role-playing Game";
 const VR = "Virtual Reality";
 const FILLER_WORDS = new Set(["the", "a", "an", "of", "and", "to", "in", "for", "my"]);
+const DIGIT_ONLY = /^\d+$/;
+
+const catalogModels = new WeakMap();
+const dailyNoiseCache = new WeakMap();
 
 export const genresOf = game =>
   (Array.isArray(game?.category) ? game.category : []).filter(
@@ -31,6 +35,11 @@ export const tasteKey = game => {
   const title = titleOf(game);
   return normalizeCatalogTitle(title) || title.trim().toLowerCase();
 };
+
+function wordsOf(key) {
+  const words = key.split(" ").filter(Boolean);
+  return words[0] === "the" ? words.slice(1) : words;
+}
 
 export function sizeInGB(size) {
   const match = String(size || "").match(/([\d.]+)\s*(TB|GB|MB)/i);
@@ -68,17 +77,31 @@ function eraOf(appId) {
   return APP_ID_YEARS.at(-1)[1];
 }
 
-function toVector(genres, idf) {
+function toVector(genres, idf, genreIds = null) {
   const vector = new Map();
   let sum = 0;
-  for (const genre of new Set(genres)) {
+  for (let i = 0; i < genres.length; i++) {
+    const genre = genres[i];
+    if (vector.has(genre)) continue;
     const weight = idf.get(genre) ?? 1;
     vector.set(genre, weight);
     sum += weight * weight;
   }
   const norm = Math.sqrt(sum) || 1;
-  for (const [genre, weight] of vector) vector.set(genre, weight / norm);
-  return vector;
+  const count = vector.size;
+  const vecKeys = new Array(count);
+  const vecWeights = new Float64Array(count);
+  const vecIds = genreIds ? new Int32Array(count) : null;
+  let idx = 0;
+  for (const [genre, weight] of vector) {
+    const normalized = weight / norm;
+    vector.set(genre, normalized);
+    vecKeys[idx] = genre;
+    vecWeights[idx] = normalized;
+    if (vecIds) vecIds[idx] = genreIds.get(genre) ?? -1;
+    idx++;
+  }
+  return { vector, vecKeys, vecWeights, vecIds };
 }
 
 function dot(a, b) {
@@ -88,26 +111,50 @@ function dot(a, b) {
   return sum;
 }
 
+function dotEntries(a, b) {
+  if (a.vecKeys && b.vecKeys) {
+    const [small, largeMap] =
+      a.vecKeys.length <= b.vecKeys.length ? [a, b.vector] : [b, a.vector];
+    const keys = small.vecKeys;
+    const weights = small.vecWeights;
+    let sum = 0;
+    for (let i = 0; i < keys.length; i++) {
+      const value = largeMap.get(keys[i]);
+      if (value) sum += weights[i] * value;
+    }
+    return sum;
+  }
+  return dot(a.vector, b.vector);
+}
+
 /** Everything about the catalog that doesn't depend on who is looking. */
 export function buildCatalogModel(games = []) {
+  if (Array.isArray(games) && catalogModels.has(games)) {
+    return catalogModels.get(games);
+  }
+
   const genreCounts = new Map();
   const wordCounts = new Map();
   const entries = [];
   const byKey = new Map();
   const byGameID = new Map();
   const byAppId = new Map();
+  const weighted = [];
+  let withGenres = 0;
 
   for (const game of games) {
     const key = tasteKey(game);
     if (!key || byKey.has(key)) continue;
-    const words = key.split(" ").filter(Boolean);
+    const words = wordsOf(key);
     const genres = genresOf(game);
+    const size = sizeInGB(game.size);
     const entry = {
       key,
       game,
       genres,
       words,
-      size: sizeInGB(game.size),
+      size,
+      logSize: size > 0 ? Math.log2(size) : 0,
       era: eraOf(game.steamAppId),
       popularity: 0,
     };
@@ -115,36 +162,52 @@ export function buildCatalogModel(games = []) {
     byKey.set(key, entry);
     if (game.gameID) byGameID.set(String(game.gameID), entry);
     if (game.steamAppId) byAppId.set(String(game.steamAppId), entry);
-    for (const genre of new Set(genres))
-      genreCounts.set(genre, (genreCounts.get(genre) || 0) + 1);
+    if (genres.length) {
+      withGenres++;
+      for (const genre of new Set(genres))
+        genreCounts.set(genre, (genreCounts.get(genre) || 0) + 1);
+    }
     for (const word of new Set(words))
       wordCounts.set(word, (wordCounts.get(word) || 0) + 1);
+    const weight = Number(game.weight);
+    if (weight > 0) weighted.push({ entry, weight });
   }
 
   // Sharing "Racing" says far more than sharing "Indie"
   const idf = new Map();
-  for (const [genre, count] of genreCounts)
+  const genreIds = new Map();
+  let nextGenreId = 0;
+  for (const [genre, count] of genreCounts) {
     idf.set(genre, Math.log(1 + entries.length / count));
-  for (const entry of entries) entry.vector = toVector(entry.genres, idf);
+    genreIds.set(genre, nextGenreId++);
+  }
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const { vector, vecKeys, vecWeights, vecIds } = toVector(entry.genres, idf, genreIds);
+    entry.vector = vector;
+    entry.vecKeys = vecKeys;
+    entry.vecWeights = vecWeights;
+    entry.vecIds = vecIds;
+  }
 
-  const ranked = entries
-    .filter(entry => Number(entry.game.weight) > 0)
-    .sort((a, b) => Number(a.game.weight) - Number(b.game.weight));
-  ranked.forEach((entry, index) => {
-    entry.popularity = (index + 1) / ranked.length;
-  });
+  weighted.sort((a, b) => a.weight - b.weight);
+  for (let i = 0; i < weighted.length; i++) {
+    weighted[i].entry.popularity = (i + 1) / weighted.length;
+  }
 
-  return {
+  const model = {
     entries,
     byKey,
     byGameID,
     byAppId,
     idf,
+    genreIds,
     wordCounts,
     genres: [...genreCounts].sort((a, b) => b[1] - a[1]).map(([genre]) => genre),
-    supported:
-      entries.filter(entry => entry.genres.length).length >= MIN_GAMES_WITH_GENRES,
+    supported: withGenres >= MIN_GAMES_WITH_GENRES,
   };
+  if (Array.isArray(games)) catalogModels.set(games, model);
+  return model;
 }
 
 const findEntry = (model, item) =>
@@ -208,16 +271,19 @@ export function buildTasteProfile(model, signals = [], taste = {}, now = Date.no
     const key = entry?.key || tasteKey(item);
     if (!genres.length || strength <= 0 || seen.has(key)) return;
     seen.add(key);
+    const vec = entry?.genres.length ? entry : toVector(genres, model.idf);
     seeds.push({
       key,
       name: titleOf(item) || titleOf(entry?.game),
       kind,
       strength,
       genres,
-      vector: entry?.genres.length ? entry.vector : toVector(genres, model.idf),
+      vector: vec.vector,
+      vecKeys: vec.vecKeys,
+      vecWeights: vec.vecWeights,
       era: entry?.era ?? eraOf(item.steamAppId),
       size: entry?.size || sizeInGB(item.size),
-      words: entry?.words || key.split(" "),
+      words: entry?.words || wordsOf(key),
     });
   };
 
@@ -249,11 +315,16 @@ export function buildTasteProfile(model, signals = [], taste = {}, now = Date.no
   const dislikes = (taste.dislikes || [])
     .map(item => findEntry(model, item) || { ...item, genres: genresOf(item) })
     .filter(item => item.genres.length)
-    .map(item => ({
-      ...item,
-      words: item.words || tasteKey(item).split(" "),
-      vector: item.vector || toVector(item.genres, model.idf),
-    }));
+    .map(item => {
+      const vec = item.vector ? item : toVector(item.genres, model.idf);
+      return {
+        ...item,
+        words: item.words || wordsOf(tasteKey(item)),
+        vector: vec.vector,
+        vecKeys: vec.vecKeys,
+        vecWeights: vec.vecWeights,
+      };
+    });
   for (const item of dislikes)
     for (const [genre, weight] of item.vector) bump(genre, -weight * 0.4);
 
@@ -265,11 +336,76 @@ export function buildTasteProfile(model, signals = [], taste = {}, now = Date.no
   const sum = [...genreWeights.values()].reduce((a, b) => a + b, 0) || 1;
   const norm = Math.sqrt([...genreWeights.values()].reduce((a, b) => a + b * b, 0)) || 1;
 
+  const topSeeds = seeds.slice(0, MAX_SEEDS);
+  const maxStrength = topSeeds[0]?.strength || 1;
+  const genreIds = model.genreIds;
+  const genreCount = genreIds ? genreIds.size : 0;
+  const vectorArr = genreCount ? new Float64Array(genreCount) : null;
+  const levelsArr = genreCount ? new Float64Array(genreCount) : null;
+  if (genreIds) {
+    for (const [genre, w] of genreWeights) {
+      const id = genreIds.get(genre);
+      if (id !== undefined) {
+        vectorArr[id] = w / norm;
+        levelsArr[id] = w / topWeight;
+      }
+    }
+  }
+
+  const seedsByGenre = new Map();
+  for (let i = 0; i < topSeeds.length; i++) {
+    const seed = topSeeds[i];
+    let dense = null;
+    if (genreCount) {
+      dense = new Float64Array(genreCount);
+      for (const [genre, w] of seed.vector) {
+        const id = genreIds.get(genre);
+        if (id !== undefined) dense[id] = w;
+      }
+    }
+    const item = {
+      seed,
+      index: i,
+      weight: 0.65 + 0.35 * (seed.strength / maxStrength),
+      dense,
+      logSize: seed.size > 0 ? Math.log2(seed.size) : 0,
+    };
+    const keys = seed.vecKeys || [...seed.vector.keys()];
+    for (let j = 0; j < keys.length; j++) {
+      const genre = keys[j];
+      let bucket = seedsByGenre.get(genre);
+      if (!bucket) {
+        bucket = [];
+        seedsByGenre.set(genre, bucket);
+      }
+      bucket.push(item);
+    }
+  }
+
+  const dislikesByGenre = new Map();
+  for (let i = 0; i < dislikes.length; i++) {
+    const item = dislikes[i];
+    const entry = { item, index: i };
+    const keys = item.vecKeys || [...item.vector.keys()];
+    for (let j = 0; j < keys.length; j++) {
+      const genre = keys[j];
+      let bucket = dislikesByGenre.get(genre);
+      if (!bucket) {
+        bucket = [];
+        dislikesByGenre.set(genre, bucket);
+      }
+      bucket.push(entry);
+    }
+  }
+
   return {
-    seeds: seeds.slice(0, MAX_SEEDS),
+    seeds: topSeeds,
+    seedsByGenre,
     seedCount: seeds.length,
-    maxStrength: seeds[0]?.strength || 1,
+    maxStrength,
+    genreIds,
     vector: new Map([...genreWeights].map(([genre, w]) => [genre, w / norm])),
+    vectorArr,
     topGenres: [...genreWeights]
       .sort((a, b) => b[1] - a[1])
       .map(([genre, weight]) => ({
@@ -278,7 +414,9 @@ export function buildTasteProfile(model, signals = [], taste = {}, now = Date.no
         level: weight / topWeight,
       })),
     levels: new Map([...genreWeights].map(([genre, w]) => [genre, w / topWeight])),
+    levelsArr,
     dislikes,
+    dislikesByGenre,
     avoided,
     owned,
     hidden: new Set([
@@ -289,36 +427,39 @@ export function buildTasteProfile(model, signals = [], taste = {}, now = Date.no
   };
 }
 
-// "Dark Souls" and "Dark Souls II": the titles start with the same uncommon words
+// "Dark Souls" and "Dark Souls II": the titles start with the same uncommon words.
+// Callers pass word arrays with any leading "the" already stripped.
 function sameSeries(a, b, wordCounts) {
-  const strip = words => (words[0] === "the" ? words.slice(1) : words);
-  const left = strip(a);
-  const right = strip(b);
-  const shared = [];
+  if (!a.length || !b.length || a[0] !== b[0]) return false;
+  const limit = a.length < b.length ? a.length : b.length;
+  let sharedLen = 1;
+  while (sharedLen < limit && a[sharedLen] === b[sharedLen]) sharedLen++;
   while (
-    shared.length < Math.min(left.length, right.length) &&
-    left[shared.length] === right[shared.length]
-  )
-    shared.push(left[shared.length]);
-  while (
-    shared.length &&
-    (FILLER_WORDS.has(shared.at(-1)) || /^\d+$/.test(shared.at(-1)))
-  )
-    shared.pop();
-  if (!shared.length) return false;
-  const rarest = Math.min(
-    ...shared.filter(word => !FILLER_WORDS.has(word)).map(w => wordCounts.get(w) || 1)
-  );
-  return shared.length > 1 ? rarest <= 30 : shared[0].length >= 5 && rarest <= 8;
+    sharedLen > 0 &&
+    (FILLER_WORDS.has(a[sharedLen - 1]) || DIGIT_ONLY.test(a[sharedLen - 1]))
+  ) {
+    sharedLen--;
+  }
+  if (sharedLen === 0) return false;
+  let rarest = Infinity;
+  for (let i = 0; i < sharedLen; i++) {
+    const word = a[i];
+    if (!FILLER_WORDS.has(word)) {
+      const count = wordCounts.get(word) || 1;
+      if (count < rarest) rarest = count;
+    }
+  }
+  return sharedLen > 1 ? rarest <= 30 : a[0].length >= 5 && rarest <= 8;
 }
 
 /** How alike two games are: 0 to 1, and a little over 1 within a series. */
 export function similarity(model, a, b) {
-  const genres = dot(a.vector, b.vector);
+  const genres = dotEntries(a, b);
+  if (genres === 0) return 0;
   const era = a.era && b.era ? 1 - Math.min(1, Math.abs(a.era - b.era) / 8) : 0.5;
   const size =
     a.size && b.size ? 1 - Math.min(1, Math.abs(Math.log2(a.size / b.size)) / 5) : 0.5;
-  const series = genres > 0 && sameSeries(a.words, b.words, model.wordCounts) ? 0.3 : 0;
+  const series = sameSeries(a.words, b.words, model.wordCounts) ? 0.3 : 0;
   // Era and size only tell apart games that already share genres
   return genres * (0.8 + 0.1 * era + 0.1 * size) + series;
 }
@@ -364,7 +505,7 @@ function dailyNoise(key, day) {
   return (hash >>> 0) / 4294967295;
 }
 
-function explain(entry, match, profile, adventure, anchor) {
+function explain(entry, facts, profile, adventure, anchor) {
   const shared = seed => entry.genres.filter(genre => seed.genres.includes(genre));
   if (anchor) return { type: "similar", games: [anchor.name], genres: shared(anchor) };
 
@@ -376,41 +517,107 @@ function explain(entry, match, profile, adventure, anchor) {
     .filter(genre => (profile.levels.get(genre) || 0) < 0.25)
     .sort((a, b) => entry.vector.get(b) - entry.vector.get(a));
 
-  if (adventure >= 0.4 && fresh.length && match.novelty >= 0.4) {
+  if (adventure >= 0.4 && fresh.length && facts.novelty >= 0.4) {
     return { type: "wildcard", games: [], genres: [fresh[0], ...known.slice(0, 1)] };
   }
-  const [first, second] = match.seeds;
-  if (first?.score >= 0.7) {
-    const games = [first.seed.name];
+  if (facts.firstSeed && facts.firstScore >= 0.7) {
+    const games = [facts.firstSeed.name];
     if (
-      second?.score >= 0.7 &&
-      second.seed.kind === first.seed.kind &&
-      second.score >= first.score - 0.1
+      facts.secondSeed &&
+      facts.secondScore >= 0.7 &&
+      facts.secondSeed.kind === facts.firstSeed.kind &&
+      facts.secondScore >= facts.firstScore - 0.1
     )
-      games.push(second.seed.name);
-    return { type: first.seed.kind, games, genres: shared(first.seed) };
+      games.push(facts.secondSeed.name);
+    return { type: facts.firstSeed.kind, games, genres: shared(facts.firstSeed) };
   }
   if (known.length) return { type: "genres", games: [], genres: known.slice(0, 2) };
   return { type: "explore", games: [], genres: entry.genres.slice(0, 2) };
 }
 
+function seriesBucket(words) {
+  let first = null;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (FILLER_WORDS.has(word)) continue;
+    if (first === null) first = word;
+    else return `${first} ${word}`;
+  }
+  return first || "";
+}
+
+// Tail items past DIVERSIFY_DEPTH defer explain() until their reason is read,
+// so 30k-game rankings skip ~99% of reason allocations while staying seamless if
+// a user scrolls past 240 or spotlight inspects a popular tail pick.
+// Note: `reason` lives on the prototype until read or assigned, so `{ ...item, reason }`
+// overrides do not trigger explain() prematurely.
+class DeferredRecommendation {
+  #entry;
+  #facts;
+  #context;
+
+  constructor(entry, facts, score, context) {
+    this.key = entry.key;
+    this.game = entry.game;
+    this.score = score;
+    this.novelty = facts.novelty;
+    this.#entry = entry;
+    this.#facts = facts;
+    this.#context = context;
+  }
+
+  get reason() {
+    const value = explain(
+      this.#entry,
+      this.#facts,
+      this.#context.profile,
+      this.#context.adventure,
+      this.#context.anchor
+    );
+    this.reason = value;
+    return value;
+  }
+
+  set reason(value) {
+    Object.defineProperty(this, "reason", {
+      value,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    this.#entry = null;
+    this.#facts = null;
+    this.#context = null;
+  }
+
+  toJSON() {
+    return {
+      key: this.key,
+      game: this.game,
+      score: this.score,
+      novelty: this.novelty,
+      reason: this.reason,
+    };
+  }
+}
+
 // Keeps one genre mix, one series or one favourite game from filling the page
-function diversify(ranked) {
-  const pool = ranked.slice(0, DIVERSIFY_DEPTH);
+function diversify(pool) {
   const mixes = new Map();
   const sources = new Map();
   const series = new Map();
-  const result = [];
+  const result = new Array(pool.length);
+  let out = 0;
   while (pool.length) {
     let best = 0;
     let bestScore = -Infinity;
     for (let i = 0; i < pool.length; i++) {
+      const candidate = pool[i];
       const score =
-        pool[i].score -
-        0.035 * (mixes.get(pool[i].mix) || 0) -
-        (pool[i].source?.startsWith("new:") ? 0.07 : 0.025) *
-          (sources.get(pool[i].source) || 0) -
-        0.12 * (series.get(pool[i].series) || 0);
+        candidate.score -
+        0.035 * (mixes.get(candidate.mix) || 0) -
+        (candidate.isNewSource ? 0.07 : 0.025) * (sources.get(candidate.source) || 0) -
+        0.12 * (series.get(candidate.series) || 0);
       if (score > bestScore) {
         bestScore = score;
         best = i;
@@ -420,51 +627,210 @@ function diversify(ranked) {
     mixes.set(item.mix, (mixes.get(item.mix) || 0) + 1);
     series.set(item.series, (series.get(item.series) || 0) + 1);
     if (item.source) sources.set(item.source, (sources.get(item.source) || 0) + 1);
-    result.push(item);
+    result[out++] = {
+      key: item.key,
+      game: item.game,
+      score: item.score,
+      novelty: item.novelty,
+      reason: item.reason,
+    };
   }
-  return [...result, ...ranked.slice(DIVERSIFY_DEPTH)];
+  return result;
 }
 
 // What compare() found per profile. Moods and the adventure setting only weigh these
 // differently, so changing one doesn't compare every game with every other again.
 const comparisons = new WeakMap();
 
+function seedEntrySimilarity(model, item, entry, useDense) {
+  const { seed } = item;
+  if (!useDense || !item.dense) return similarity(model, seed, entry);
+  const entryIds = entry.vecIds;
+  const entryWeights = entry.vecWeights;
+  const seedDense = item.dense;
+  let genres = 0;
+  for (let k = 0; k < entryIds.length; k++) {
+    const id = entryIds[k];
+    if (id >= 0) genres += entryWeights[k] * seedDense[id];
+  }
+  if (genres === 0) return 0;
+  const era =
+    seed.era && entry.era ? 1 - Math.min(1, Math.abs(seed.era - entry.era) / 8) : 0.5;
+  const size =
+    seed.size && entry.size
+      ? 1 - Math.min(1, Math.abs(item.logSize - entry.logSize) / 5)
+      : 0.5;
+  const series = sameSeries(seed.words, entry.words, model.wordCounts) ? 0.3 : 0;
+  return genres * (0.8 + 0.1 * era + 0.1 * size) + series;
+}
+
 // How a game relates to the profile, or to the anchor when there is one
 function compare(model, profile, entry, anchor) {
+  const entryGenres = entry.vecKeys || [...entry.vector.keys()];
+  const entryWeights = entry.vecWeights;
+  const entryIds = entry.vecIds;
+  const useDense = Boolean(
+    entryIds && entryWeights && profile.vectorArr && profile.genreIds === model.genreIds
+  );
+
+  let overall = 0;
+  let known = 0;
+  let mass = 0;
+  if (useDense) {
+    const vArr = profile.vectorArr;
+    const lArr = profile.levelsArr;
+    for (let i = 0; i < entryIds.length; i++) {
+      const id = entryIds[i];
+      const weight = entryWeights[i];
+      if (!anchor && id >= 0) overall += weight * vArr[id];
+      mass += weight;
+      const level = id >= 0 ? lArr[id] : 0;
+      if (level > 0) known += weight * (level >= 0.35 ? 1 : level / 0.35);
+    }
+  } else {
+    for (const [genre, weight] of entry.vector) {
+      if (!anchor) {
+        const pv = profile.vector.get(genre);
+        if (pv) overall += weight * pv;
+      }
+      mass += weight;
+      const level = profile.levels.get(genre) || 0;
+      if (level > 0) known += weight * (level >= 0.35 ? 1 : level / 0.35);
+    }
+  }
+  const novelty = profile.empty ? 0 : 1 - known / (mass || 1);
+
   let match;
-  const seeds = [];
+  let firstSeed = null;
+  let firstScore = 0;
+  let secondSeed = null;
+  let secondScore = 0;
+
   if (anchor) {
     match = similarity(model, anchor, entry);
   } else {
     let nearest = 0;
-    for (const seed of profile.seeds) {
-      if (seed.key === entry.key) continue;
-      const score = similarity(model, seed, entry);
-      const weighted = score * (0.65 + 0.35 * (seed.strength / profile.maxStrength));
-      if (weighted > nearest) nearest = weighted;
-      if (seeds.length < 2 || weighted > seeds[1].weighted) {
-        seeds.push({ seed, score, weighted });
-        seeds.sort((a, b) => b.weighted - a.weighted);
-        seeds.length = Math.min(2, seeds.length);
+    let firstWeighted = -1;
+    let firstIndex = Infinity;
+    let secondWeighted = -1;
+    let secondIndex = Infinity;
+
+    if (profile.seedsByGenre) {
+      const multiGenre = entryGenres.length > 1;
+      let seenLo = 0;
+      let seenHi = 0;
+      let seenOverflow = null;
+      for (let g = 0; g < entryGenres.length; g++) {
+        const bucket = profile.seedsByGenre.get(entryGenres[g]);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const item = bucket[i];
+          const { seed, index } = item;
+          if (multiGenre) {
+            if (index < 30) {
+              const bit = 1 << index;
+              if (seenLo & bit) continue;
+              seenLo |= bit;
+            } else if (index < 60) {
+              const bit = 1 << (index - 30);
+              if (seenHi & bit) continue;
+              seenHi |= bit;
+            } else {
+              if (!seenOverflow) seenOverflow = new Set();
+              if (seenOverflow.has(index)) continue;
+              seenOverflow.add(index);
+            }
+          }
+          if (seed.key === entry.key) continue;
+          const score = seedEntrySimilarity(model, item, entry, useDense);
+          const weighted = score * item.weight;
+          if (weighted > nearest) nearest = weighted;
+          if (
+            weighted > firstWeighted ||
+            (weighted === firstWeighted && index < firstIndex)
+          ) {
+            secondSeed = firstSeed;
+            secondScore = firstScore;
+            secondWeighted = firstWeighted;
+            secondIndex = firstIndex;
+            firstSeed = seed;
+            firstScore = score;
+            firstWeighted = weighted;
+            firstIndex = index;
+          } else if (
+            weighted > secondWeighted ||
+            (weighted === secondWeighted && index < secondIndex)
+          ) {
+            secondSeed = seed;
+            secondScore = score;
+            secondWeighted = weighted;
+            secondIndex = index;
+          }
+        }
+      }
+    } else {
+      for (let i = 0; i < profile.seeds.length; i++) {
+        const seed = profile.seeds[i];
+        if (seed.key === entry.key) continue;
+        const score = similarity(model, seed, entry);
+        const weighted = score * (0.65 + 0.35 * (seed.strength / profile.maxStrength));
+        if (weighted > nearest) nearest = weighted;
+        if (weighted > firstWeighted || (weighted === firstWeighted && i < firstIndex)) {
+          secondSeed = firstSeed;
+          secondScore = firstScore;
+          secondWeighted = firstWeighted;
+          secondIndex = firstIndex;
+          firstSeed = seed;
+          firstScore = score;
+          firstWeighted = weighted;
+          firstIndex = i;
+        } else if (
+          weighted > secondWeighted ||
+          (weighted === secondWeighted && i < secondIndex)
+        ) {
+          secondSeed = seed;
+          secondScore = score;
+          secondWeighted = weighted;
+          secondIndex = i;
+        }
       }
     }
-    const overall = dot(profile.vector, entry.vector);
     match = profile.seeds.length ? 0.5 * overall + 0.5 * nearest : overall;
   }
 
-  let known = 0;
-  let mass = 0;
-  for (const [genre, weight] of entry.vector) {
-    mass += weight;
-    const level = profile.levels.get(genre) || 0;
-    known += weight * Math.min(1, level / 0.35);
-  }
-  const novelty = profile.empty ? 0 : 1 - known / (mass || 1);
-
   let penalty = 0;
-  for (const item of profile.dislikes)
-    penalty = Math.max(penalty, similarity(model, item, entry) - 0.5);
-  return { match, seeds, novelty, penalty };
+  if (profile.dislikes.length) {
+    if (profile.dislikesByGenre) {
+      let seenDislikesLo = 0;
+      let seenDislikesOverflow = null;
+      for (let g = 0; g < entryGenres.length; g++) {
+        const bucket = profile.dislikesByGenre.get(entryGenres[g]);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const { item, index } = bucket[i];
+          if (entryGenres.length > 1) {
+            if (index < 30) {
+              const bit = 1 << index;
+              if (seenDislikesLo & bit) continue;
+              seenDislikesLo |= bit;
+            } else {
+              if (!seenDislikesOverflow) seenDislikesOverflow = new Set();
+              if (seenDislikesOverflow.has(index)) continue;
+              seenDislikesOverflow.add(index);
+            }
+          }
+          const diff = similarity(model, item, entry) - 0.5;
+          if (diff > penalty) penalty = diff;
+        }
+      }
+    } else {
+      for (let i = 0; i < profile.dislikes.length; i++) {
+        const diff = similarity(model, profile.dislikes[i], entry) - 0.5;
+        if (diff > penalty) penalty = diff;
+      }
+    }
+  }
+  return { match, firstSeed, firstScore, secondSeed, secondScore, novelty, penalty };
 }
 
 /**
@@ -475,7 +841,9 @@ function compare(model, profile, entry, anchor) {
  * @param {string[]} options.genres show only games with one of these
  * @param {object|null} options.similarTo rank by likeness to this game instead
  * @param {(game: object) => boolean} options.allow e.g. the mature content filter
- * @returns {{ key: string, game: object, score: number, reason: object }[]}
+ * @returns {{ key: string, game: object, score: number, novelty: number, reason: object }[]}
+ * Items past `DIVERSIFY_DEPTH` compute `reason` lazily on first read or JSON serialization;
+ * callers spreading a tail item should read or override `reason`.
  */
 export function recommend(model, profile, options = {}) {
   const { adventure = 0.2, mood = null, genres = [], similarTo = null } = options;
@@ -489,76 +857,135 @@ export function recommend(model, profile, options = {}) {
     const entry = findEntry(model, similarTo);
     const own = genresOf(similarTo);
     if (entry?.genres.length) anchor = { ...entry, name: titleOf(similarTo) };
-    else if (own.length)
+    else if (own.length) {
+      const anchorKey = tasteKey(similarTo);
+      const vec = toVector(own, model.idf);
       anchor = {
-        key: tasteKey(similarTo),
+        key: anchorKey,
         name: titleOf(similarTo),
         genres: own,
-        words: tasteKey(similarTo).split(" "),
-        vector: toVector(own, model.idf),
+        words: wordsOf(anchorKey),
+        vector: vec.vector,
+        vecKeys: vec.vecKeys,
+        vecWeights: vec.vecWeights,
         size: sizeInGB(similarTo.size),
         era: eraOf(similarTo.steamAppId),
       };
+    }
   }
 
   const wantsVr =
     wanted.has(VR) || profile.levels.has(VR) || Boolean(anchor?.genres.includes(VR));
 
-  if (!comparisons.has(profile)) comparisons.set(profile, new Map());
-  const known = comparisons.get(profile);
+  let cache = comparisons.get(profile);
+  if (!cache) {
+    cache = { model, byIndex: new Array(model.entries.length), byEntry: null };
+    comparisons.set(profile, cache);
+  }
+  const useIndexCache = cache.model === model;
+  if (!useIndexCache && !cache.byEntry) cache.byEntry = new Map();
+
+  let noiseCache = dailyNoiseCache.get(model);
+  if (!noiseCache || noiseCache.day !== day) {
+    const values = new Float64Array(model.entries.length);
+    for (let i = 0; i < model.entries.length; i++) {
+      values[i] = dailyNoise(model.entries[i].key, day);
+    }
+    noiseCache = { day, values };
+    dailyNoiseCache.set(model, noiseCache);
+  }
+  const noiseValues = noiseCache.values;
+
+  const hasAvoided = profile.avoided.size > 0;
+  const hasWanted = wanted.size > 0;
+  const popularityWeight = mood === "gems" ? 0 : 0.15;
+  const noiseScale = 0.04 + 0.08 * adventure;
+  const oneMinusAdventure = 1 - adventure;
 
   const ranked = [];
-  for (const entry of model.entries) {
+  for (let i = 0; i < model.entries.length; i++) {
+    const entry = model.entries[i];
     if (!entry.genres.length) continue;
     if (profile.owned.has(entry.key) || profile.hidden.has(entry.key)) continue;
     if (anchor?.key === entry.key || !allow(entry.game)) continue;
     // Naming a genre in the filters is a clearer wish than having avoided it before
-    if (entry.genres.some(genre => profile.avoided.has(genre) && !wanted.has(genre)))
+    if (
+      hasAvoided &&
+      entry.genres.some(genre => profile.avoided.has(genre) && !wanted.has(genre))
+    )
       continue;
-    if (wanted.size && !entry.genres.some(genre => wanted.has(genre))) continue;
+    if (hasWanted && !entry.genres.some(genre => wanted.has(genre))) continue;
     if (moodTest && !moodTest(entry, now)) continue;
     // Needs a headset, so only for people who show signs of owning one
     if (!wantsVr && entry.genres.includes(VR)) continue;
 
-    const facts = anchor
-      ? compare(model, profile, entry, anchor)
-      : (known.get(entry) ?? compare(model, profile, entry, null));
-    if (!anchor) known.set(entry, facts);
-    const { match, seeds, novelty, penalty } = facts;
+    let facts;
+    if (anchor) {
+      facts = compare(model, profile, entry, anchor);
+    } else if (useIndexCache) {
+      facts = cache.byIndex[i];
+      if (!facts) {
+        facts = compare(model, profile, entry, null);
+        cache.byIndex[i] = facts;
+      }
+    } else {
+      facts = cache.byEntry.get(entry);
+      if (!facts) {
+        facts = compare(model, profile, entry, null);
+        cache.byEntry.set(entry, facts);
+      }
+    }
+    const { match, novelty, penalty } = facts;
     if (anchor && match < 0.3) continue;
 
     // A wildcard is one step away: something familiar next to something new
     const adjacent =
       0.6 * novelty * Math.min(1, match / 0.25) +
       0.4 * (1 - Math.min(1, Math.abs(match - 0.45) / 0.45));
-    let score = (1 - adventure) * match + adventure * adjacent;
+    let score = oneMinusAdventure * match + adventure * adjacent;
 
     score -= penalty * 0.7;
-    score += (mood === "gems" ? 0 : 0.15) * entry.popularity;
-    score += dailyNoise(entry.key, day) * (0.04 + 0.08 * adventure);
+    score += popularityWeight * entry.popularity;
+    score += noiseValues[i] * noiseScale;
 
-    const reason = explain(entry, { seeds, novelty }, profile, adventure, anchor);
-    ranked.push({
+    ranked.push({ entry, facts, score });
+  }
+  ranked.sort((a, b) => b.score - a.score || a.entry.key.localeCompare(b.entry.key));
+
+  const headCount = Math.min(DIVERSIFY_DEPTH, ranked.length);
+  const headPool = new Array(headCount);
+  for (let i = 0; i < headCount; i++) {
+    const { entry, facts, score } = ranked[i];
+    const reason = explain(entry, facts, profile, adventure, anchor);
+    const source = anchor
+      ? null
+      : reason.type === "wildcard"
+        ? `new:${reason.genres[0]}`
+        : reason.games[0];
+    headPool[i] = {
       key: entry.key,
       game: entry.game,
       score,
-      novelty,
+      novelty: facts.novelty,
       mix: [...entry.genres].sort().join("|"),
-      series: entry.words
-        .filter(word => !FILLER_WORDS.has(word))
-        .slice(0, 2)
-        .join(" "),
-      // What put it here: a favourite game, or the new genre it offers
-      source: anchor
-        ? null
-        : reason.type === "wildcard"
-          ? `new:${reason.genres[0]}`
-          : reason.games[0],
+      series: seriesBucket(entry.words),
+      source,
+      isNewSource: Boolean(source?.startsWith("new:")),
       reason,
-    });
+    };
   }
-  ranked.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
-  return diversify(ranked);
+
+  const head = diversify(headPool);
+  if (ranked.length <= DIVERSIFY_DEPTH) return head;
+
+  const context = { profile, adventure, anchor };
+  const result = new Array(ranked.length);
+  for (let i = 0; i < head.length; i++) result[i] = head[i];
+  for (let i = DIVERSIFY_DEPTH; i < ranked.length; i++) {
+    const { entry, facts, score } = ranked[i];
+    result[i] = new DeferredRecommendation(entry, facts, score, context);
+  }
+  return result;
 }
 
 /**
