@@ -914,11 +914,16 @@ test("delete-game prefers original-fs.promises.rm when available (asar-safe on W
 
   const originalFsRmCalls = [];
   let timerFiredDuringDelete = false;
+  let releaseRm;
+  const rmGate = new Promise(resolve => {
+    releaseRm = resolve;
+  });
   const mockOriginalFs = {
     promises: {
+      access: (...args) => fsp.access(...args),
       rm: async (target, opts) => {
         originalFsRmCalls.push({ target, opts });
-        await new Promise(resolve => setTimeout(resolve, 15));
+        await rmGate;
         return realRm.call(fsp, target, opts);
       },
     },
@@ -946,15 +951,12 @@ test("delete-game prefers original-fs.promises.rm when available (asar-safe on W
     { "original-fs": mockOriginalFs }
   );
 
-  const timer = new Promise(resolve =>
-    setTimeout(() => {
-      timerFiredDuringDelete = true;
-      resolve();
-    }, 5)
-  );
+  setImmediate(() => {
+    timerFiredDuringDelete = true;
+    releaseRm();
+  });
 
   const result = await invoke("delete-game", gameName, null, { deleteSaves: true });
-  await timer;
 
   assert.equal(result, true);
   assert.equal(fseRmSyncCalled, false);
@@ -1000,6 +1002,10 @@ test("delete-game removes game directory asynchronously via fs.promises.rm witho
   let rmSyncCalled = false;
   let asyncRmCalls = 0;
   let timerFiredDuringDelete = false;
+  let releaseRm;
+  const rmGate = new Promise(resolve => {
+    releaseRm = resolve;
+  });
   const realRmSync = fse.rmSync;
   const realRm = fse.promises.rm;
 
@@ -1009,7 +1015,7 @@ test("delete-game removes game directory asynchronously via fs.promises.rm witho
   };
   fse.promises.rm = async function (target, opts) {
     asyncRmCalls++;
-    await new Promise(resolve => setTimeout(resolve, 15));
+    await rmGate;
     return realRm.call(this, target, opts);
   };
   t.after(() => {
@@ -1017,15 +1023,12 @@ test("delete-game removes game directory asynchronously via fs.promises.rm witho
     fse.promises.rm = realRm;
   });
 
-  const timer = new Promise(resolve =>
-    setTimeout(() => {
-      timerFiredDuringDelete = true;
-      resolve();
-    }, 5)
-  );
+  setImmediate(() => {
+    timerFiredDuringDelete = true;
+    releaseRm();
+  });
 
   const result = await invoke("delete-game", gameName, null, { deleteSaves: true });
-  await timer;
 
   assert.equal(result, true);
   assert.equal(rmSyncCalled, false);

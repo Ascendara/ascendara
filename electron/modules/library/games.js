@@ -1682,7 +1682,7 @@ function registerGameHandlers() {
           `${path.basename(gameDirectory)}.ascendara.json`
         );
         try {
-          await fs.promises.access(metadata);
+          await rawFs.promises.access(metadata);
         } catch {
           continue;
         }
