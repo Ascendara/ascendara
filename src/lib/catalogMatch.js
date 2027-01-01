@@ -306,8 +306,6 @@ export function groupCatalogGames(games) {
     return key;
   };
 
-  let nextOrder = 0;
-
   for (const game of games || []) {
     const rawTitle = game?.game || game?.name || "";
     const norm = normalized(rawTitle);
@@ -315,30 +313,25 @@ export function groupCatalogGames(games) {
 
     let group = groups.get(aliases.get(key) || key);
     if (!group) {
-      const keyBuckets = norm ? titleMatchBuckets(key) : [];
-      if (keyBuckets.length > 0) {
-        const checked = new Set();
-        let bestGroup = null;
-        for (const bucket of keyBuckets) {
-          for (const candidateKey of buckets.get(bucket) || []) {
-            if (checked.has(candidateKey)) continue;
-            checked.add(candidateKey);
-            const candidateGroup = groups.get(candidateKey);
-            if (
-              candidateGroup &&
-              (!bestGroup || candidateGroup.order < bestGroup.order) &&
-              titlesMatchNormalized(candidateKey, key)
-            ) {
-              bestGroup = candidateGroup;
-            }
+      // Match development's first-two-words grouping boundary so distinct games
+      // like "NBA 2K17"/"NBA 2K20" or "Bakery Simulator"/"Banker Simulator"
+      // never merge, while partitioning by numberSignature to avoid O(N^2)
+      // scans across large shared-prefix series.
+      const bucket = norm
+        ? `${key.split(" ").slice(0, 2).join(" ")}|${numberSignature(key)}`
+        : null;
+      if (bucket) {
+        for (const candidateKey of buckets.get(bucket) || []) {
+          if (titlesMatchNormalized(candidateKey, key)) {
+            group = groups.get(candidateKey);
+            break;
           }
         }
-        group = bestGroup;
       }
       if (!group) {
-        group = { key, order: nextOrder++, entries: [] };
+        group = { key, entries: [] };
         groups.set(key, group);
-        for (const bucket of keyBuckets) {
+        if (bucket) {
           let list = buckets.get(bucket);
           if (!list) {
             list = [];

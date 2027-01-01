@@ -142,7 +142,7 @@ test("titleMatchBuckets pairs near-identical spellings, space variants, and edge
   assert.equal(titlesMatchNormalized("hades", "hades ultimate edition expanded"), false);
 });
 
-test("groupCatalogGames keeps distinct non-ASCII/untitled titles separate, avoids O(N^2), and merges spaced/unspaced variants", async () => {
+test("groupCatalogGames keeps distinct non-ASCII/untitled titles and different-prefix titles separate while avoiding O(N^2)", async () => {
   const { groupCatalogGames } = await loadModule("src/lib/catalogMatch.js", {
     fresh: true,
   });
@@ -157,7 +157,27 @@ test("groupCatalogGames keeps distinct non-ASCII/untitled titles separate, avoid
   assert.equal(nonAscii.games.length, 3);
   assert.equal(nonAscii.groups.get("__untitled__ 黒")?.length, 2);
 
+  // Distinct games whose first two words differ (e.g. NBA 2K entries, Bakery/Banker
+  // Simulator, Death/Earth Must Die) must stay on separate cards, matching development.
+  const distinctTitles = groupCatalogGames([
+    { game: "NBA 2K17", customSource: "FitGirl", sourceRank: 1 },
+    { game: "NBA 2K20", customSource: "FitGirl", sourceRank: 1 },
+    { game: "NBA 2K22", customSource: "FitGirl", sourceRank: 1 },
+    { game: "NBA 2K23", customSource: "FitGirl", sourceRank: 1 },
+    { game: "NBA 2K27", customSource: "FitGirl", sourceRank: 1 },
+    { game: "WWE 2K23", customSource: "FitGirl", sourceRank: 1 },
+    { game: "WWE 2K24", customSource: "FitGirl", sourceRank: 1 },
+    { game: "Bakery Simulator", customSource: "FitGirl", sourceRank: 1 },
+    { game: "Banker Simulator", customSource: "FitGirl", sourceRank: 1 },
+    { game: "Death Must Die", customSource: "FitGirl", sourceRank: 1 },
+    { game: "Earth Must Die", customSource: "FitGirl", sourceRank: 1 },
+  ]);
+  assert.equal(distinctTitles.games.length, 11);
+  assert.equal(distinctTitles.groups.size, 0);
+
   const input = [
+    { game: "Grand Theft Auto V", customSource: "FitGirl", sourceRank: 1 },
+    { game: "Grand Theft Auto 5", customSource: "SteamRIP", sourceRank: 2 },
     { game: "EldenRing v1.0", customSource: "FitGirl", sourceRank: 1 },
     { game: "Elden Ring v1.1", customSource: "SteamRIP", sourceRank: 2 },
     ...Array.from({ length: 100 }, (_, i) => ({
@@ -168,10 +188,12 @@ test("groupCatalogGames keeps distinct non-ASCII/untitled titles separate, avoid
   ];
 
   const { games, groups } = groupCatalogGames(input);
-  // EldenRing + Elden Ring collapse into 1 group, while 100 numbered Star Wars entries stay distinct
-  assert.equal(games.length, 101);
-  const eldenGroup = groups.get("eldenring") || groups.get("elden ring");
-  assert.equal(eldenGroup?.length, 2);
+  // GTA V + GTA 5 share first two words and collapse into 1 group, while EldenRing /
+  // Elden Ring and the 100 numbered Star Wars entries stay distinct.
+  assert.equal(games.length, 103);
+  assert.equal(groups.get("grand theft auto v")?.length, 2);
+  assert.equal(groups.get("eldenring"), undefined);
+  assert.equal(groups.get("elden ring"), undefined);
 });
 
 test("updateCache does not serialize the full catalog to localStorage and reclaims legacy cache keys once", async () => {
