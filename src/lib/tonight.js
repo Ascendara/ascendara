@@ -3,7 +3,7 @@
 
 import { compareVersions } from "./catalogMatch.js";
 import { sessionStats } from "./playSessions.js";
-import { genresOf, sizeInGB, tasteKey } from "./tasteEngine.js";
+import { buildCatalogModel, genresOf, sizeInGB, tasteKey } from "./tasteEngine.js";
 
 const HOUR = 3600;
 const DAY = 24 * 60 * 60 * 1000;
@@ -148,25 +148,34 @@ export function planTonight({ library, saved, feed, minutes, now = Date.now() })
 // "23473169" is a Steam build and "1.0.6" a version; neither says which is newer
 const isBuild = version => /^\d{6,}$/.test(version);
 
-/** Installed games the catalog has a newer version of, latest update first. */
-export function newerVersions(library, catalog) {
+/**
+ * Installed games the catalog has a newer version of, latest update first.
+ * Looks up installed titles in `buildCatalogModel(catalog).byKey` (grouped
+ * catalog: first entry per `tasteKey`), or reuses an already-built `catalogModel`.
+ */
+export function newerVersions(library, catalog, catalogModel = null) {
   const installed = new Map();
-  for (const game of library) {
+  for (const game of library || []) {
     const version = String(game.version || "").trim();
-    if (!game.isCustom && /\d/.test(version) && version !== "-1")
-      installed.set(tasteKey(game), version);
+    if (!game.isCustom && /\d/.test(version) && version !== "-1") {
+      const key = tasteKey(game);
+      if (key) installed.set(key, version);
+    }
   }
   if (!installed.size) return [];
-  return catalog
-    .filter(game => {
-      const current = installed.get(tasteKey(game));
-      const latest = String(game.version || "").trim();
-      return (
-        current &&
-        latest &&
-        isBuild(current) === isBuild(latest) &&
-        compareVersions(latest, current) > 0
-      );
-    })
-    .sort((a, b) => timeOf(b.latest_update) - timeOf(a.latest_update));
+  const { byKey } = catalogModel || buildCatalogModel(catalog || []);
+  const updates = [];
+  for (const [key, current] of installed) {
+    const entry = byKey.get(key);
+    if (!entry) continue;
+    const latest = String(entry.game.version || "").trim();
+    if (
+      latest &&
+      isBuild(current) === isBuild(latest) &&
+      compareVersions(latest, current) > 0
+    ) {
+      updates.push(entry.game);
+    }
+  }
+  return updates.sort((a, b) => timeOf(b.latest_update) - timeOf(a.latest_update));
 }

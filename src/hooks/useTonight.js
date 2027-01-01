@@ -77,7 +77,7 @@ export default function useTonight(games, installed, showMature, minutes) {
     // Reading the whole catalog can wait until the page above has painted
     const cancel = whenIdle(async () => {
       try {
-        const model = cached?.games === games ? cached.model : buildCatalogModel(games);
+        const model = buildCatalogModel(games);
         const signals = await loadTasteSignals();
         if (!active) return;
         const taste = readTaste();
@@ -115,11 +115,10 @@ export default function useTonight(games, installed, showMature, minutes) {
         feed = feed.filter(item => !featured.has(item.key)).slice(0, FEED_DEPTH);
         cached = {
           games,
-          model,
           feed,
           spotlight,
           library: describeLibrary(installed, model, skip),
-          updates: newerVersions(installed, games),
+          updates: newerVersions(installed, games, model),
         };
         setBase(cached);
       } catch (error) {
