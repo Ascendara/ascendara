@@ -75,6 +75,25 @@ const inFlightOtherPlatform = new Map();
 const appDetailsCache = new Map();
 const MAX_APP_DETAILS_CACHE = 500;
 
+/**
+ * Validate and normalize an optional Steam App ID to a canonical positive
+ * integer string, or null when absent/invalid.
+ * @param {number|string|null|undefined} value
+ * @returns {string|null}
+ */
+export const normalizeSteamAppId = value => {
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!/^\d{1,11}$/.test(trimmed)) return null;
+    const numeric = Number(trimmed);
+    return Number.isSafeInteger(numeric) && numeric > 0 ? String(numeric) : null;
+  }
+  return null;
+};
+
 const cacheKeyFor = name => {
   if (typeof gameApiCache.normalizeGameName === "function") {
     const normalized = gameApiCache.normalizeGameName(name);
@@ -398,10 +417,15 @@ const getGameDetailByIdSteam = async (appId, apiKey, lang = getDetailsLanguage()
  * @param {string} [lang] - Explicit language tag to avoid mid-flight language drift
  * @returns {Promise<Object>} Game details
  */
-const getGameDetailsSteam = async (gameName, config, lang = getDetailsLanguage()) => {
+const getGameDetailsSteam = async (
+  gameName,
+  config = {},
+  lang = getDetailsLanguage()
+) => {
   const key = cacheKeyFor(gameName);
   if (!key) return null;
 
+  const steamAppId = normalizeSteamAppId(config?.steamAppId);
   const dedupeKey = `${lang}::${key}`;
   if (inFlightSteam.has(dedupeKey)) {
     return inFlightSteam.get(dedupeKey);
@@ -409,19 +433,26 @@ const getGameDetailsSteam = async (gameName, config, lang = getDetailsLanguage()
 
   const pending = (async () => {
     try {
-      // Search for the game
-      const { match: searchResult, confirmedMiss } =
-        await searchGameSteamWithStatus(gameName);
-
-      if (!searchResult) {
-        if (confirmedMiss) {
-          writeCachedMiss(gameName, "steam", lang);
-        }
-        return null;
+      let gameDetails = null;
+      if (steamAppId) {
+        gameDetails = await getGameDetailByIdSteam(steamAppId, null, lang);
       }
 
-      // Get detailed game info in the exact language captured for this lookup
-      const gameDetails = await getGameDetailByIdSteam(searchResult.appid, null, lang);
+      if (!gameDetails) {
+        // Search for the game
+        const { match: searchResult, confirmedMiss } =
+          await searchGameSteamWithStatus(gameName);
+
+        if (!searchResult) {
+          if (confirmedMiss) {
+            writeCachedMiss(gameName, "steam", lang);
+          }
+          return null;
+        }
+
+        // Get detailed game info in the exact language captured for this lookup
+        gameDetails = await getGameDetailByIdSteam(searchResult.appid, null, lang);
+      }
 
       if (!gameDetails) {
         return null;
@@ -1008,7 +1039,8 @@ const getGameDetails = async (gameName, config = {}) => {
   if (!key) return null;
 
   const lang = getDetailsLanguage();
-  const useOtherPlatforms = Boolean(config.otherPlatforms);
+  const useOtherPlatforms = Boolean(config?.otherPlatforms);
+  const steamAppId = normalizeSteamAppId(config?.steamAppId);
 
   // Check cache first (handles both cached hits and confirmed negative misses)
   const cachedSteam = readCachedLookup(gameName, "steam", lang);
@@ -1035,6 +1067,7 @@ const getGameDetails = async (gameName, config = {}) => {
       gameName,
       {
         enabled: true,
+        steamAppId,
       },
       lang
     );
@@ -1103,4 +1136,5 @@ export default {
 
   // Helper functions
   formatImageUrl,
+  normalizeSteamAppId,
 };

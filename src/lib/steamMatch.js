@@ -210,11 +210,23 @@ export async function findGameDetails(title, lookup) {
   const matched =
     details?.name && isConfidentMatch(title, details.name, details.type) ? details : null;
   if (matched) return matched;
+  if (details && isSameGame(title, details)) return details;
   if (cleanGameTitle(title) !== String(title).trim()) {
     return matchSteamDetails(title, lookup);
   }
   if (failure) throw failure;
   return lookupEditionless(title, lookup);
+}
+
+// Order HowLongToBeat queries with the cleaned title first so repack/edition/DLC
+// suffixes don't waste an extra HLTB round trip before matching the base game.
+export function hltbSearchNames(title) {
+  if (typeof title !== "string") return [];
+  const trimmed = title.trim();
+  if (!trimmed) return [];
+  return [
+    ...new Set([cleanGameTitle(trimmed), stripEditionWords(trimmed), trimmed]),
+  ].filter(Boolean);
 }
 
 const STEAM_LABELS = {

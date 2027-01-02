@@ -311,10 +311,15 @@ const GameDetailsView = ({
       // The preparer gave up waiting (slow network): finish the same lookups here
       const name = game.game || game.name;
       const usesOverrides = !!(game.gameID && !game.privateSource);
+      const lookupSteam = game.steamAppId
+        ? query =>
+            steamService.getGameDetails(
+              query,
+              query === name ? { steamAppId: game.steamAppId } : undefined
+            )
+        : steamService.getGameDetails;
       const [details, override] = await Promise.all([
-        name
-          ? findGameDetails(name, steamService.getGameDetails).catch(() => undefined)
-          : null,
+        name ? findGameDetails(name, lookupSteam).catch(() => undefined) : null,
         usesOverrides
           ? artworkOverrideService.fetch(game.gameID).catch(() => null)
           : null,

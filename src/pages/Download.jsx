@@ -83,7 +83,7 @@ import { checkInstallSpace, parseSize } from "@/lib/installSpace";
 import { formatBytes } from "@/services/app/systemHealthService";
 import TimemachineDialog from "@/components/TimemachineDialog";
 import steamService from "@/services/games/gameInfoService";
-import { cleanGameTitle, findGameDetails, stripEditionWords } from "@/lib/steamMatch";
+import { findGameDetails, hltbSearchNames } from "@/lib/steamMatch";
 import { STEAM_LOOKUP_FAILED } from "@/components/download/GameOverview";
 import hltbService from "@/services/integrations/hltbService";
 import useDebridHosts from "@/hooks/useDebridHosts";
@@ -316,14 +316,21 @@ function PublicDownloadPage() {
   }, []);
 
   // Fetch Steam API data
-  const fetchSteamData = async gameName => {
+  const fetchSteamData = async (gameName, steamAppId = gameData?.steamAppId) => {
     try {
       // Steam API is always available (hardcoded)
       setSteamLoading(true);
       setSteamError(null);
 
       try {
-        const data = await findGameDetails(gameName, steamService.getGameDetails);
+        const lookupSteam = steamAppId
+          ? name =>
+              steamService.getGameDetails(
+                name,
+                name === gameName ? { steamAppId } : undefined
+              )
+          : steamService.getGameDetails;
+        const data = await findGameDetails(gameName, lookupSteam);
 
         if (data) {
           setSteamData(data);
@@ -361,12 +368,9 @@ function PublicDownloadPage() {
     const name = gameData?.game;
     if (!name) return;
     let cancelled = false;
-    // HowLongToBeat only takes a close name, so a miss tries the cleaned index
-    // name ("Name: Deluxe Edition, v1.0 + 5 DLCs" -> "Name"), then that name
-    // without edition words ("Name Enhanced Edition" -> "Name")
-    const names = [
-      ...new Set([name.trim(), cleanGameTitle(name), stripEditionWords(name)]),
-    ].filter(Boolean);
+    // Try the cleaned title first ("Name: Deluxe Edition, v1.0 + 5 DLCs" -> "Name")
+    // so repack/edition suffixes don't waste an extra HLTB round trip.
+    const names = hltbSearchNames(name);
     (async () => {
       let times = null;
       for (const query of names) {
@@ -397,8 +401,14 @@ function PublicDownloadPage() {
   const [showNoDownloadPath, setShowNoDownloadPath] = useState(false);
   // Set when the opening card already resolved this page's artwork and info
   const [initialPrepared] = useState(() => gamePagePreparer.peek(state?.gameData));
-  // False while the page holds back to gather its artwork, so nothing swaps in view
-  const [pagePrepared, setPagePrepared] = useState(!!initialPrepared || !state?.gameData);
+  // False while the page holds back to gather its artwork, so nothing swaps in view.
+  // If the opening card's prepare() already timed out, render progressively right away.
+  const [pagePrepared, setPagePrepared] = useState(
+    () =>
+      !!initialPrepared ||
+      !state?.gameData ||
+      gamePagePreparer.hasTimedOut(state?.gameData)
+  );
   const [cachedImage, setCachedImage] = useState(initialPrepared?.cachedImage ?? null);
   const [coverGridUrl, setCoverGridUrl] = useState(initialPrepared?.coverGridUrl ?? null);
   // Approved community artwork correction; wins over name-matched artwork
@@ -424,7 +434,7 @@ function PublicDownloadPage() {
   const [steamData, setSteamData] = useState(initialPrepared?.steamData ?? null);
   // Apple Silicon: how this game runs through Highball, and whether to warn first
   const macCompat = useHighballCompat({
-    steamAppId: steamData?.appid,
+    steamAppId: steamData?.appid || gameData?.steamAppId,
     title: gameData?.game,
   });
   const [pendingCompatDownload, setPendingCompatDownload] = useState(null);
@@ -1710,6 +1720,32 @@ function PublicDownloadPage() {
       setPagePrepared(true);
       return;
     }
+    // If the opening card already waited out PREPARE_TIMEOUT_MS, render
+    // progressively immediately instead of blocking for a second timeout cycle.
+    if (gamePagePreparer.hasTimedOut(gameData)) {
+      setPagePrepared(true);
+      const steamAppId = steamService.normalizeSteamAppId(gameData.steamAppId);
+      const speculativePortraitUrl = steamAppId
+        ? steamService.formatImageUrl(
+            `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamAppId}/library_600x900.jpg`,
+            "cover_big"
+          )
+        : null;
+      loadProgressively({ skipCachedOverrideRefresh: true });
+      const inflight = gamePagePreparer.pending(gameData);
+      if (inflight) {
+        inflight.then(prepared => {
+          if (!cancelled && prepared?.coverGridUrl) {
+            setCoverGridUrl(prev =>
+              !prev || prev === speculativePortraitUrl ? prepared.coverGridUrl : prev
+            );
+          }
+        });
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
     // Opened from somewhere that didn't prepare it: hold the page until it's
     // ready, falling back to loading in place if that takes too long
     setPagePrepared(false);
@@ -1718,12 +1754,12 @@ function PublicDownloadPage() {
       if (prepared) {
         applyPrepared(prepared);
       } else {
-        loadProgressively();
+        loadProgressively({ skipCachedOverrideRefresh: true });
       }
       setPagePrepared(true);
     });
 
-    function loadProgressively() {
+    function loadProgressively({ skipCachedOverrideRefresh = false } = {}) {
       const usesOverrides = !!(gameData?.gameID && !gameData.privateSource);
       const cachedOverride = usesOverrides
         ? artworkOverrideService.peek(gameData.gameID)
@@ -1735,36 +1771,54 @@ function PublicDownloadPage() {
       const loadCachedImage = async () => {
         if (gameData?.imgID) {
           const image = await imageCacheService.getImage(gameData.imgID);
-          setCachedImage(image);
+          if (!cancelled) setCachedImage(image);
           return;
         }
         // Fallback: custom-source games (no imgID) -> resolve SteamGrid cover by name
         if (gameData?.game) {
           const peeked = steamGridImageService.peek(gameData.game);
           if (peeked) {
-            setCachedImage(steamGridImageService.pickUrl(peeked, "hero"));
+            if (!cancelled) setCachedImage(steamGridImageService.pickUrl(peeked, "hero"));
             return;
           }
           const assets = await steamGridImageService.getAssets(gameData.game);
-          setCachedImage(steamGridImageService.pickUrl(assets, "hero"));
+          if (!cancelled) setCachedImage(steamGridImageService.pickUrl(assets, "hero"));
         }
       };
-      // Resolve a portrait SteamGridDB cover (600x900) for the detail-page cover
-      // slot. SGDB is the primary art source; Steam header_image is the fallback
-      // and is applied directly at render time if this comes back null.
+      // Resolve a portrait cover (600x900) for the detail-page cover slot.
+      // Approved overrides win; otherwise prefer cached SGDB cover, Steam's
+      // official portrait cover when steamAppId is known, or SGDB getCover().
       const loadCoverGrid = async () => {
         if (!gameData?.game) return;
+        const steamAppId = steamService.normalizeSteamAppId(gameData.steamAppId);
         if (usesOverrides) {
-          // Refreshes the cached answer too, so newly approved fixes show up
-          const override = await artworkOverrideService.fetch(gameData.gameID);
-          if (cancelled) return;
-          setArtworkOverride(override);
-          setArtworkReady(true);
-          if (override?.gridUrl) {
-            setCoverGridUrl(override.gridUrl);
-            return;
+          if (skipCachedOverrideRefresh && cachedOverride !== undefined) {
+            if (cachedOverride?.gridUrl) return;
+          } else {
+            // Refreshes the cached answer too, so newly approved fixes show up
+            const override = await artworkOverrideService.fetch(gameData.gameID);
+            if (cancelled) return;
+            setArtworkOverride(override);
+            setArtworkReady(true);
+            if (override?.gridUrl) {
+              setCoverGridUrl(override.gridUrl);
+              return;
+            }
+            if (cachedOverride?.gridUrl) setCoverGridUrl(null);
           }
-          if (cachedOverride?.gridUrl) setCoverGridUrl(null);
+        }
+        const cachedSgdb = steamGridImageService.peekCover?.(gameData.game);
+        if (cachedSgdb) {
+          if (!cancelled) setCoverGridUrl(cachedSgdb);
+          return;
+        }
+        if (steamAppId) {
+          const portraitUrl = steamService.formatImageUrl(
+            `https://cdn.cloudflare.steamstatic.com/steam/apps/${steamAppId}/library_600x900.jpg`,
+            "cover_big"
+          );
+          if (!cancelled) setCoverGridUrl(portraitUrl);
+          return;
         }
         try {
           const cover = await steamGridImageService.getCover(gameData.game);
@@ -1775,7 +1829,7 @@ function PublicDownloadPage() {
           // Silent: Steam cover fallback renders automatically
         }
       };
-      if (gameData.game) fetchSteamData(gameData.game);
+      if (gameData.game) fetchSteamData(gameData.game, gameData.steamAppId);
       loadCoverGrid();
       loadCachedImage();
     }
@@ -2316,6 +2370,7 @@ function PublicDownloadPage() {
               minReqs={gameData.minReqs}
               gameName={gameData.game}
               steamData={steamData}
+              steamAppId={gameData.steamAppId}
               downloadSize={parseSize(gameData.size)}
               downloadDirectory={settings.downloadDirectory}
             />
@@ -2329,7 +2384,7 @@ function PublicDownloadPage() {
               />
             )}
             <ProtonDbCard
-              steamAppId={steamData?.appid}
+              steamAppId={steamData?.appid || gameData.steamAppId}
               controllerSupport={steamData?.controller_support}
             />
             <AscendPerks

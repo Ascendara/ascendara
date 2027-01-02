@@ -326,7 +326,10 @@ function useInstalledGameDetails({
       setSteamData(null);
       setLoadingMedia(true);
       try {
-        const data = await steamService.getGameDetails(gameName);
+        const data = await steamService.getGameDetails(
+          gameName,
+          game.steamAppId ? { steamAppId: game.steamAppId } : undefined
+        );
         console.log("[InstalledGameDetailsView] Steam data received:", data);
         if (data) {
           console.log(
@@ -362,7 +365,7 @@ function useInstalledGameDetails({
     return () => {
       isMounted = false;
     };
-  }, [gameName, game.matchCleared]);
+  }, [gameName, game.matchCleared, game.steamAppId]);
 
   // Input delay on opening
   useEffect(() => {

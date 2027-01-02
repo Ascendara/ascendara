@@ -101,6 +101,7 @@ export default function SystemRequirements({
   minReqs: indexReqs,
   gameName,
   steamData,
+  steamAppId,
   downloadSize,
   downloadDirectory,
 }) {
@@ -116,16 +117,26 @@ export default function SystemRequirements({
   useEffect(() => {
     if (hasIndexReqs || !gameName) return undefined;
     let cancelled = false;
+    let usedAppId = false;
+    const lookup = steamAppId
+      ? name => {
+          if (!usedAppId) {
+            usedAppId = true;
+            return steamService.getGameDetails(name, { steamAppId });
+          }
+          return steamService.getGameDetails(name);
+        }
+      : steamService.getGameDetails;
     matchRequirements(gameName, {
       known: steamData,
-      lookup: steamService.getGameDetails,
+      lookup,
     }).then(match => {
       if (!cancelled) setFound({ title: gameName, match });
     });
     return () => {
       cancelled = true;
     };
-  }, [hasIndexReqs, gameName, steamData]);
+  }, [hasIndexReqs, gameName, steamData, steamAppId]);
 
   const matched = !hasIndexReqs && found.title === gameName ? found.match : null;
   const minReqs = hasIndexReqs ? indexReqs : matched?.minReqs;
