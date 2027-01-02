@@ -15,8 +15,6 @@ import { displayPlayTime } from "@/lib/playTime";
 import { userAuthenticatedFetch } from "@/utils/authHelper";
 import { API_URL } from "@/config/api";
 
-// The replay is offered through December and the first days of January
-const JANUARY_GRACE_DAYS = 14;
 const TOP_GAMES = 5;
 const COLLAGE_GAMES = 15;
 const COVER_WIDTH = 320;
@@ -46,8 +44,8 @@ const VALUE_TIERS = [
   [0, "starter"],
 ];
 
-export const isReplaySeason = (now = new Date()) =>
-  now.getMonth() === 11 || (now.getMonth() === 0 && now.getDate() <= JANUARY_GRACE_DAYS);
+// The replay is only offered in December, and is gone once the year ends
+export const isReplaySeason = (now = new Date()) => now.getMonth() === 11;
 
 export const replayYear = (now = new Date()) =>
   now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
