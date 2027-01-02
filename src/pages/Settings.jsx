@@ -127,6 +127,20 @@ import { clearLegacySideScrollbarPreference } from "@/lib/sideScrollbarPreferenc
 import { persistThemeSelection } from "@/lib/themePersistence";
 import v12Art from "@/assets/v12.png";
 import { FEATURE_CENTER_EVENTS, openFeatureCenter } from "@/lib/featureCenterEvents";
+import { resolveSettingsJumpCategory } from "@/lib/settingsSearchData";
+
+const SETTINGS_CATEGORY_IDS = [
+  "general",
+  "game-index",
+  "downloads",
+  "debrid",
+  "gaming",
+  "backups",
+  "compatibility",
+  "tools",
+  "plugins",
+  "advanced",
+];
 
 const themes = [
   // Light themes
@@ -552,40 +566,6 @@ function Settings() {
     };
   }, []);
 
-  useEffect(() => {
-    const checkDownloaderStatus = async () => {
-      try {
-        const games = await window.electron.getGames();
-        if (!games || !Array.isArray(games)) {
-          setIsDownloaderRunning(false);
-          return;
-        }
-        const hasDownloadingGames = games.some(game => {
-          const { downloadingData } = game;
-          return (
-            downloadingData &&
-            (downloadingData.downloading ||
-              downloadingData.extracting ||
-              downloadingData.updating ||
-              downloadingData.error)
-          );
-        });
-        setIsDownloaderRunning(hasDownloadingGames);
-      } catch (error) {
-        console.error("Error checking downloading games:", error);
-      }
-    };
-
-    // Check immediately
-    checkDownloaderStatus();
-
-    // Then check every second
-    const interval = setTimeout(() => {
-      checkDownloaderStatus();
-    }, 1000);
-    return () => clearInterval(interval);
-  }, []);
-
   // Auto-save is handled by handleSettingChange, no need for this effect
 
   // Load initial settings - only run once when settings are loaded
@@ -942,8 +922,8 @@ function Settings() {
     ),
   }));
   const visibleCategories = settingsCategories.filter(category => !category.hidden);
-  // One category is shown at a time; the rest stay mounted but hidden so
-  // search can still find any setting by its id
+  // Only the active category is mounted; deep links resolve and switch to the
+  // target category before scrolling so inactive categories stay unmounted.
   const [activeCategory, setActiveCategory] = useState(() => {
     try {
       return sessionStorage.getItem("settings-category") || "general";
@@ -954,6 +934,42 @@ function Settings() {
 
   const activeCategoryRef = useRef(activeCategory);
   activeCategoryRef.current = activeCategory;
+  const visibleCategoriesRef = useRef(visibleCategories);
+  visibleCategoriesRef.current = visibleCategories;
+
+  useEffect(() => {
+    if (activeCategory !== "downloads") return undefined;
+
+    let cancelled = false;
+    const checkDownloaderStatus = async () => {
+      try {
+        const downloads = await window.electron.getDownloads();
+        if (cancelled) return;
+        if (!Array.isArray(downloads)) {
+          setIsDownloaderRunning(false);
+          return;
+        }
+        const hasDownloadingGames = downloads.some(entry => {
+          const { downloadingData } = entry || {};
+          return Boolean(
+            downloadingData &&
+            (downloadingData.downloading ||
+              downloadingData.extracting ||
+              downloadingData.updating ||
+              downloadingData.error)
+          );
+        });
+        setIsDownloaderRunning(hasDownloadingGames);
+      } catch (error) {
+        console.error("Error checking downloading games:", error);
+      }
+    };
+
+    checkDownloaderStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCategory]);
   const settingsRootRef = useRef(null);
   const settingsHeaderRef = useRef(null);
   const [headerScrolled, setHeaderScrolled] = useState(false);
@@ -1034,8 +1050,12 @@ function Settings() {
     if (!targetId || isLoading) return;
     setJumpTarget({
       id: targetId,
-      // Opened instead when the setting isn't available on this platform
-      category: location.state?.category,
+      // Resolved ahead of mount so lazy categories mount before we query the DOM
+      category: resolveSettingsJumpCategory(
+        targetId,
+        location.state?.category,
+        SETTINGS_CATEGORY_IDS
+      ),
       requestedAt: Date.now(),
     });
     navigate(location.pathname, { replace: true, state: {} });
@@ -1117,6 +1137,19 @@ function Settings() {
         if (performance.now() - startedAt < 2000) frame = requestAnimationFrame(step);
         return;
       }
+      // Switch to the target category before querying the DOM because inactive
+      // categories are unmounted. Wait until the category is visible (e.g.
+      // platform-specific categories appear once checkPlatform finishes).
+      if (
+        jumpTarget.category &&
+        jumpTarget.category !== activeCategoryRef.current &&
+        visibleCategoriesRef.current.some(category => category.id === jumpTarget.category)
+      ) {
+        openCategory(jumpTarget.category);
+        frame = requestAnimationFrame(step);
+        return;
+      }
+
       // Look only inside Settings: the page being navigated away from can
       // still be fading out with ids of its own
       let element = root.querySelector(`#${CSS.escape(jumpTarget.id)}`);
@@ -1133,13 +1166,6 @@ function Settings() {
           if (elapsed < 2000) frame = requestAnimationFrame(step);
           return;
         }
-      }
-
-      const category = element.closest("[data-category]")?.dataset.category;
-      if (category && category !== activeCategoryRef.current) {
-        openCategory(category);
-        frame = requestAnimationFrame(step);
-        return;
       }
 
       // Wait for the page's enter transition to settle so the measured
@@ -5125,8 +5151,9 @@ function SupportDevelopersNote({ t }) {
 }
 
 function SettingsCategory({ id, title, description, active, children }) {
+  if (!active) return null;
   return (
-    <section id={id} data-category={id} hidden={!active} className="max-w-4xl">
+    <section id={id} data-category={id} className="max-w-4xl">
       <header className="border-b border-border/60 pb-5">
         <h2 className="mb-0 text-2xl font-bold tracking-tight">{title}</h2>
         {description && (

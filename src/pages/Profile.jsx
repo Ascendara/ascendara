@@ -68,6 +68,11 @@ import EarnedBadges from "@/components/EarnedBadges";
 import ProfileReviews from "@/components/ProfileReviews";
 import ReviewSpecsDialog from "@/components/ReviewSpecsDialog";
 import GameContextMenu from "@/components/GameContextMenu";
+import { gameImageCache } from "@/lib/gameImageCache";
+import {
+  createProfileCoverLoader,
+  getCachedProfileCovers,
+} from "@/lib/profileCoverLoader";
 import gameService from "@/services/games/gameService";
 
 const VUS = ["online", "away", "busy", "invisible"];
@@ -286,6 +291,7 @@ const Profile = () => {
     audio: Music2,
   };
   const [GameImages, SetGameImages] = UseState({});
+  const GamesGridRef = UseRef(null);
   const [DownloadHistory, SetDownloadHistory] = UseState([]);
   const [RemovingDownloadHistoryIndex, SetRemovingDownloadHistoryIndex] = UseState(null);
 
@@ -847,48 +853,6 @@ const Profile = () => {
     }
   };
 
-  UseEffect(() => {
-    const LoadGameImages = async () => {
-      const Images = {};
-
-      // Image data URLs are not cached in localStorage (per-origin quota is
-      // tiny relative to base64 image sizes); IPC reads from disk are fast.
-      for (const Game of Games) {
-        try {
-          const GameId = Game.game || Game.name;
-          const ImageBase64 = await window.electron.getGameImage(GameId);
-          if (ImageBase64) {
-            Images[GameId] = `data:image/jpeg;base64,${ImageBase64}`;
-          }
-        } catch (Error) {
-          console.error(`[Profile] game cover load failed`, Error);
-        }
-      }
-
-      SetGameImages(Images);
-    };
-
-    const HandleCoverUpdate = Event => {
-      const { gameName: GameName, dataUrl: DataUrl } = Event.detail;
-
-      if (!GameName || !DataUrl) return;
-      if (!Games.some(Game => (Game.game || Game.name) === GameName)) return;
-
-      console.log(`[Profile] got cover update for ${GameName}`);
-      SetGameImages(PrevImages => ({ ...PrevImages, [GameName]: DataUrl }));
-    };
-
-    window.addEventListener("game-cover-updated", HandleCoverUpdate);
-
-    if (Games.length > 0) {
-      LoadGameImages();
-    }
-
-    return () => {
-      window.removeEventListener("game-cover-updated", HandleCoverUpdate);
-    };
-  }, [Games]);
-
   const HandleImageUpload = async Event => {
     const File = Event.target.files[0];
     Event.target.value = "";
@@ -1258,6 +1222,94 @@ const Profile = () => {
       );
   }, [Games]);
 
+  UseEffect(() => {
+    const { cached: CachedImages, missing: MissingGameIds } = getCachedProfileCovers(
+      SortedGames,
+      gameImageCache
+    );
+    const RenderedIds = new Set(
+      SortedGames.map(Game => Game.game || Game.name).filter(Boolean)
+    );
+
+    SetGameImages(PrevImages => {
+      const NextImages = {};
+      for (const GameId of RenderedIds) {
+        if (CachedImages[GameId]) {
+          NextImages[GameId] = CachedImages[GameId];
+        } else if (PrevImages[GameId]) {
+          NextImages[GameId] = PrevImages[GameId];
+        }
+      }
+      return NextImages;
+    });
+
+    const Loader = createProfileCoverLoader({
+      fetchImage: async GameId =>
+        (await window.electron.getGameImage(GameId, "grid")) ||
+        (await window.electron.getGameImage(GameId)),
+      cache: gameImageCache,
+      onBatch: Batch => {
+        SetGameImages(PrevImages => ({ ...PrevImages, ...Batch }));
+      },
+    });
+
+    let Observer = null;
+    const GridNode = GamesGridRef.current;
+
+    if (MissingGameIds.length > 0) {
+      if (typeof IntersectionObserver === "function" && GridNode) {
+        const ScrollRoot = GridNode.closest("[data-radix-scroll-area-viewport]") || null;
+        const MissingSet = new Set(MissingGameIds);
+        Observer = new IntersectionObserver(
+          Entries => {
+            const VisibleIds = [];
+            for (const Entry of Entries) {
+              if (!Entry.isIntersecting) continue;
+              const GameId = Entry.target.dataset.profileGameId;
+              if (GameId && MissingSet.has(GameId)) {
+                VisibleIds.push(GameId);
+                MissingSet.delete(GameId);
+              }
+              Observer?.unobserve(Entry.target);
+            }
+            if (VisibleIds.length > 0) {
+              Loader.enqueue(VisibleIds);
+            }
+          },
+          { root: ScrollRoot, rootMargin: "200px 0px" }
+        );
+
+        for (const Tile of GridNode.querySelectorAll("[data-profile-game-id]")) {
+          const GameId = Tile.dataset.profileGameId;
+          if (GameId && MissingSet.has(GameId)) {
+            Observer.observe(Tile);
+          }
+        }
+      } else {
+        Loader.enqueue(MissingGameIds);
+      }
+    }
+
+    const HandleCoverUpdate = Event => {
+      const { gameName: GameName, dataUrl: DataUrl } = Event.detail;
+
+      if (!GameName || !DataUrl) return;
+      if (!RenderedIds.has(GameName)) return;
+
+      gameImageCache.set(GameName, DataUrl);
+      console.log(`[Profile] got cover update for ${GameName}`);
+      SetGameImages(PrevImages => ({ ...PrevImages, [GameName]: DataUrl }));
+    };
+
+    window.addEventListener("game-cover-updated", HandleCoverUpdate);
+
+    return () => {
+      Observer?.disconnect();
+      Loader.cancel();
+      window.removeEventListener("game-cover-updated", HandleCoverUpdate);
+    };
+  }, [SortedGames]);
+
   const HandleGameMenuOpen = (Event, Game) => {
     Event.preventDefault();
     Event.stopPropagation();
@@ -1409,7 +1461,7 @@ const Profile = () => {
   ];
 
   return (
-    <div className="container mx-auto max-w-6xl space-y-6 px-4 pb-8 !pt-10">
+    <div className="container mx-auto max-w-6xl space-y-6 px-4 !pt-10 pb-8">
       <GameContextMenu
         isOpen={GameMenuOpen}
         onClose={() => SetGameMenuOpen(false)}
@@ -1467,13 +1519,17 @@ const Profile = () => {
             />
             {SortedGames.length > 0 ? (
               <ScrollArea className="h-[340px]">
-                <div className="grid grid-cols-1 gap-2 p-4 sm:grid-cols-2 xl:grid-cols-3">
+                <div
+                  ref={GamesGridRef}
+                  className="grid grid-cols-1 gap-2 p-4 sm:grid-cols-2 xl:grid-cols-3"
+                >
                   {SortedGames.map(Game => {
                     const GameId = Game.game || Game.name;
                     return (
                       <button
                         type="button"
                         key={GameId}
+                        data-profile-game-id={GameId}
                         className="flex w-full items-center gap-3 rounded-xl border border-border/50 bg-background/40 p-2.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={Event => HandleGameMenuOpen(Event, Game)}
                         onContextMenu={Event => HandleGameMenuOpen(Event, Game)}

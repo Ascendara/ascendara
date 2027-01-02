@@ -55,7 +55,7 @@ import { DetailBackButton } from "./DetailBackButton";
 import { useMediaSwipe } from "./useMediaSwipe";
 import { ScreenshotGallery } from "./ScreenshotGallery";
 import { getButtonBadgeClass } from "./controller";
-import { formatSessionTime } from "@/hooks/useGameSession";
+import { SessionElapsedTime } from "@/components/SessionElapsedTime";
 
 function InstalledGameDetailsView({
   game,
@@ -461,11 +461,12 @@ function InstalledGameDetailsView({
                             ? t("bigPicture.stopGame")
                             : t("bigPicture.running")}
                       </span>
-                      {gameSession.elapsedMs > 0 && (
-                        <span className="font-mono text-lg font-semibold tabular-nums opacity-80">
-                          {formatSessionTime(gameSession.elapsedMs)}
-                        </span>
-                      )}
+                      <SessionElapsedTime
+                        startedAt={gameSession.startedAt}
+                        active={isRunning}
+                        hideWhenZero
+                        className="font-mono text-lg font-semibold tabular-nums opacity-80"
+                      />
                     </>
                   ) : (
                     <>
@@ -620,9 +621,11 @@ function InstalledGameDetailsView({
               <div className="mb-4 flex items-center gap-3 rounded-xl border border-green-500/30 bg-green-500/10 px-4 py-3 text-green-300">
                 <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-green-400" />
                 <span className="font-semibold">{t("library.runningSession")}</span>
-                <span className="ml-auto font-mono tabular-nums">
-                  {formatSessionTime(gameSession.elapsedMs)}
-                </span>
+                <SessionElapsedTime
+                  startedAt={gameSession.startedAt}
+                  active={isRunning}
+                  className="ml-auto font-mono tabular-nums"
+                />
               </div>
             )}
             <div className="space-y-3">
@@ -1265,9 +1268,11 @@ function InstalledGameDetailsView({
               {t("library.stopGameConfirm", { game: gameName })}
             </AlertDialogTitle>
             <AlertDialogDescription className="text-base">
-              {t("library.stopGameDescription", {
-                time: formatSessionTime(gameSession.elapsedMs),
-              })}
+              <SessionElapsedTime
+                startedAt={gameSession.startedAt}
+                active={showStopGameDialog}
+                render={time => t("library.stopGameDescription", { time })}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="flex gap-4 py-4">
