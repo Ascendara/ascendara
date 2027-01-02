@@ -106,7 +106,8 @@ import GameOverviewTab from "@/components/gamescreen/GameOverviewTab";
 import AchievementsTab from "@/components/gamescreen/AchievementsTab";
 import SoundtrackTab from "@/components/gamescreen/SoundtrackTab";
 import ModsTrainersTab from "@/components/gamescreen/ModsTrainersTab";
-import { useGameSession, formatSessionTime } from "@/hooks/useGameSession";
+import { useGameSession } from "@/hooks/useGameSession";
+import { SessionElapsedTime } from "@/components/SessionElapsedTime";
 import { API_URL } from "@/config/api";
 import { addGamesToSteam, canAddToSteam } from "@/lib/steamShortcuts";
 
@@ -1356,7 +1357,9 @@ const EditGameInfoDialog = ({
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium text-foreground">{entry.title}</p>
+                      <p className="truncate font-medium text-foreground">
+                        {entry.title}
+                      </p>
                       <p className="text-xs text-muted-foreground">
                         {[entry.platform, entry.year].filter(Boolean).join(" · ")}
                       </p>
@@ -1612,24 +1615,40 @@ function InstalledGameScreen() {
   }, [game?.game, game?.name]);
 
   useEffect(() => {
-    if (!isOnLinux || !game) return;
+    if (!isOnLinux || !game) return undefined;
     const gameDir = game.executable
       ? game.executable.substring(0, game.executable.lastIndexOf("/"))
       : null;
-    if (!gameDir) return;
+    if (!gameDir) return undefined;
 
-    window.electron.umuGetGameId(game.game || game.name).then(id => {
-      setUmuId(id || "");
-      setUmuIdInput(id || "");
-    });
+    let cancelled = false;
+    const gameName = game.game || game.name;
 
-    // Auto-detect if none set
-    window.electron.umuAutoDetect(game.game || game.name).then(found => {
-      if (found && !umuId) {
+    (async () => {
+      try {
+        const id = await window.electron.umuGetGameId(gameName);
+        if (cancelled) return;
+        if (id) {
+          setUmuId(id);
+          setUmuIdInput(id);
+          return;
+        }
+        setUmuId("");
+        setUmuIdInput("");
+
+        // Auto-detect only when no UMU ID is saved
+        const found = await window.electron.umuAutoDetect(gameName);
+        if (cancelled || !found) return;
         setUmuId(found);
         setUmuIdInput(found);
+      } catch (error) {
+        console.error("[GameScreen] Failed to load UMU game ID:", error);
       }
-    });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOnLinux, game?.game, game?.name, game?.executable]);
 
   // Nexus Mods state
@@ -1637,7 +1656,10 @@ function InstalledGameScreen() {
   const [nexusGameData, setNexusGameData] = useState(null);
   const nexusMods = useNexusMods(
     nexusGameData,
-    supportsModManaging && isAuthenticated && ascendAccess.hasAccess,
+    activeTab === "extras" &&
+      supportsModManaging &&
+      isAuthenticated &&
+      ascendAccess.hasAccess,
     { gameName: game?.game || game?.name, isCustom: game?.isCustom || false }
   );
 
@@ -1846,6 +1868,7 @@ function InstalledGameScreen() {
   // Hero image state for header background
   const [heroImageData, setHeroImageData] = useState(null);
   const [hasGridImage, setHasGridImage] = useState(true);
+  const [needsSteamCoverFallback, setNeedsSteamCoverFallback] = useState(false);
   // Portrait grid used for the cover when the image on disk is a wide header
   const [tallCover, setTallCover] = useState(null);
 
@@ -2205,7 +2228,10 @@ function InstalledGameScreen() {
           const gridBase64 = await window.electron.getGameImage(gameId, "grid");
           if (gridBase64) {
             const dataUrl = `data:image/jpeg;base64,${gridBase64}`;
+            gameImageCache.set(gameId, dataUrl);
             setImageData(dataUrl);
+            setHasGridImage(true);
+            setNeedsSteamCoverFallback(false);
           }
         } catch (e) {
           console.error("[GameScreen] Error loading new grid image:", e);
@@ -2215,7 +2241,9 @@ function InstalledGameScreen() {
         try {
           const logoBase64 = await window.electron.getGameImage(gameId, "logo");
           if (logoBase64) {
-            setLogoData(`data:image/png;base64,${logoBase64}`);
+            const logoUrl = `data:image/png;base64,${logoBase64}`;
+            logoImageCache.set(gameId, logoUrl);
+            setLogoData(logoUrl);
           }
         } catch (e) {
           console.error("[GameScreen] Error loading logo:", e);
@@ -2325,8 +2353,13 @@ function InstalledGameScreen() {
 
   // Load logo image
   useEffect(() => {
-    if (!game) return;
+    if (!game) return undefined;
     const gameId = game.game || game.name;
+
+    if (logoImageCache.has(gameId)) {
+      setLogoData(logoImageCache.get(gameId));
+      return undefined;
+    }
 
     let isMounted = true;
     const loadLogo = async () => {
@@ -2398,16 +2431,44 @@ function InstalledGameScreen() {
     }
   };
 
-  // Load game image with localStorage cache (similar to Library.jsx)
+  // Load game image from in-memory cache or disk; Steam fallbacks live in a
+  // separate effect so steamData arriving never triggers a second grid IPC.
   useEffect(() => {
     // The screen re-renders without a game while it animates out
-    if (!game) return;
+    if (!game) return undefined;
     let isMounted = true;
     const gameId = game.game || game.name;
 
+    // Listen for game cover update events
+    const handleCoverUpdate = event => {
+      const { gameName, dataUrl } = event.detail;
+      if (gameName === gameId && dataUrl && isMounted) {
+        console.log(`[GameScreen] Received cover update for ${gameName}`);
+        gameImageCache.set(gameId, dataUrl);
+        setImageData(dataUrl);
+        setHasGridImage(true);
+        setNeedsSteamCoverFallback(false);
+      }
+    };
+
+    // Add event listener for cover updates
+    window.addEventListener("game-cover-updated", handleCoverUpdate);
+
+    const cachedImage = gameImageCache.get(gameId);
+    if (cachedImage) {
+      setImageData(cachedImage);
+      setHasGridImage(true);
+      setNeedsSteamCoverFallback(false);
+      return () => {
+        isMounted = false;
+        window.removeEventListener("game-cover-updated", handleCoverUpdate);
+      };
+    }
+
+    setNeedsSteamCoverFallback(false);
+
     // Image data URLs are NOT cached in localStorage (quota issues). The
     // backend stores cover/grid images on disk and IPC reads are fast.
-
     const loadGameImage = async () => {
       // 1. Try fetching Grid image from backend first (Priority)
       try {
@@ -2418,14 +2479,48 @@ function InstalledGameScreen() {
           gameImageCache.set(gameId, dataUrl);
           setImageData(dataUrl);
           setHasGridImage(true);
+          setNeedsSteamCoverFallback(false);
           return;
         }
       } catch (e) {}
       if (!isMounted) return;
 
-      // Grid image failed, mark as not available
+      // Grid image failed, mark as not available so Steam/hero fallbacks can run
       setHasGridImage(false);
+      setNeedsSteamCoverFallback(true);
 
+      // 4. Otherwise, fetch from Electron (cover image on disk) while waiting
+      // for any Steam cover fallback
+      try {
+        const imageBase64 = await window.electron.getGameImage(gameId);
+        if (imageBase64 && isMounted) {
+          const dataUrl = `data:image/jpeg;base64,${imageBase64}`;
+          setImageData(prev => prev || dataUrl);
+          setHasGridImage(true);
+        }
+      } catch (error) {
+        console.error("Error loading game image:", error);
+      }
+    };
+
+    // Initial load
+    loadGameImage();
+
+    return () => {
+      isMounted = false;
+      // Clean up event listener
+      window.removeEventListener("game-cover-updated", handleCoverUpdate);
+    };
+  }, [game?.game, game?.name]);
+
+  // Steam cover fallbacks when no cached or disk grid image exists
+  useEffect(() => {
+    if (!game || !needsSteamCoverFallback) return undefined;
+    const gameId = game.game || game.name;
+    if (gameImageCache.get(gameId)) return undefined;
+
+    let isMounted = true;
+    const loadSteamCoverFallback = async () => {
       // 2. Linked to a Steam App ID: save its cover so the library card
       // shows it too, not just this page
       if (game.steamAppId && steamData?.appid) {
@@ -2439,6 +2534,7 @@ function InstalledGameScreen() {
             gameImageCache.set(gameId, dataUrl);
             setImageData(dataUrl);
             setHasGridImage(true);
+            setNeedsSteamCoverFallback(false);
             window.dispatchEvent(
               new CustomEvent("game-cover-updated", {
                 detail: { gameName: gameId, dataUrl },
@@ -2458,44 +2554,23 @@ function InstalledGameScreen() {
         if (coverUrl && isMounted) {
           setImageData(coverUrl);
           setHasGridImage(true);
-          return;
+          setNeedsSteamCoverFallback(false);
         }
-      }
-
-      // 4. Otherwise, fetch from Electron (cover image on disk)
-      try {
-        const imageBase64 = await window.electron.getGameImage(gameId);
-        if (imageBase64 && isMounted) {
-          const dataUrl = `data:image/jpeg;base64,${imageBase64}`;
-          setImageData(dataUrl);
-          setHasGridImage(true);
-        }
-      } catch (error) {
-        console.error("Error loading game image:", error);
       }
     };
 
-    // Listen for game cover update events
-    const handleCoverUpdate = event => {
-      const { gameName, dataUrl } = event.detail;
-      if (gameName === gameId && dataUrl && isMounted) {
-        console.log(`[GameScreen] Received cover update for ${gameName}`);
-        setImageData(dataUrl);
-      }
-    };
-
-    // Add event listener for cover updates
-    window.addEventListener("game-cover-updated", handleCoverUpdate);
-
-    // Initial load
-    loadGameImage();
-
+    loadSteamCoverFallback();
     return () => {
       isMounted = false;
-      // Clean up event listener
-      window.removeEventListener("game-cover-updated", handleCoverUpdate);
     };
-  }, [game?.game, game?.name, game?.steamAppId, steamData?.cover?.url]);
+  }, [
+    game?.game,
+    game?.name,
+    game?.steamAppId,
+    needsSteamCoverFallback,
+    steamData?.appid,
+    steamData?.cover?.url,
+  ]);
 
   // Older installs only have a wide header, which the portrait cover crops to its
   // middle. Fetch the tall grid for the cover instead.
@@ -3223,7 +3298,7 @@ function InstalledGameScreen() {
             executableExists={executableExists}
             isLaunching={isLaunching}
             isRunning={isRunning}
-            sessionElapsedMs={gameSession.elapsedMs}
+            sessionStartedAt={gameSession.startedAt}
             canStopGame={gameSession.canStop}
             isStoppingGame={gameSession.isStopping}
             onStopGame={() => setShowStopGameDialog(true)}
@@ -3773,9 +3848,11 @@ function InstalledGameScreen() {
               {t("library.stopGameConfirm", { game: game.game || game.name })}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {t("library.stopGameDescription", {
-                time: formatSessionTime(gameSession.elapsedMs),
-              })}
+              <SessionElapsedTime
+                startedAt={gameSession.startedAt}
+                active={showStopGameDialog}
+                render={time => t("library.stopGameDescription", { time })}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="flex gap-2">

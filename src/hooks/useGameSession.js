@@ -13,13 +13,30 @@ export const formatSessionTime = ms => {
 };
 
 /**
- * Live play session for a library game: whether it is running, how long the
- * current session has lasted, and a way to end it from inside Ascendara.
+ * Isolated 1 Hz elapsed-ms ticker for a running session. Use in a small leaf
+ * component so parent screens do not re-render every second.
+ */
+export function useSessionElapsedMs(startedAt, active = true) {
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    if (!active || startedAt == null) return undefined;
+    setNow(Date.now());
+    const interval = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [active, startedAt]);
+
+  if (!active || startedAt == null) return 0;
+  return Math.max(0, now - startedAt);
+}
+
+/**
+ * Live play session for a library game: whether it is running, when the
+ * current session started, and a way to end it from inside Ascendara.
  */
 export function useGameSession(gameName) {
   const isRunning = useGameRunning(gameName);
   const [session, setSession] = useState(null);
-  const [now, setNow] = useState(Date.now);
   const [isStopping, setIsStopping] = useState(false);
 
   useEffect(() => {
@@ -42,16 +59,10 @@ export function useGameSession(gameName) {
     };
   }, [gameName, isRunning]);
 
-  useEffect(() => {
-    if (!isRunning) return undefined;
-    setNow(Date.now());
-    const interval = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(interval);
-  }, [isRunning]);
-
   // Library launches always have a helper process to end; store games
   // (launched through their own client) don't, so they can't be stopped here.
   const canStop = Boolean(isRunning && session?.sessionId);
+  const startedAt = isRunning && session?.startedAt != null ? session.startedAt : null;
 
   const stop = useCallback(async () => {
     if (!canStop || isStopping) return null;
@@ -70,6 +81,6 @@ export function useGameSession(gameName) {
     canStop,
     isStopping,
     stop,
-    elapsedMs: isRunning && session ? now - session.startedAt : 0,
+    startedAt,
   };
 }

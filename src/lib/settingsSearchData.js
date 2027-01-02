@@ -1065,5 +1065,25 @@ export const settingsSectionCategories = {
   "Saves & Backups": "backups",
   Compatibility: "compatibility",
   Tools: "tools",
+  Plugins: "plugins",
   Advanced: "advanced",
 };
+
+const settingCategoryByScrollTo = new Map();
+for (const entry of settingsSearchData) {
+  if (entry.scrollTo && !settingCategoryByScrollTo.has(entry.scrollTo)) {
+    const category = settingsSectionCategories[entry.section];
+    if (category) settingCategoryByScrollTo.set(entry.scrollTo, category);
+  }
+}
+
+export function resolveSettingsJumpCategory(
+  targetId,
+  explicitCategory,
+  categoryIds = null
+) {
+  if (explicitCategory) return explicitCategory;
+  if (!targetId) return null;
+  if (Array.isArray(categoryIds) && categoryIds.includes(targetId)) return targetId;
+  return settingCategoryByScrollTo.get(targetId) || null;
+}

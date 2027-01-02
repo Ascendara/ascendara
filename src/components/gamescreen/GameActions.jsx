@@ -17,7 +17,7 @@ import {
 import { useLanguage } from "@/context/LanguageContext";
 import { hasGameFolder } from "@/lib/libraryCollection";
 import { cn } from "@/lib/utils";
-import { formatSessionTime } from "@/hooks/useGameSession";
+import { SessionElapsedTime } from "@/components/SessionElapsedTime";
 import { getGameActions, subscribeGameActions } from "@/lib/plugins";
 import {
   AlertTriangle,
@@ -60,7 +60,7 @@ export default function GameActions({
   executableExists,
   isLaunching,
   isRunning,
-  sessionElapsedMs = 0,
+  sessionStartedAt = null,
   canStopGame = false,
   isStoppingGame = false,
   onStopGame,
@@ -140,11 +140,12 @@ export default function GameActions({
                 : canStopGame
                   ? t("library.stopGame")
                   : t("library.running")}
-              {sessionElapsedMs > 0 && (
-                <span className="font-mono text-sm tabular-nums opacity-80">
-                  {formatSessionTime(sessionElapsedMs)}
-                </span>
-              )}
+              <SessionElapsedTime
+                startedAt={sessionStartedAt}
+                active={isRunning}
+                hideWhenZero
+                className="font-mono text-sm tabular-nums opacity-80"
+              />
             </>
           ) : (
             <>
@@ -261,9 +262,11 @@ export default function GameActions({
                 <div className="flex items-center gap-2 px-2 py-1.5 text-sm">
                   <span className="h-2 w-2 animate-pulse rounded-full bg-green-500" />
                   <span className="font-medium">{t("library.runningSession")}</span>
-                  <span className="ml-auto font-mono tabular-nums text-muted-foreground">
-                    {formatSessionTime(sessionElapsedMs)}
-                  </span>
+                  <SessionElapsedTime
+                    startedAt={sessionStartedAt}
+                    active={isRunning}
+                    className="ml-auto font-mono tabular-nums text-muted-foreground"
+                  />
                 </div>
                 {canStopGame && (
                   <DropdownMenuItem
