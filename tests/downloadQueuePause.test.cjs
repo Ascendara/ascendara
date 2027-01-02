@@ -23,3 +23,14 @@ test("a download that was already paused does not block the queue", async () => 
   const paused = game("A", { downloading: false, stopped: true });
   assert.equal(freedByPause([paused, active("B")], [paused]), false);
 });
+
+test("only a download in its last phases counts as finished when it disappears", async () => {
+  const { isInstallPhase } = await load();
+  assert.equal(isInstallPhase({ updating: true, extracting: true }), true);
+  assert.equal(isInstallPhase({ verifying: true }), true);
+  assert.equal(isInstallPhase({ pendingManualInstall: true }), true);
+  assert.equal(isInstallPhase({ updating: true, downloading: true }), false);
+  assert.equal(isInstallPhase({ extracting: true, stopped: true }), false);
+  assert.equal(isInstallPhase({ error: true }), false);
+  assert.equal(isInstallPhase(undefined), false);
+});

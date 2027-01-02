@@ -88,7 +88,11 @@ import SpeedGraph, { formatSpeed, markDownloadStart } from "@/components/SpeedGr
 import DownloadReportDialog, {
   shouldPromptDownloadReports,
 } from "@/components/download/DownloadReportDialog";
-import { freedByPause, isDownloadHalted } from "@/services/downloads/downloadState";
+import {
+  freedByPause,
+  isDownloadHalted,
+  isInstallPhase,
+} from "@/services/downloads/downloadState";
 import { useDownloadStall } from "@/hooks/useDownloadStall";
 import CloudTorrentList, { useCloudTorrents } from "@/components/debrid/CloudTorrentList";
 import { blockGamePageNavigation } from "@/lib/gamePageAccess";
@@ -583,7 +587,7 @@ const Downloads = () => {
               }
             } else if (command === "stop" || command === "cancel" || command === "kill") {
               // Stop/cancel/kill all mean delete the download
-              const result = await window.electron.stopDownload(downloadId, true, true);
+              const result = await cancelDownload(downloadId, true);
               console.log("[Downloads] Stop result:", result);
               if (result) {
                 commandSuccess = true;
@@ -676,6 +680,17 @@ const Downloads = () => {
   const downloadingGamesRef = React.useRef(downloadingGames);
   const completedGamesRef = React.useRef(new Set());
   const fadingGamesRef = React.useRef(new Set());
+  // Cancelled downloads also vanish from the list, but never count as completed
+  const cancelledGamesRef = React.useRef(new Set());
+  const cancelDownload = useCallback(async (gameName, deleteFiles) => {
+    cancelledGamesRef.current.add(gameName);
+    try {
+      return await window.electron.stopDownload(gameName, deleteFiles, true);
+    } finally {
+      // Long enough for a poll already under way to notice it's gone
+      setTimeout(() => cancelledGamesRef.current.delete(gameName), 5000);
+    }
+  }, []);
   const resumingDownloadsRef = React.useRef(new Set());
   const prevBusyCountRef = React.useRef(0);
   const settingsRef = React.useRef(settings);
@@ -764,25 +779,26 @@ const Downloads = () => {
           localStorage.setItem("hasDownloadedBefore", "true");
         }
 
-        // Detect games that were verifying and are now gone (completed)
+        // Detect games that were being installed and are now gone (completed)
         // Use game.game (name) as the unique identifier since games don't have an id property
         const currentNames = new Set(downloading.map(g => g.game));
         const prevGames = downloadingGamesRef.current;
 
-        // Find games that were verifying in the previous poll
+        // Verifying can take less than a poll, so the last phase seen may still
+        // be unpacking
         const newlyCompleted = [];
         prevGames.forEach(game => {
           const gameName = game.game;
-          const wasVerifying = game.downloadingData?.verifying;
-          const wasPendingManualInstall = game.downloadingData?.pendingManualInstall;
+          const wasInstalling = isInstallPhase(game.downloadingData);
           const isGone = !currentNames.has(gameName);
           const isAlreadyTracked =
             completedGamesRef.current.has(gameName) ||
             fadingGamesRef.current.has(gameName);
 
           if (
-            (wasVerifying || wasPendingManualInstall) &&
+            wasInstalling &&
             isGone &&
+            !cancelledGamesRef.current.has(gameName) &&
             games.some(g => g.game === gameName) &&
             !isAlreadyTracked
           ) {
@@ -886,6 +902,7 @@ const Downloads = () => {
               isCompleted: isCompleted,
               downloadingData: {
                 ...pg.downloadingData,
+                extracting: false,
                 verifying: false,
                 pendingManualInstall: false,
               },
@@ -1153,7 +1170,7 @@ const Downloads = () => {
       setStoppingDownloads(prev => new Set([...prev, game.game]));
       setQueuedDownloads(removeQueuedResume(game.game));
       try {
-        const result = await window.electron.stopDownload(game.game, deleteFiles, true);
+        const result = await cancelDownload(game.game, deleteFiles);
         console.log("Kill download result:", result);
         if (!result) {
           throw new Error("Failed to kill download");
@@ -1188,7 +1205,7 @@ const Downloads = () => {
         });
       }
     },
-    [t]
+    [t, cancelDownload]
   );
 
   const executeResumeDownload = useCallback(
@@ -1345,8 +1362,8 @@ const Downloads = () => {
   const isBusy = ({ downloadingData: data }) =>
     Boolean(
       data &&
-        (data.downloading || data.extracting || data.updating || data.verifying) &&
-        !isDownloadHalted(data)
+      (data.downloading || data.extracting || data.updating || data.verifying) &&
+      !isDownloadHalted(data)
     );
   const canQueueResume = game =>
     Boolean(game.downloadingData?.stopped) &&
@@ -2143,9 +2160,10 @@ const DownloadCardContent = ({
   // The downloaded archive was quarantined or deleted: only a fresh download helps.
   const isSourceMissing = Boolean(downloadingData?.sourceMissing);
   // The online-fix preflight message is already user-facing and names the folder.
-  const isOnlineFixBlock = /Security software (blocked|removed|locked) an online-fix test file/.test(
-    downloadingData?.message || ""
-  );
+  const isOnlineFixBlock =
+    /Security software (blocked|removed|locked) an online-fix test file/.test(
+      downloadingData?.message || ""
+    );
   const isSecurityBlock =
     isOnlineFixBlock ||
     /\[WinError 22[56]\]|Windows error 22[56]|os error 22[56]\b|Security software blocked/.test(
@@ -3040,9 +3058,7 @@ const DownloadCardContent = ({
                   size="sm"
                   variant={offerProtection ? "outline" : "default"}
                   onClick={
-                    canRetryExtraction(game)
-                      ? handleRetryExtraction
-                      : () => onRetry(game)
+                    canRetryExtraction(game) ? handleRetryExtraction : () => onRetry(game)
                   }
                   disabled={isSubmittingRecovery}
                   className="gap-2 text-secondary"
@@ -3070,8 +3086,8 @@ const DownloadCardContent = ({
                       <AlertTriangle className="h-4 w-4" />
                     )}
                     {wasReported
-                        ? t("downloads.alreadyReported")
-                        : t("common.reportToAscendara")}
+                      ? t("downloads.alreadyReported")
+                      : t("common.reportToAscendara")}
                   </Button>
                 )}
               </>

@@ -24,3 +24,10 @@ export function freedByPause(previousGames, currentGames) {
       current.get(game.game)?.stopped
   );
 }
+
+// True in the last phases before a game is ready. A download that leaves the
+// list from here, without being cancelled, has finished.
+export function isInstallPhase(data) {
+  if (data?.pendingManualInstall) return true;
+  return Boolean(data?.extracting || data?.verifying) && !isDownloadHalted(data);
+}
