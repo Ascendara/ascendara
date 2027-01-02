@@ -1,9 +1,9 @@
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { ChevronRight, Folder, FolderOpen, Import, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useState, useEffect } from "react";
+import { memo, useState, useEffect } from "react";
 import { getFolderByName, deleteFolder, loadFolders } from "@/lib/folderManager";
-import { loadGameCover } from "@/lib/gameImageCache";
+import { loadGameCover, subscribeGameCoverUpdated } from "@/lib/gameImageCache";
 import { useLanguage } from "@/context/LanguageContext";
 import { useNavigate } from "react-router-dom";
 import {
@@ -41,7 +41,6 @@ const FolderCard = ({
 }) => {
   const { t } = useLanguage();
   const navigate = useNavigate();
-  const [isHovered, setIsHovered] = useState(false);
   const folder = suppliedFolder || getFolderByName(name);
   // The library passes in the games to show, including ones that aren't installed
   const folderGames = (folder?.items || []).filter(game => !game._missing);
@@ -68,14 +67,11 @@ const FolderCard = ({
       );
       if (active) setGameThumbnails(results);
     };
-    const onCoverUpdate = ({ detail }) => {
-      if (ids.includes(detail?.gameName)) refresh();
-    };
     refresh();
-    window.addEventListener("game-cover-updated", onCoverUpdate);
+    const unsubscribes = ids.map(id => subscribeGameCoverUpdated(id, refresh));
     return () => {
       active = false;
-      window.removeEventListener("game-cover-updated", onCoverUpdate);
+      unsubscribes.forEach(unsub => unsub());
     };
   }, [previewKey, refreshKey]);
 
@@ -91,7 +87,7 @@ const FolderCard = ({
   const handleFolderClick = e => {
     e.stopPropagation();
     if (onClick) {
-      onClick();
+      onClick(folder || { game: name });
     } else {
       navigate(`/folderview/${encodeURIComponent(name)}`);
     }
@@ -186,8 +182,6 @@ const FolderCard = ({
             className
           )}
           onClick={handleFolderClick}
-          onMouseEnter={() => setIsHovered(true)}
-          onMouseLeave={() => setIsHovered(false)}
         >
           <CardContent className="p-0">
             <div className="relative aspect-[2/3] overflow-hidden bg-muted/20">
@@ -219,10 +213,7 @@ const FolderCard = ({
               {/* Delete button — top-right on hover */}
               <button
                 type="button"
-                className={cn(
-                  "hover:bg-destructive/80 absolute right-2 top-2 z-20 rounded-full bg-black/50 p-1.5 text-white transition-opacity",
-                  isHovered ? "opacity-100" : "pointer-events-none opacity-0"
-                )}
+                className="hover:bg-destructive/80 pointer-events-none absolute right-2 top-2 z-20 rounded-full bg-black/50 p-1.5 text-white opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100"
                 title={t("library.removeFolder")}
                 onClick={e => {
                   e.stopPropagation();
@@ -234,11 +225,8 @@ const FolderCard = ({
 
               {/* Game count badge — top-left */}
               <span className="absolute left-2 top-2 z-20 flex items-center gap-1 rounded bg-black/50 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                {isHovered ? (
-                  <FolderOpen className="h-3 w-3" />
-                ) : (
-                  <Folder className="h-3 w-3" />
-                )}
+                <Folder className="h-3 w-3 group-hover:hidden" />
+                <FolderOpen className="hidden h-3 w-3 group-hover:block" />
                 {folderGames.length}
               </span>
 
@@ -313,4 +301,4 @@ const FolderCard = ({
   );
 };
 
-export default FolderCard;
+export default memo(FolderCard);

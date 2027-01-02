@@ -184,6 +184,9 @@ import {
   heroImageCache,
   logoImageCache,
   loadGameCover,
+  scheduleImageTask,
+  subscribeGameAssetsUpdated,
+  subscribeGameCoverUpdated,
 } from "@/lib/gameImageCache";
 import {
   loadFolders,
@@ -191,8 +194,6 @@ import {
   createFolder,
   addGameToFolder,
   filterGamesNotInFolders,
-  getFolderMembers,
-  getGamesInFolders,
   renameGameInFolders,
 } from "@/lib/folderManager";
 import { API_URL } from "@/config/api";
@@ -232,6 +233,8 @@ const Library = () => {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedGames, setSelectedGames] = useState([]);
   const [isBulkRemoving, setIsBulkRemoving] = useState(false);
+  const isBulkRemovingRef = useRef(isBulkRemoving);
+  isBulkRemovingRef.current = isBulkRemoving;
   useEffect(() => {
     if (!selectionMode || isBulkRemoving) return;
     const cancelSelection = event => {
@@ -243,9 +246,9 @@ const Library = () => {
     window.addEventListener("keydown", cancelSelection);
     return () => window.removeEventListener("keydown", cancelSelection);
   }, [selectionMode, isBulkRemoving]);
-  const handleSelectGame = game => {
+  const handleSelectGame = useCallback(game => {
     if (
-      isBulkRemoving ||
+      isBulkRemovingRef.current ||
       game._isDownloading ||
       game._isQueued ||
       (!game.isCustom && !game._isStoreOwned)
@@ -255,7 +258,7 @@ const Library = () => {
     setSelectedGames(prev =>
       prev.includes(key) ? prev.filter(g => g !== key) : [...prev, key]
     );
-  };
+  }, []);
 
   // Store-owned entries are hidden; local custom entries are removed from disk.
   const handleBulkRemove = async () => {
@@ -434,12 +437,9 @@ const Library = () => {
   const [totalGamesSize, setTotalGamesSize] = useState(0);
   const [isCalculatingSize, setIsCalculatingSize] = useState(false);
   const [showStorageDetails, setShowStorageDetails] = useState(false);
-  const [folders, setFolders] = useState(() => {
-    const savedFolders = localStorage.getItem("library-folders");
-    return savedFolders ? JSON.parse(savedFolders) : [];
-  });
+  const [folders, setFolders] = useState(() => loadFolders());
   // Cloud-only games state
-  const [cloudOnlyGames, setCloudOnlyGames] = useState([]);
+  const [cloudLibraryGames, setCloudLibraryGames] = useState([]);
   const [loadingCloudGames, setLoadingCloudGames] = useState(false);
   const [restoringGame, setRestoringGame] = useState(null);
   const [deletingCloudGame, setDeletingCloudGame] = useState(null);
@@ -490,6 +490,7 @@ const Library = () => {
   }); // "all" | "installed" | "favoritesGallery" | "cloud" | "wishlist" | "playLater" | "history"
 
   const isInstalledTab = activeTab === "installed";
+  const isCloudTab = activeTab === "cloud";
   // The pages that show the whole library grid
   const isGamesTab = activeTab === "all" || isInstalledTab;
 
@@ -679,169 +680,352 @@ const Library = () => {
     lastLaunchedGameRef.current = lastLaunchedGame;
   }, [lastLaunchedGame]);
 
+  const toggleFavorite = useCallback(gameName => {
+    setFavorites(prev => {
+      const newFavorites = prev.includes(gameName)
+        ? prev.filter(name => name !== gameName)
+        : [...prev, gameName];
+      localStorage.setItem("game-favorites", JSON.stringify(newFavorites));
+      window.dispatchEvent(new CustomEvent("favorites-updated"));
+      return newFavorites;
+    });
+  }, []);
+
+  const storeLibraryRef = useRef(storeLibrary);
+  storeLibraryRef.current = storeLibrary;
+  const favoritesRef = useRef(favorites);
+  favoritesRef.current = favorites;
+
+  const nonFolderGames = useMemo(() => games.filter(g => !g.isFolder), [games]);
+
+  const gamesInFolders = useMemo(
+    () => folders.flatMap(folder => folder.items || []).filter(game => !game._missing),
+    [folders]
+  );
+
+  const folderMemberNameSet = useMemo(
+    () =>
+      new Set(
+        folders
+          .flatMap(folder => folder.items || [])
+          .map(game => normalizeGameName(getGameDisplayName(game)))
+      ),
+    [folders]
+  );
+
+  const favoritesSet = useMemo(() => new Set(favorites), [favorites]);
+  const selectedGamesSet = useMemo(() => new Set(selectedGames), [selectedGames]);
+
   // Merge queued stubs into the display list (skip if already showing locally).
   // Compare normalized names so "Game", " game ", and sanitized folder names do not duplicate.
-  const existingGameNames = new Set(
-    games.filter(g => !g.isFolder).map(g => normalizeGameName(g.game || g.name))
-  );
-  const queuedStubs = queuedGames
-    .filter(q => !existingGameNames.has(normalizeGameName(q.gameName)))
-    .map(q => ({
-      game: q.gameName,
-      name: q.gameName,
-      imgID: q.imgID || null,
-      gameID: q.gameID || null,
-      _isQueued: true,
-      _queueId: q.id,
-    }));
-  const ownedStoreGames = storeLibraryEntries(
-    storeLibrary.accounts,
-    storeLibrary.preferences,
+  const queuedStubs = useMemo(() => {
+    const existingGameNames = new Set(
+      nonFolderGames.map(g => normalizeGameName(g.game || g.name))
+    );
+    return queuedGames
+      .filter(q => !existingGameNames.has(normalizeGameName(q.gameName)))
+      .map(q => ({
+        game: q.gameName,
+        name: q.gameName,
+        imgID: q.imgID || null,
+        gameID: q.gameID || null,
+        _isQueued: true,
+        _queueId: q.id,
+      }));
+  }, [nonFolderGames, queuedGames]);
+
+  const ownedStoreGames = useMemo(
+    () =>
+      storeLibraryEntries(storeLibrary.accounts, storeLibrary.preferences, [
+        ...libraryRecords,
+        ...nonFolderGames,
+        ...gamesInFolders,
+        ...queuedStubs,
+      ]),
     [
-      ...libraryRecords,
-      ...games.filter(game => !game.isFolder),
-      ...getGamesInFolders(),
-      ...queuedStubs,
+      storeLibrary.accounts,
+      storeLibrary.preferences,
+      libraryRecords,
+      nonFolderGames,
+      gamesInFolders,
+      queuedStubs,
     ]
   );
-  const renameStoreGame = (game, name) => {
-    const key = storeGameKey(game.store, game.id);
-    const saved = storeLibrary.updatePreferences({
-      ...storeLibrary.preferences,
-      names: { ...storeLibrary.preferences.names, [key]: name },
-    });
-    // Folders are keyed by title too
-    if (saved) renameGameInFolders(game.game, name);
-    // Favorites are keyed by title, so carry the favorite over to the new name
-    if (saved && favorites.includes(game.game)) {
-      toggleFavorite(game.game);
-      toggleFavorite(name);
-    }
-    return saved;
-  };
-  const hideStoreGame = game => {
-    const hiddenGames = [
-      ...new Set([
-        ...(storeLibrary.preferences.hiddenGames || []),
-        storeGameKey(game.store, game.id),
-      ]),
-    ];
-    if (!storeLibrary.updatePreferences({ ...storeLibrary.preferences, hiddenGames })) {
-      toast.error(
-        t(
-          "storeAccounts.display.saveError",
-          "Could not save this preference. Please try again."
-        )
-      );
-    }
-  };
-  const collectionGames = collectionEntries({
-    playLater: playLaterGames,
-    history: deletedGames,
-    display: collectionDisplay,
-    taken: [
-      ...libraryRecords,
-      ...games.filter(game => !game.isFolder),
-      ...getGamesInFolders(),
-      ...queuedStubs,
-      ...ownedStoreGames,
-    ],
-  });
-  const folderItems = folder =>
-    resolveFolderItems(folder.items, [...ownedStoreGames, ...collectionGames]).filter(
-      game => !isInstalledTab || isInstalledGame(game)
-    );
-  // A folder opened from the Installed page shows only its installed games
-  const openFolder = folder =>
-    navigate(
-      `/folderview/${encodeURIComponent(folder.game)}${isInstalledTab ? "?installed=1" : ""}`
-    );
-  const gamesWithQueued = [
-    ...games,
-    ...queuedStubs,
-    ...filterGamesNotInFolders([...ownedStoreGames, ...collectionGames]),
-  ];
-  // The sources the library holds games from, for the source filter
-  const presentSources = new Set(
-    gamesWithQueued
-      .flatMap(game => (game.isFolder ? folderItems(game) : [game]))
-      .map(gameSource)
+
+  const renameStoreGame = useCallback(
+    (game, name) => {
+      const currentStoreLibrary = storeLibraryRef.current;
+      const key = storeGameKey(game.store, game.id);
+      const saved = currentStoreLibrary.updatePreferences({
+        ...currentStoreLibrary.preferences,
+        names: { ...currentStoreLibrary.preferences.names, [key]: name },
+      });
+      // Folders are keyed by title too
+      if (saved) {
+        renameGameInFolders(game.game, name);
+        setFolders(loadFolders());
+      }
+      // Favorites are keyed by title, so carry the favorite over to the new name
+      if (saved && favoritesRef.current.includes(game.game)) {
+        toggleFavorite(game.game);
+        toggleFavorite(name);
+      }
+      return saved;
+    },
+    [toggleFavorite]
   );
-  if (filters.source) presentSources.add(filters.source);
-  const librarySources = LIBRARY_SOURCES.filter(source => presentSources.has(source));
+
+  const hideStoreGame = useCallback(
+    game => {
+      const currentStoreLibrary = storeLibraryRef.current;
+      const hiddenGames = [
+        ...new Set([
+          ...(currentStoreLibrary.preferences.hiddenGames || []),
+          storeGameKey(game.store, game.id),
+        ]),
+      ];
+      if (
+        !currentStoreLibrary.updatePreferences({
+          ...currentStoreLibrary.preferences,
+          hiddenGames,
+        })
+      ) {
+        toast.error(
+          t(
+            "storeAccounts.display.saveError",
+            "Could not save this preference. Please try again."
+          )
+        );
+      }
+    },
+    [t]
+  );
+
+  const collectionGames = useMemo(
+    () =>
+      collectionEntries({
+        playLater: playLaterGames,
+        history: deletedGames,
+        display: collectionDisplay,
+        taken: [
+          ...libraryRecords,
+          ...nonFolderGames,
+          ...gamesInFolders,
+          ...queuedStubs,
+          ...ownedStoreGames,
+        ],
+      }),
+    [
+      playLaterGames,
+      deletedGames,
+      collectionDisplay,
+      libraryRecords,
+      nonFolderGames,
+      gamesInFolders,
+      queuedStubs,
+      ownedStoreGames,
+    ]
+  );
+
+  const resolvedFoldersByName = useMemo(() => {
+    const extraGames = [...ownedStoreGames, ...collectionGames];
+    const map = new Map();
+    for (const game of games) {
+      if (!game.isFolder) continue;
+      const items = resolveFolderItems(game.items, extraGames).filter(
+        entry => !isInstalledTab || isInstalledGame(entry)
+      );
+      let updateCount = 0;
+      for (const item of items) {
+        if (!isUninstalledEntry(item) && item.gameID && gameUpdates[item.gameID]) {
+          updateCount += 1;
+        }
+      }
+      map.set(game.game, {
+        folder: { ...game, items },
+        items,
+        updateCount,
+      });
+    }
+    return map;
+  }, [games, ownedStoreGames, collectionGames, isInstalledTab, gameUpdates]);
+
+  const folderItems = useCallback(
+    folder => resolvedFoldersByName.get(folder.game)?.items || [],
+    [resolvedFoldersByName]
+  );
+
+  // A folder opened from the Installed page shows only its installed games
+  const openFolder = useCallback(
+    folder => {
+      const folderName = typeof folder === "string" ? folder : folder?.game;
+      if (!folderName) return;
+      navigate(
+        `/folderview/${encodeURIComponent(folderName)}${isInstalledTab ? "?installed=1" : ""}`
+      );
+    },
+    [navigate, isInstalledTab]
+  );
+
+  const gamesWithQueued = useMemo(() => {
+    const extraGames = [...ownedStoreGames, ...collectionGames];
+    const notInFolders = folderMemberNameSet.size
+      ? extraGames.filter(
+          game => !folderMemberNameSet.has(normalizeGameName(getGameDisplayName(game)))
+        )
+      : extraGames;
+    return [...games, ...queuedStubs, ...notInFolders];
+  }, [games, queuedStubs, ownedStoreGames, collectionGames, folderMemberNameSet]);
+
+  // The sources the library holds games from, for the source filter
+  const librarySources = useMemo(() => {
+    const presentSources = new Set(
+      gamesWithQueued
+        .flatMap(game => (game.isFolder ? folderItems(game) : [game]))
+        .map(gameSource)
+    );
+    if (filters.source) presentSources.add(filters.source);
+    return LIBRARY_SOURCES.filter(source => presentSources.has(source));
+  }, [gamesWithQueued, folderItems, filters.source]);
+
   const sourceLabel = source =>
     source === "ascendara" || source === "custom"
       ? t(`library.filters.source.${source}`)
       : t(`library.launcherImport.launchers.${source}`);
 
-  // Filter games based on search query
-  const filteredGames = gamesWithQueued
-    .slice()
-    .filter(game => {
-      if (game.isFolder && Boolean(game.hidden) !== (activeTab === "hiddenFolders"))
-        return false;
-      if (activeTab === "hiddenFolders" && !game.isFolder) return false;
-      const searchLower = searchQuery.toLowerCase();
-      const matchesSearch = (game.game || game.name || "")
-        .toLowerCase()
-        .includes(searchLower);
-      const matchesFavorites =
-        !filters.favorites || favorites.includes(game.game || game.name);
-      const matchesVr = !filters.vrOnly || game.isVr;
-      const matchesOnline = !filters.onlineGames || game.online;
-      // A folder stays when any of its games is from the chosen source
-      const matchesSource =
-        !filters.source ||
-        (game.isFolder
-          ? folderItems(game).some(item => gameSource(item) === filters.source)
-          : gameSource(game) === filters.source);
-      const matchesInstalled =
-        !isInstalledTab ||
-        (game.isFolder ? folderItems(game).length > 0 : isInstalledGame(game));
-      return (
-        matchesSearch &&
-        matchesFavorites &&
-        matchesVr &&
-        matchesOnline &&
-        matchesSource &&
-        matchesInstalled
-      );
-    })
-    .sort((a, b) => {
-      if (Boolean(a.isFolder) !== Boolean(b.isFolder)) {
-        return (a.isFolder ? -1 : 1) * (folderPlacement === "last" ? -1 : 1);
-      }
-      // Then favorites
-      const aName = a.game || a.name || "";
-      const bName = b.game || b.name || "";
-      const aFavorite = favorites.includes(aName);
-      const bFavorite = favorites.includes(bName);
-      if (aFavorite !== bFavorite) {
-        return aFavorite ? -1 : 1;
-      }
-      // Sort mode
-      if (sortMode === "playtime") {
-        const aTime = displayPlayTime(a) || 0;
-        const bTime = displayPlayTime(b) || 0;
-        if (aTime !== bTime) return bTime - aTime;
-      }
-      if (sortMode === "lastPlayed") {
-        // Most recent first; never-played games go last
-        const aPlayed = lastPlayedTime(a);
-        const bPlayed = lastPlayedTime(b);
-        if (aPlayed !== bPlayed) return bPlayed - aPlayed;
-      }
-      if (sortMode === "installed") {
-        // Newest first; games without a known install date go last
-        const aInstalled = a.installedAt || 0;
-        const bInstalled = b.installedAt || 0;
-        if (aInstalled !== bInstalled) return bInstalled - aInstalled;
-      }
-      // Alphabetical
-      return sortOrder === "asc"
-        ? aName.localeCompare(bName)
-        : bName.localeCompare(aName);
-    });
+  // Filter and sort games (memoized so unrelated state updates don't redo O(N log N) work)
+  const filteredGames = useMemo(() => {
+    const searchLower = searchQuery.toLowerCase();
+    return gamesWithQueued
+      .filter(game => {
+        if (game.isFolder && Boolean(game.hidden) !== (activeTab === "hiddenFolders"))
+          return false;
+        if (activeTab === "hiddenFolders" && !game.isFolder) return false;
+        const matchesSearch = (game.game || game.name || "")
+          .toLowerCase()
+          .includes(searchLower);
+        const matchesFavorites =
+          !filters.favorites || favoritesSet.has(game.game || game.name);
+        const matchesVr = !filters.vrOnly || game.isVr;
+        const matchesOnline = !filters.onlineGames || game.online;
+        // A folder stays when any of its games is from the chosen source
+        const matchesSource =
+          !filters.source ||
+          (game.isFolder
+            ? folderItems(game).some(item => gameSource(item) === filters.source)
+            : gameSource(game) === filters.source);
+        const matchesInstalled =
+          !isInstalledTab ||
+          (game.isFolder ? folderItems(game).length > 0 : isInstalledGame(game));
+        return (
+          matchesSearch &&
+          matchesFavorites &&
+          matchesVr &&
+          matchesOnline &&
+          matchesSource &&
+          matchesInstalled
+        );
+      })
+      .sort((a, b) => {
+        if (Boolean(a.isFolder) !== Boolean(b.isFolder)) {
+          return (a.isFolder ? -1 : 1) * (folderPlacement === "last" ? -1 : 1);
+        }
+        // Then favorites
+        const aName = a.game || a.name || "";
+        const bName = b.game || b.name || "";
+        const aFavorite = favoritesSet.has(aName);
+        const bFavorite = favoritesSet.has(bName);
+        if (aFavorite !== bFavorite) {
+          return aFavorite ? -1 : 1;
+        }
+        // Sort mode
+        if (sortMode === "playtime") {
+          const aTime = displayPlayTime(a) || 0;
+          const bTime = displayPlayTime(b) || 0;
+          if (aTime !== bTime) return bTime - aTime;
+        }
+        if (sortMode === "lastPlayed") {
+          // Most recent first; never-played games go last
+          const aPlayed = lastPlayedTime(a);
+          const bPlayed = lastPlayedTime(b);
+          if (aPlayed !== bPlayed) return bPlayed - aPlayed;
+        }
+        if (sortMode === "installed") {
+          // Newest first; games without a known install date go last
+          const aInstalled = a.installedAt || 0;
+          const bInstalled = b.installedAt || 0;
+          if (aInstalled !== bInstalled) return bInstalled - aInstalled;
+        }
+        // Alphabetical
+        return sortOrder === "asc"
+          ? aName.localeCompare(bName)
+          : bName.localeCompare(aName);
+      });
+  }, [
+    gamesWithQueued,
+    activeTab,
+    searchQuery,
+    filters,
+    favoritesSet,
+    folderItems,
+    isInstalledTab,
+    folderPlacement,
+    sortMode,
+    sortOrder,
+  ]);
+
+  const tabGames = useMemo(
+    () =>
+      activeTab === "favorites"
+        ? filteredGames.filter(g => !g.isFolder && favoritesSet.has(g.game || g.name))
+        : filteredGames,
+    [activeTab, filteredGames, favoritesSet]
+  );
+
+  const cloudOnlyGames = useMemo(() => {
+    if (!cloudLibraryGames.length) return [];
+    const sanitizeName = name =>
+      name
+        ? name
+            .replace(/[<>:"/\\|?*]/g, "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const localGameNames = new Set(
+      [...libraryRecords, ...nonFolderGames, ...gamesInFolders].map(g =>
+        sanitizeName(g.game || g.name)
+      )
+    );
+    return cloudLibraryGames.filter(
+      g => !localGameNames.has(sanitizeName(g.name)) && (g.gameID || g.isCustom)
+    );
+  }, [cloudLibraryGames, libraryRecords, nonFolderGames, gamesInFolders]);
+
+  const sidebarCounts = useMemo(() => {
+    const installedLocalCount = nonFolderGames.length + gamesInFolders.length;
+    const installedStoreCount = ownedStoreGames.filter(isInstalledGame).length;
+    const hiddenFoldersCount = folders.filter(folder => folder.hidden).length;
+    return {
+      all: installedLocalCount + ownedStoreGames.length + collectionGames.length,
+      installed: installedLocalCount + installedStoreCount,
+      hiddenFolders: hiddenFoldersCount,
+      hasHiddenFolders: hiddenFoldersCount > 0,
+    };
+  }, [nonFolderGames, gamesInFolders, ownedStoreGames, collectionGames, folders]);
+
+  const backupGameNames = useMemo(
+    () => [
+      ...new Set(
+        [
+          ...nonFolderGames.map(game => game.game || game.name),
+          ...gamesInFolders.map(game => game.game || game.name),
+        ].filter(Boolean)
+      ),
+    ],
+    [nonFolderGames, gamesInFolders]
+  );
+
+  const handleRequestMoveToFolder = useCallback(game => setGameToMove(game), []);
 
   // Save sortOrder/groupBy/sortMode to localStorage whenever they change
   useEffect(() => {
@@ -872,17 +1056,6 @@ const Library = () => {
       window.removeEventListener("ascendara:folders-updated", handleFoldersUpdated);
     };
   }, []);
-
-  const toggleFavorite = gameName => {
-    setFavorites(prev => {
-      const newFavorites = prev.includes(gameName)
-        ? prev.filter(name => name !== gameName)
-        : [...prev, gameName];
-      localStorage.setItem("game-favorites", JSON.stringify(newFavorites));
-      window.dispatchEvent(new CustomEvent("favorites-updated"));
-      return newFavorites;
-    });
-  };
 
   const fetchUsername = async () => {
     try {
@@ -1012,50 +1185,71 @@ const Library = () => {
   }, []);
 
   // Handle removing a game from Play Later list
-  const handleRemoveFromPlayLater = gameName => {
+  const handleRemoveFromPlayLater = useCallback(gameName => {
     removeFromPlayLater(gameName);
-  };
+  }, []);
+
+  const handleRemovePlayLaterGame = useCallback(game => {
+    removeFromPlayLater(game.game);
+  }, []);
 
   // Handle navigating to download page for Play Later game
-  const handleDownloadPlayLater = game => {
-    if (blockGamePageNavigation(settings, t)) return;
-    // It leaves Play Later once it's installed, so a canceled download doesn't lose it
-    markPlayLaterDownload(game.game);
+  const handleDownloadPlayLater = useCallback(
+    game => {
+      if (blockGamePageNavigation(settings, t)) return;
+      // It leaves Play Later once it's installed, so a canceled download doesn't lose it
+      markPlayLaterDownload(game.game);
 
-    navigate("/download", {
-      state: {
-        gameData: collectionSource(game),
-      },
-    });
-  };
+      navigate("/download", {
+        state: {
+          gameData: collectionSource(game),
+        },
+      });
+    },
+    [settings, t, navigate]
+  );
 
-  const handleRestoreDeletedGame = async deletedGame => {
-    const gameName = deletedGame.game || deletedGame.name;
+  const handleRestoreDeletedGame = useCallback(
+    async deletedGame => {
+      const gameName = deletedGame.game || deletedGame.name;
 
-    if (!deletedGame.gameID) {
-      toast.info(
-        t("library.history.customGameInfo") ||
-          "Add this game back with the exact same name to automatically restore its saved playtime."
-      );
-      setIsAddGameOpen(true);
-      return;
-    }
-
-    setRestoringDeletedGame(gameName);
-    try {
-      const fullGame = await findRemovedGame(deletedGame);
-      if (!fullGame) {
-        toast.error(
-          t("library.cloudRestore.gameNotFound") ||
-            "Game not found. It may have been removed."
+      if (!deletedGame.gameID) {
+        toast.info(
+          t("library.history.customGameInfo") ||
+            "Add this game back with the exact same name to automatically restore its saved playtime."
         );
+        setIsAddGameOpen(true);
         return;
       }
-      navigate("/download", { state: { gameData: fullGame } });
-    } finally {
-      setRestoringDeletedGame(null);
-    }
-  };
+
+      setRestoringDeletedGame(gameName);
+      try {
+        const fullGame = await findRemovedGame(deletedGame);
+        if (!fullGame) {
+          toast.error(
+            t("library.cloudRestore.gameNotFound") ||
+              "Game not found. It may have been removed."
+          );
+          return;
+        }
+        navigate("/download", { state: { gameData: fullGame } });
+      } finally {
+        setRestoringDeletedGame(null);
+      }
+    },
+    [t, navigate]
+  );
+
+  const handleOpenCollectionGame = useCallback(
+    game => {
+      if (game._collection === "playLater") {
+        handleDownloadPlayLater(game);
+      } else {
+        handleRestoreDeletedGame(game);
+      }
+    },
+    [handleDownloadPlayLater, handleRestoreDeletedGame]
+  );
 
   // Permanently forget a game's History entry, discarding its saved stats
   const handleRemoveFromHistory = async deletedGame => {
@@ -1134,103 +1328,123 @@ const Library = () => {
     };
   }, [isInitialized, updateCheckKey, user, ascendAccess.hasAccess]);
 
-  // Load cloud-only games (games in cloud but not installed locally)
+  // Load cloud library metadata once per signed-in user (for sidebar badge &
+  // sync reminder) and refresh when the user opens the Cloud tab. Never re-run
+  // Firestore + IPC fetches on every 3s `games` update while on other tabs.
+  const cloudFetchedForUidRef = useRef(null);
   useEffect(() => {
-    const loadCloudOnlyGames = async () => {
-      if (!user) {
-        setCloudOnlyGames([]);
-        setCloudLibraryLastSynced(null);
-        return;
-      }
+    if (!user) {
+      cloudFetchedForUidRef.current = null;
+      setCloudLibraryGames([]);
+      setCloudGameImages({});
+      setCloudLibraryLastSynced(null);
+      setLoadingCloudGames(false);
+      return undefined;
+    }
 
+    const uid = user.uid || "__signed_in__";
+    if (!isCloudTab && cloudFetchedForUidRef.current === uid) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    const loadCloudLibrary = async () => {
       setLoadingCloudGames(true);
       try {
         const cloudResult = await getCloudLibrary();
+        if (cancelled) return;
+        cloudFetchedForUidRef.current = uid;
         setCloudLibraryLastSynced(cloudResult.data?.lastSynced || null);
-        if (cloudResult.data?.games) {
-          // Get local game names for comparison
-          const installedGames = await window.electron.getGames();
-          const customGames = await window.electron.getCustomGames();
-
-          // Sanitize game name to match backend directory naming
-          const sanitizeName = name => {
-            if (!name) return "";
-            return name
-              .replace(/[<>:"/\\|?*]/g, "")
-              .trim()
-              .toLowerCase();
-          };
-
-          const localGameNames = new Set([
-            ...(installedGames || []).map(g => sanitizeName(g.game || g.name)),
-            ...(customGames || [])
-              .filter(g => !g._isDeleted)
-              .map(g => sanitizeName(g.game || g.name)),
-          ]);
-
-          // Filter to cloud games that are NOT installed locally
-          // Include both regular games (with gameID) and custom games
-          const cloudOnly = cloudResult.data.games.filter(
-            g => !localGameNames.has(sanitizeName(g.name)) && (g.gameID || g.isCustom)
-          );
-
-          setCloudOnlyGames(cloudOnly);
-
-          // Load images for cloud-only games (only for non-custom games with gameID).
-          // Image data URLs are NOT cached in localStorage (quota issues); React
-          // state holds them in-memory for the lifetime of the page.
-          const images = {};
-          for (const game of cloudOnly
-            .filter(g => g.gameID && !g.isCustom)
-            .slice(0, 20)) {
-            try {
-              if (game.gameID) {
-                // For local index, we need to find the game's imgID
-                let imageLoaded = false;
-
-                // 1. Try with electron
-                try {
-                  const imageBase64 = await window.electron.getGameImage(game.name);
-                  if (imageBase64) {
-                    images[game.name] = `data:image/jpeg;base64,${imageBase64}`;
-                    imageLoaded = true;
-                  }
-                } catch (error) {
-                  console.warn(
-                    "Electron image not found for cloud game, trying fallbacks:",
-                    error
-                  );
-                }
-
-                const gameData = imageLoaded
-                  ? null
-                  : await gameService.findGameByGameID(game.gameID);
-                const imageId = gameData?.imgID;
-
-                // 2. The game index cover (cached on disk, downloaded on first use)
-                if (!imageLoaded && imageId) {
-                  try {
-                    const image = await imageCacheService.getImage(imageId);
-                    if (image) images[game.name] = image;
-                  } catch (error) {
-                    console.error("Error loading cloud game image from API:", error);
-                  }
-                }
-              }
-            } catch (error) {
-              console.error("Error loading cloud game image:", error);
-            }
-          }
-          setCloudGameImages(images);
-        }
+        setCloudLibraryGames(
+          Array.isArray(cloudResult.data?.games) ? cloudResult.data.games : []
+        );
       } catch (e) {
-        console.error("Failed to load cloud library:", e);
+        if (!cancelled) console.error("Failed to load cloud library:", e);
+      } finally {
+        if (!cancelled) setLoadingCloudGames(false);
       }
-      setLoadingCloudGames(false);
     };
 
-    loadCloudOnlyGames();
-  }, [user, games]); // Re-run when user changes or games list changes
+    loadCloudLibrary();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isCloudTab]);
+
+  // Resolve cloud-only cover art only when viewing the Cloud tab, in parallel
+  // with bounded concurrency.
+  const cloudGameImagesRef = useRef(cloudGameImages);
+  cloudGameImagesRef.current = cloudGameImages;
+  useEffect(() => {
+    if (!isCloudTab || !user || !cloudOnlyGames.length) return undefined;
+    const candidates = cloudOnlyGames
+      .filter(g => g.gameID && !g.isCustom)
+      .slice(0, 20)
+      .filter(g => !cloudGameImagesRef.current[g.name]);
+    if (!candidates.length) return undefined;
+
+    let cancelled = false;
+    const loadCloudImages = async () => {
+      const CONCURRENCY = 6;
+      const loaded = {};
+      let cursor = 0;
+
+      const worker = async () => {
+        while (!cancelled) {
+          const index = cursor++;
+          if (index >= candidates.length) return;
+          const game = candidates[index];
+          try {
+            let imageLoaded = false;
+
+            // 1. Try with electron
+            try {
+              const imageBase64 = await window.electron.getGameImage(game.name);
+              if (imageBase64) {
+                loaded[game.name] = `data:image/jpeg;base64,${imageBase64}`;
+                imageLoaded = true;
+              }
+            } catch (error) {
+              console.warn(
+                "Electron image not found for cloud game, trying fallbacks:",
+                error
+              );
+            }
+
+            if (cancelled) return;
+            const gameData = imageLoaded
+              ? null
+              : await gameService.findGameByGameID(game.gameID);
+            const imageId = gameData?.imgID;
+
+            // 2. The game index cover (cached on disk, downloaded on first use)
+            if (!cancelled && !imageLoaded && imageId) {
+              try {
+                const image = await imageCacheService.getImage(imageId);
+                if (image) loaded[game.name] = image;
+              } catch (error) {
+                console.error("Error loading cloud game image from API:", error);
+              }
+            }
+          } catch (error) {
+            console.error("Error loading cloud game image:", error);
+          }
+        }
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, worker)
+      );
+      if (!cancelled && Object.keys(loaded).length > 0) {
+        setCloudGameImages(prev => ({ ...prev, ...loaded }));
+      }
+    };
+
+    loadCloudImages();
+    return () => {
+      cancelled = true;
+    };
+  }, [isCloudTab, user, cloudOnlyGames]);
 
   // Restore game from cloud - find in local index and start download
   const handleRestoreFromCloud = async cloudGame => {
@@ -1305,7 +1519,7 @@ const Library = () => {
     try {
       const result = await deleteCloudGame(gameName);
       if (result.success) {
-        setCloudOnlyGames(prev => prev.filter(g => (g.name || g.game) !== gameName));
+        setCloudLibraryGames(prev => prev.filter(g => (g.name || g.game) !== gameName));
         toast.success(t("library.cloudOnly.deleted") || "Removed from cloud library");
       } else {
         toast.error(
@@ -1397,37 +1611,42 @@ const Library = () => {
     }
   };
 
-  const handleMoveToFolder = (game, folderName) => {
-    const folder = loadFolders().find(folder => folder.game === folderName);
-    if (!folder) return;
-    const gameName = normalizeGameName(getGameDisplayName(game));
-    if (
-      folder.items?.some(item => normalizeGameName(getGameDisplayName(item)) === gameName)
-    )
-      return;
-
-    const updatedFolders = addGameToFolder(
-      isUninstalledEntry(game) ? toFolderMember(game) : game,
-      folderName
-    );
-    const updatedFolder = updatedFolders.find(folder => folder.game === folderName);
-    setFolders(updatedFolders);
-    setGames(prev =>
-      prev
-        .filter(
-          item =>
-            item.isFolder || normalizeGameName(getGameDisplayName(item)) !== gameName
+  const handleMoveToFolder = useCallback(
+    (game, folderName) => {
+      const folder = loadFolders().find(folder => folder.game === folderName);
+      if (!folder) return;
+      const gameName = normalizeGameName(getGameDisplayName(game));
+      if (
+        folder.items?.some(
+          item => normalizeGameName(getGameDisplayName(item)) === gameName
         )
-        .map(item => (item.isFolder && item.game === folderName ? updatedFolder : item))
-    );
-    setGameToMove(null);
-    toast.success(
-      t("library.moveToFolder.success", {
-        game: getGameDisplayName(game),
-        folder: folderName,
-      })
-    );
-  };
+      )
+        return;
+
+      const updatedFolders = addGameToFolder(
+        isUninstalledEntry(game) ? toFolderMember(game) : game,
+        folderName
+      );
+      const updatedFolder = updatedFolders.find(folder => folder.game === folderName);
+      setFolders(updatedFolders);
+      setGames(prev =>
+        prev
+          .filter(
+            item =>
+              item.isFolder || normalizeGameName(getGameDisplayName(item)) !== gameName
+          )
+          .map(item => (item.isFolder && item.game === folderName ? updatedFolder : item))
+      );
+      setGameToMove(null);
+      toast.success(
+        t("library.moveToFolder.success", {
+          game: getGameDisplayName(game),
+          folder: folderName,
+        })
+      );
+    },
+    [t]
+  );
 
   const handleCreateFolder = name => {
     // Create new folder using the folderManager library
@@ -1535,17 +1754,20 @@ const Library = () => {
     }
   };
 
+  const loadGamesRef = useRef(loadGames);
+  loadGamesRef.current = loadGames;
+
   // Called by game cards after a delete/remove completes. Optimistically drops
   // the game from local state for an instant, seamless UI update, then
   // resyncs with disk in the background (no full page/app reload needed).
-  const handleGameRemoved = removed => {
+  const handleGameRemoved = useCallback(removed => {
     if (removed) {
       const key = libraryInstallKey(removed);
       setLibraryRecords(prev => prev.filter(g => libraryInstallKey(g) !== key));
       setGames(prev => prev.filter(g => g.isFolder || libraryInstallKey(g) !== key));
     }
-    loadGames();
-  };
+    loadGamesRef.current();
+  }, []);
 
   const handleCloudSync = async () => {
     if (!user) {
@@ -1631,17 +1853,20 @@ const Library = () => {
     setIsSyncingLibrary(false);
   };
 
-  const handlePlayGame = async game => {
-    navigate("/gamescreen", {
-      state: {
-        gameData: game,
-      },
-    });
-  };
+  const handlePlayGame = useCallback(
+    async game => {
+      navigate("/gamescreen", {
+        state: {
+          gameData: game,
+        },
+      });
+    },
+    [navigate]
+  );
 
   // Get current library game count
   const getCurrentGameCount = () => {
-    return games.filter(g => !g.isFolder).length + getGamesInFolders().length;
+    return nonFolderGames.length + gamesInFolders.length;
   };
 
   // Check if library has changed since last calculation
@@ -1668,8 +1893,8 @@ const Library = () => {
     try {
       // Get all game titles from library (including games in folders)
       const allGameTitles = [
-        ...games.filter(g => !g.isFolder).map(g => g.game || g.name),
-        ...getGamesInFolders().map(g => g.game || g.name),
+        ...nonFolderGames.map(g => g.game || g.name),
+        ...gamesInFolders.map(g => g.game || g.name),
       ];
 
       if (allGameTitles.length === 0) {
@@ -1757,11 +1982,6 @@ const Library = () => {
     );
   }
 
-  const tabGames =
-    activeTab === "favorites"
-      ? filteredGames.filter(g => !g.isFolder && favorites.includes(g.game || g.name))
-      : filteredGames;
-
   const hasAscend = Boolean(
     ascendAccess.hasAccess || ascendAccess.isSubscribed || ascendAccess.isVerified
   );
@@ -1774,27 +1994,20 @@ const Library = () => {
       id: "all",
       label: t("library.pageTitle") || "All Games",
       icon: <SquareLibrary className="h-4 w-4" />,
-      count:
-        games.filter(g => !g.isFolder).length +
-        getGamesInFolders().length +
-        ownedStoreGames.length +
-        collectionGames.length,
+      count: sidebarCounts.all,
     },
     {
       id: "installed",
       label: t("library.installed.title"),
       icon: <HardDrive className="h-4 w-4" />,
-      count:
-        games.filter(g => !g.isFolder).length +
-        getGamesInFolders().length +
-        ownedStoreGames.filter(isInstalledGame).length,
+      count: sidebarCounts.installed,
     },
     {
       id: "hiddenFolders",
       label: t("library.hiddenFolders.title"),
       icon: <EyeOff className="h-4 w-4" />,
-      count: folders.filter(folder => folder.hidden).length,
-      hidden: !folders.some(folder => folder.hidden),
+      count: sidebarCounts.hiddenFolders,
+      hidden: !sidebarCounts.hasHiddenFolders,
     },
     {
       id: "favoritesGallery",
@@ -1930,11 +2143,7 @@ const Library = () => {
               {t("common.library")}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              {games.filter(g => !g.isFolder).length +
-                getGamesInFolders().length +
-                ownedStoreGames.length +
-                collectionGames.length}{" "}
-              {t("library.gamesInLibrary") || "games"}
+              {sidebarCounts.all} {t("library.gamesInLibrary") || "games"}
             </p>
           </div>
         )}
@@ -1973,10 +2182,7 @@ const Library = () => {
                   <Gamepad2 className="mt-0.5 h-3 w-3 shrink-0" />
                   <span>
                     <span className="font-semibold text-foreground/90">
-                      {games.filter(g => !g.isFolder).length +
-                        getGamesInFolders().length +
-                        ownedStoreGames.length +
-                        collectionGames.length}
+                      {sidebarCounts.all}
                     </span>{" "}
                     {t("library.gamesInLibrary") || "games"}
                   </span>
@@ -2497,16 +2703,7 @@ const Library = () => {
           }
           open={isLibraryBackupsOpen}
           onOpenChange={setIsLibraryBackupsOpen}
-          gameNames={[
-            ...new Set(
-              [
-                ...games
-                  .filter(game => !game.isFolder)
-                  .map(game => game.game || game.name),
-                ...getGamesInFolders().map(game => game.game || game.name),
-              ].filter(Boolean)
-            ),
-          ]}
+          gameNames={backupGameNames}
         />
 
         {/* ── Storage info ── */}
@@ -3324,92 +3521,82 @@ const Library = () => {
           {/* ── All Games / Favorites tab ── */}
           {(isGamesTab || activeTab === "favorites" || activeTab === "hiddenFolders") &&
             (() => {
-              const renderGameCard = game => (
-                <DeferredLibraryCard
-                  key={getLibraryCardKey(game)}
-                  viewMode={viewMode}
-                  name={game.game || game.name}
-                >
-                  {game._collection ? (
-                    <DraggableGameCard game={game} disabled={selectionMode}>
-                      <CollectionGameCard
-                        game={game}
-                        viewMode={viewMode}
-                        disabled={selectionMode}
-                        onMoveToFolder={() => setGameToMove(game)}
-                        onOpen={() =>
-                          game._collection === "playLater"
-                            ? handleDownloadPlayLater(game)
-                            : handleRestoreDeletedGame(game)
-                        }
-                        onRemove={
-                          game._collection === "playLater"
-                            ? () => handleRemoveFromPlayLater(game.game)
-                            : undefined
-                        }
-                      />
-                    </DraggableGameCard>
-                  ) : game._isStoreOwned ? (
-                    <DraggableGameCard game={game} disabled={selectionMode}>
-                      <StoreOwnedGameCard
-                        game={game}
-                        viewMode={viewMode}
-                        selectionMode={selectionMode}
-                        isSelected={selectedGames.includes(getLibraryCardKey(game))}
-                        onSelect={() => handleSelectGame(game)}
-                        favorite={favorites.includes(game.game)}
-                        onToggleFavorite={() => toggleFavorite(game.game)}
-                        onRemove={() => hideStoreGame(game)}
-                        onRename={name => renameStoreGame(game, name)}
-                        onMoveToFolder={() => setGameToMove(game)}
-                      />
-                    </DraggableGameCard>
-                  ) : game.isFolder ? (
-                    <DroppableFolderCard
-                      folder={game}
-                      onOpen={() => openFolder(game)}
-                      onDropGame={droppedGame =>
-                        handleMoveToFolder(droppedGame, game.game)
-                      }
-                    >
-                      <FolderCard
-                        key={game.game + "-" + folderItems(game).length}
-                        name={game.game || game.name}
-                        onClick={() => openFolder(game)}
-                        folder={{ ...game, items: folderItems(game) }}
-                        refreshKey={folderItems(game).length}
-                        variant={viewMode}
-                        updateCount={
-                          folderItems(game).filter(
-                            item =>
-                              !isUninstalledEntry(item) &&
-                              item.gameID &&
-                              gameUpdates[item.gameID]
-                          ).length
-                        }
-                      />
-                    </DroppableFolderCard>
-                  ) : (
-                    <DraggableGameCard game={game} disabled={selectionMode}>
-                      <InstalledGameCard
-                        game={game}
-                        onPlay={() =>
-                          selectionMode ? handleSelectGame(game) : handlePlayGame(game)
-                        }
-                        favorites={favorites}
-                        onToggleFavorite={() => toggleFavorite(game.game || game.name)}
-                        selectionMode={selectionMode}
-                        isSelected={selectedGames.includes(getLibraryCardKey(game))}
-                        onSelectCheckbox={() => handleSelectGame(game)}
-                        updateInfo={game.gameID ? gameUpdates[game.gameID] : null}
-                        onRemoved={handleGameRemoved}
-                        onMoveToFolder={() => setGameToMove(game)}
-                        viewMode={viewMode}
-                      />
-                    </DraggableGameCard>
-                  )}
-                </DeferredLibraryCard>
-              );
+              const renderGameCard = game => {
+                const cardKey = getLibraryCardKey(game);
+                const resolvedFolder = game.isFolder
+                  ? resolvedFoldersByName.get(game.game)
+                  : null;
+                return (
+                  <DeferredLibraryCard
+                    key={cardKey}
+                    viewMode={viewMode}
+                    name={game.game || game.name}
+                  >
+                    {game._collection ? (
+                      <DraggableGameCard game={game} disabled={selectionMode}>
+                        <CollectionGameCard
+                          game={game}
+                          viewMode={viewMode}
+                          disabled={selectionMode}
+                          onMoveToFolder={handleRequestMoveToFolder}
+                          onOpen={handleOpenCollectionGame}
+                          onRemove={
+                            game._collection === "playLater"
+                              ? handleRemovePlayLaterGame
+                              : undefined
+                          }
+                        />
+                      </DraggableGameCard>
+                    ) : game._isStoreOwned ? (
+                      <DraggableGameCard game={game} disabled={selectionMode}>
+                        <StoreOwnedGameCard
+                          game={game}
+                          viewMode={viewMode}
+                          selectionMode={selectionMode}
+                          isSelected={selectedGamesSet.has(cardKey)}
+                          onSelect={handleSelectGame}
+                          favorite={favoritesSet.has(game.game)}
+                          onToggleFavorite={toggleFavorite}
+                          onRemove={hideStoreGame}
+                          onRename={renameStoreGame}
+                          onMoveToFolder={handleRequestMoveToFolder}
+                        />
+                      </DraggableGameCard>
+                    ) : game.isFolder ? (
+                      <DroppableFolderCard
+                        folder={game}
+                        onOpen={openFolder}
+                        onDropGame={handleMoveToFolder}
+                      >
+                        <FolderCard
+                          name={game.game || game.name}
+                          onClick={openFolder}
+                          folder={resolvedFolder?.folder || game}
+                          refreshKey={resolvedFolder?.items.length ?? 0}
+                          variant={viewMode}
+                          updateCount={resolvedFolder?.updateCount ?? 0}
+                        />
+                      </DroppableFolderCard>
+                    ) : (
+                      <DraggableGameCard game={game} disabled={selectionMode}>
+                        <InstalledGameCard
+                          game={game}
+                          onPlay={handlePlayGame}
+                          isFavorite={favoritesSet.has(game.game || game.name)}
+                          onToggleFavorite={toggleFavorite}
+                          selectionMode={selectionMode}
+                          isSelected={selectedGamesSet.has(cardKey)}
+                          onSelectCheckbox={handleSelectGame}
+                          updateInfo={game.gameID ? gameUpdates[game.gameID] : null}
+                          onRemoved={handleGameRemoved}
+                          onMoveToFolder={handleRequestMoveToFolder}
+                          viewMode={viewMode}
+                        />
+                      </DraggableGameCard>
+                    )}
+                  </DeferredLibraryCard>
+                );
+              };
 
               const gridClass =
                 viewMode === "list"
@@ -4250,7 +4437,6 @@ const FavoritesGalleryCard = memo(
     const [imageData, setImageData] = useState(
       () => gameImageCache.get(game.game || game.name) ?? null
     );
-    const [isHovered, setIsHovered] = useState(false);
     const [pendingRating, setPendingRating] = useState(null);
     const [showRatingDisclaimer, setShowRatingDisclaimer] = useState(false);
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
@@ -4386,18 +4572,16 @@ const FavoritesGalleryCard = memo(
       loadImage();
 
       // Reflect cover changes made via the Change Cover dialog immediately
-      const handleCoverUpdate = event => {
-        const { gameName, dataUrl } = event.detail || {};
-        if (gameName === gameId && dataUrl && !cancelled) {
+      const unsubscribeCover = subscribeGameCoverUpdated(gameId, ({ dataUrl }) => {
+        if (dataUrl && !cancelled) {
           gameImageCache.set(gameId, dataUrl);
           setImageData(dataUrl);
         }
-      };
-      window.addEventListener("game-cover-updated", handleCoverUpdate);
+      });
 
       return () => {
         cancelled = true;
-        window.removeEventListener("game-cover-updated", handleCoverUpdate);
+        unsubscribeCover();
       };
     }, [game.game, game.name, game._isStub, game.imgID]);
 
@@ -4733,8 +4917,6 @@ const FavoritesGalleryCard = memo(
           )}
           onClick={game._isStub ? onDownload : onPlay}
           onContextMenu={handleContextMenu}
-          onMouseEnter={() => setIsHovered(true)}
-          onMouseLeave={() => setIsHovered(false)}
         >
           <CardContent className="p-0">
             <div className="relative aspect-[2/3] overflow-hidden">
@@ -4784,12 +4966,7 @@ const FavoritesGalleryCard = memo(
                 })()}
 
               {/* Hover overlay */}
-              <div
-                className={cn(
-                  "absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/90 via-black/30 to-transparent p-3 transition-opacity duration-200",
-                  isHovered ? "opacity-100" : "opacity-0"
-                )}
-              >
+              <div className="pointer-events-none absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/90 via-black/30 to-transparent p-3 opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100">
                 <p className="mb-1.5 line-clamp-2 text-sm font-bold leading-tight text-white">
                   {gameName}
                 </p>
@@ -4896,7 +5073,7 @@ const InstalledGameCard = memo(
     game,
     onPlay,
     isSelected,
-    favorites,
+    isFavorite,
     onToggleFavorite,
     selectionMode,
     onSelectCheckbox,
@@ -4908,103 +5085,76 @@ const InstalledGameCard = memo(
     const { t } = useLanguage();
     const { settings } = useSettings();
     const navigate = useNavigate();
-    const isRunning = useGameRunning(game.game || game.name);
-    const [isHovered, setIsHovered] = useState(false);
-    const [imageData, setImageData] = useState(
-      () => gameImageCache.get(game.game || game.name) ?? null
-    );
-    const [executableExists, setExecutableExists] = useState(null);
+    const gameId = game.game || game.name;
+    const isRunning = useGameRunning(gameId);
+    const [imageData, setImageData] = useState(() => gameImageCache.get(gameId) ?? null);
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
     const [contextMenuPosition, setContextMenuPosition] = useState({ x: 0, y: 0 });
-    const [logoData, setLogoData] = useState(
-      () => logoImageCache.get(game.game || game.name) ?? null
-    );
-    const [heroData, setHeroData] = useState(
-      () => heroImageCache.get(game.game || game.name) ?? null
-    );
+    const [logoData, setLogoData] = useState(() => logoImageCache.get(gameId) ?? null);
+    const [heroData, setHeroData] = useState(() => heroImageCache.get(gameId) ?? null);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isSaveDataDialogOpen, setIsSaveDataDialogOpen] = useState(false);
     const [deleteSaves, setDeleteSaves] = useState(false);
     const [isUninstalling, setIsUninstalling] = useState(false);
     const [isReportOpen, setIsReportOpen] = useState(false);
     const [isRemoving, setIsRemoving] = useState(false);
-    const isFavorite = favorites.includes(game.game || game.name);
-
-    useEffect(() => {
-      const checkExecutable = async () => {
-        if (game.executable && !game.isCustom) {
-          try {
-            const execPath = `${game.game}/${game.executable}`;
-            const exists = await window.electron.checkFileExists(execPath);
-            setExecutableExists(exists);
-          } catch (error) {
-            console.error("Error checking executable:", error);
-            setExecutableExists(false);
-          }
-        }
-      };
-
-      checkExecutable();
-    }, [game.executable, game.isCustom, game.game]);
+    const [showEditCoverDialog, setShowEditCoverDialog] = useState(false);
 
     // Load game image via IPC (no localStorage caching - data URLs blow out
     // the per-origin localStorage quota; IPC reads from disk are fast).
     // Module-level gameImageCache keeps images in memory across page switches.
     useEffect(() => {
       let isMounted = true;
-      const gameId = game.game || game.name;
 
       const loadGameImage = async () => {
-        // Already cached from a previous mount — no IPC call needed
-        if (gameImageCache.has(gameId)) return;
+        const cached = gameImageCache.get(gameId);
+        if (cached !== undefined) {
+          setImageData(cached);
+          return;
+        }
         const image = await loadGameCover(game);
         if (image && isMounted) setImageData(image);
       };
 
-      // Listen for game cover update events
-      const handleCoverUpdate = event => {
-        const { gameName, dataUrl } = event.detail;
-        if (gameName === gameId && dataUrl && isMounted) {
-          console.log(`Received cover update for ${gameName}`);
+      const unsubscribeCover = subscribeGameCoverUpdated(gameId, ({ dataUrl }) => {
+        if (dataUrl && isMounted) {
           gameImageCache.set(gameId, dataUrl);
           setImageData(dataUrl);
         }
-      };
-
-      // Add event listener for cover updates
-      window.addEventListener("game-cover-updated", handleCoverUpdate);
+      });
 
       // Artwork downloaded elsewhere (game page, another card's retry)
-      const unsubscribeAssets = window.electron.onGameAssetsUpdated(
-        ({ game: updatedGame }) => {
-          if (updatedGame === gameId && !gameImageCache.get(gameId)) loadGameImage();
-        }
-      );
+      const unsubscribeAssets = subscribeGameAssetsUpdated(gameId, () => {
+        if (!gameImageCache.get(gameId)) loadGameImage();
+      });
 
-      // Initial load
       loadGameImage();
 
       return () => {
         isMounted = false;
-        // Clean up event listener
-        window.removeEventListener("game-cover-updated", handleCoverUpdate);
+        unsubscribeCover();
         unsubscribeAssets();
       };
-    }, [game.game, game.name]); // Only depend on game ID properties
+    }, [gameId]); // Only depend on game ID
 
-    const [showEditCoverDialog, setShowEditCoverDialog] = useState(false);
-
-    // Load game logo
+    // Defer logo fetching in Grid view until list view, context menu, or edit
+    // cover dialog needs it.
+    const shouldLoadLogo = viewMode === "list" || contextMenuOpen || showEditCoverDialog;
     useEffect(() => {
+      if (!shouldLoadLogo) return undefined;
       let isMounted = true;
-      const gameId = game.game || game.name;
 
       const loadLogo = async (force = false) => {
-        if (!force && logoImageCache.has(gameId)) return;
+        if (!force && logoImageCache.has(gameId)) {
+          setLogoData(logoImageCache.get(gameId));
+          return;
+        }
         const releaseLoad = holdLoad();
         let dataUrl = null;
         try {
-          const logoBase64 = await window.electron.getGameImage(gameId, "logo");
+          const logoBase64 = await scheduleImageTask(() =>
+            window.electron.getGameImage(gameId, "logo")
+          );
           if (!isMounted) return;
           dataUrl = logoBase64 ? `data:image/png;base64,${logoBase64}` : null;
           logoImageCache.set(gameId, dataUrl);
@@ -5017,28 +5167,32 @@ const InstalledGameCard = memo(
       };
 
       loadLogo();
-      const unsubscribe = window.electron.onGameAssetsUpdated(({ game: updatedGame }) => {
-        if (updatedGame === gameId) loadLogo(true);
+      const unsubscribe = subscribeGameAssetsUpdated(gameId, () => {
+        loadLogo(true);
       });
 
       return () => {
         isMounted = false;
         unsubscribe();
       };
-    }, [game.game, game.name]);
+    }, [shouldLoadLogo, gameId]);
 
     // Load the wide hero art used behind the logo in list view
     useEffect(() => {
-      if (viewMode !== "list") return;
+      if (viewMode !== "list") return undefined;
       let isMounted = true;
-      const gameId = game.game || game.name;
 
       const loadHero = async (force = false) => {
-        if (!force && heroImageCache.has(gameId)) return;
+        if (!force && heroImageCache.has(gameId)) {
+          setHeroData(heroImageCache.get(gameId));
+          return;
+        }
         const releaseLoad = holdLoad();
         let dataUrl = null;
         try {
-          const heroBase64 = await window.electron.getGameImage(gameId, "hero");
+          const heroBase64 = await scheduleImageTask(() =>
+            window.electron.getGameImage(gameId, "hero")
+          );
           if (!isMounted) return;
           dataUrl = heroBase64 ? `data:image/jpeg;base64,${heroBase64}` : null;
           heroImageCache.set(gameId, dataUrl);
@@ -5051,15 +5205,15 @@ const InstalledGameCard = memo(
       };
 
       loadHero();
-      const unsubscribe = window.electron.onGameAssetsUpdated(({ game: updatedGame }) => {
-        if (updatedGame === gameId) loadHero(true);
+      const unsubscribe = subscribeGameAssetsUpdated(gameId, () => {
+        loadHero(true);
       });
 
       return () => {
         isMounted = false;
         unsubscribe();
       };
-    }, [viewMode, game.game, game.name]);
+    }, [viewMode, gameId]);
 
     const handleContextMenu = e => {
       e.preventDefault();
@@ -5182,12 +5336,14 @@ const InstalledGameCard = memo(
 
     const handleCardClick = e => {
       if (game._isDownloading || game._isQueued) return;
-      if (selectionMode && game.isCustom) {
-        e.stopPropagation();
-        onSelectCheckbox();
-      } else {
-        onPlay();
+      if (selectionMode) {
+        if (game.isCustom) {
+          e.stopPropagation();
+          onSelectCheckbox(game);
+        }
+        return;
       }
+      onPlay(game);
     };
 
     const selectionAccessibility =
@@ -5310,7 +5466,7 @@ const InstalledGameCard = memo(
                 <button
                   onClick={() => {
                     setContextMenuOpen(false);
-                    onMoveToFolder();
+                    onMoveToFolder(game);
                   }}
                   className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-all hover:translate-x-0.5 hover:bg-accent"
                 >
@@ -5797,7 +5953,7 @@ const InstalledGameCard = memo(
                   className="h-8 gap-1.5 px-3 text-secondary"
                   onClick={e => {
                     e.stopPropagation();
-                    onPlay();
+                    onPlay(game);
                   }}
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
@@ -5825,8 +5981,6 @@ const InstalledGameCard = memo(
             )}
             onClick={handleCardClick}
             onContextMenu={handleContextMenu}
-            onMouseEnter={() => setIsHovered(true)}
-            onMouseLeave={() => setIsHovered(false)}
           >
             {bulkDeleteHelp}
             {selectionMode && game.isCustom && (
@@ -5938,11 +6092,10 @@ const InstalledGameCard = memo(
                 {/* Hover overlay with title + actions */}
                 <div
                   className={cn(
-                    "absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/80 via-black/20 to-transparent p-3 transition-opacity duration-200",
-                    selectionMode && "hidden",
-                    isHovered && !selectionMode
-                      ? "opacity-100"
-                      : "pointer-events-none opacity-0"
+                    "pointer-events-none absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/80 via-black/20 to-transparent p-3 opacity-0 transition-opacity duration-200",
+                    selectionMode
+                      ? "hidden"
+                      : "group-hover:pointer-events-auto group-hover:opacity-100"
                   )}
                 >
                   <p className="mb-2 line-clamp-2 text-sm font-semibold leading-tight text-white">
@@ -7513,25 +7666,28 @@ const DraggableGameCard = ({ game, children, disabled = false }) => {
 };
 
 // Droppable wrapper for folder cards
-const DroppableFolderCard = ({ folder, onOpen, onDropGame, children }) => {
-  const [{ isOver, canDrop }, drop] = useDrop(() => ({
-    accept: "GAME",
-    drop: item => {
-      if (onDropGame) onDropGame(item);
-    },
-    canDrop: item => {
-      // Prevent dropping a game that's already in this folder, even if casing or
-      // filesystem sanitization differs.
-      const droppedName = normalizeGameName(item.game || item.name);
-      return !folder.items?.some(
-        g => normalizeGameName(g.game || g.name) === droppedName
-      );
-    },
-    collect: monitor => ({
-      isOver: monitor.isOver(),
-      canDrop: monitor.canDrop(),
+const DroppableFolderCard = memo(({ folder, onOpen, onDropGame, children }) => {
+  const [{ isOver, canDrop }, drop] = useDrop(
+    () => ({
+      accept: "GAME",
+      drop: item => {
+        if (onDropGame) onDropGame(item, folder.game);
+      },
+      canDrop: item => {
+        // Prevent dropping a game that's already in this folder, even if casing or
+        // filesystem sanitization differs.
+        const droppedName = normalizeGameName(item.game || item.name);
+        return !folder.items?.some(
+          g => normalizeGameName(g.game || g.name) === droppedName
+        );
+      },
+      collect: monitor => ({
+        isOver: monitor.isOver(),
+        canDrop: monitor.canDrop(),
+      }),
     }),
-  }));
+    [folder, onDropGame]
+  );
 
   return (
     <div
@@ -7541,11 +7697,13 @@ const DroppableFolderCard = ({ folder, onOpen, onDropGame, children }) => {
         borderRadius: "8px",
         transition: "background-color 0.2s",
       }}
-      onClick={onOpen}
+      onClick={() => onOpen?.(folder)}
     >
       {children}
     </div>
   );
-};
+});
+
+DroppableFolderCard.displayName = "DroppableFolderCard";
 
 export default Library;

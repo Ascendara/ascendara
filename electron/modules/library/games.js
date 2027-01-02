@@ -54,26 +54,227 @@ const preparingGames = new Set();
 const shellQuote = arg =>
   /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${String(arg).replace(/'/g, "'\\''")}'`;
 
+const customGamesIndexCache = new Map();
+const customGamesIndexPending = new Map();
+const gameImagePathCache = new Map();
+const GAME_IMAGE_PATH_CACHE_MAX = 2000;
+const localIndexImgIdCache = new Map();
+const localIndexImgIdPending = new Map();
+
+function buildCustomGamesIndex(data) {
+  const byGame = new Map();
+  for (const entry of data?.games || []) {
+    if (!entry || entry._isDeleted) continue;
+    const list = byGame.get(entry.game);
+    if (list) list.push(entry);
+    else byGame.set(entry.game, [entry]);
+  }
+  return byGame;
+}
+
+function invalidateGameImageCache(gameName = null) {
+  if (!gameName) {
+    gameImagePathCache.clear();
+    return;
+  }
+  for (const [key, entry] of gameImagePathCache) {
+    if (entry.game === gameName) {
+      gameImagePathCache.delete(key);
+    }
+  }
+}
+
+function clearArtworkCaches() {
+  customGamesIndexCache.clear();
+  customGamesIndexPending.clear();
+  gameImagePathCache.clear();
+  localIndexImgIdCache.clear();
+  localIndexImgIdPending.clear();
+}
+
+function cacheResolvedImagePath(cacheKey, filePath, game) {
+  if (gameImagePathCache.has(cacheKey)) {
+    gameImagePathCache.delete(cacheKey);
+  } else if (gameImagePathCache.size >= GAME_IMAGE_PATH_CACHE_MAX) {
+    const oldestKey = gameImagePathCache.keys().next().value;
+    if (oldestKey !== undefined) gameImagePathCache.delete(oldestKey);
+  }
+  gameImagePathCache.set(cacheKey, { filePath, game });
+}
+
+function getCustomGamesIndexSync(directory) {
+  const gamesJsonPath = path.join(directory, "games.json");
+  try {
+    const stat = fs.statSync(gamesJsonPath);
+    const cached = customGamesIndexCache.get(gamesJsonPath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.byGame;
+    }
+    const data = JSON.parse(fs.readFileSync(gamesJsonPath, "utf8"));
+    const byGame = buildCustomGamesIndex(data);
+    if (cached) gameImagePathCache.clear();
+    customGamesIndexCache.set(gamesJsonPath, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      byGame,
+    });
+    return byGame;
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      if (customGamesIndexCache.delete(gamesJsonPath)) {
+        gameImagePathCache.clear();
+      }
+      return null;
+    }
+    console.warn("Could not read custom game metadata:", error.message);
+    return null;
+  }
+}
+
+async function getCustomGamesIndexAsync(directory) {
+  const gamesJsonPath = path.join(directory, "games.json");
+  try {
+    const stat = await fs.promises.stat(gamesJsonPath);
+    const cached = customGamesIndexCache.get(gamesJsonPath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.byGame;
+    }
+    const loadKey = `${gamesJsonPath}:${stat.mtimeMs}:${stat.size}`;
+    let pending = customGamesIndexPending.get(loadKey);
+    if (!pending) {
+      pending = (async () => {
+        const raw = await fs.promises.readFile(gamesJsonPath, "utf8");
+        const data = JSON.parse(raw);
+        const byGame = buildCustomGamesIndex(data);
+        if (customGamesIndexCache.has(gamesJsonPath)) {
+          gameImagePathCache.clear();
+        }
+        customGamesIndexCache.set(gamesJsonPath, {
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          byGame,
+        });
+        return byGame;
+      })().finally(() => {
+        customGamesIndexPending.delete(loadKey);
+      });
+      customGamesIndexPending.set(loadKey, pending);
+    }
+    return await pending;
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      if (customGamesIndexCache.delete(gamesJsonPath)) {
+        gameImagePathCache.clear();
+      }
+      return null;
+    }
+    console.warn("Could not read custom game metadata:", error.message);
+    return null;
+  }
+}
+
+async function pathExistsAsync(filePath) {
+  try {
+    await fs.promises.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function tryReadFile(filePath) {
+  try {
+    return await fs.promises.readFile(filePath);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "EISDIR") {
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function getLocalIndexImgIdLookupAsync(localIndexDir) {
+  const gamesJsonPath = path.join(localIndexDir, "ascendara_games.json");
+  let stat;
+  try {
+    stat = await fs.promises.stat(gamesJsonPath);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      localIndexImgIdCache.delete(gamesJsonPath);
+      return null;
+    }
+    throw error;
+  }
+
+  const cached = localIndexImgIdCache.get(gamesJsonPath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached;
+  }
+
+  const loadKey = `${gamesJsonPath}:${stat.mtimeMs}:${stat.size}`;
+  let pending = localIndexImgIdPending.get(loadKey);
+  if (!pending) {
+    pending = (async () => {
+      const raw = await fs.promises.readFile(gamesJsonPath, "utf8");
+      const gamesData = JSON.parse(raw);
+      const games = Array.isArray(gamesData) ? gamesData : gamesData.games || [];
+      const byGameId = new Map();
+      const byLowerName = new Map();
+      for (const g of games) {
+        if (!g?.imgID) continue;
+        if (g.gameID && !byGameId.has(g.gameID)) {
+          byGameId.set(g.gameID, g.imgID);
+        }
+        const lowerName = (g.game || g.name || "").toLowerCase();
+        if (lowerName && !byLowerName.has(lowerName)) {
+          byLowerName.set(lowerName, g.imgID);
+        }
+      }
+      const entry = {
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        byGameId,
+        byLowerName,
+      };
+      localIndexImgIdCache.clear();
+      localIndexImgIdCache.set(gamesJsonPath, entry);
+      return entry;
+    })().finally(() => {
+      localIndexImgIdPending.delete(loadKey);
+    });
+    localIndexImgIdPending.set(loadKey, pending);
+  }
+  return await pending;
+}
+
 function findCustomGame(game, settings, selectedExecutable = null) {
   for (const directory of [
     settings.downloadDirectory,
     ...(settings.additionalDirectories || []),
   ].filter(Boolean)) {
-    try {
-      const data = JSON.parse(
-        fs.readFileSync(path.join(directory, "games.json"), "utf8")
-      );
-      const gameInfo = (data.games || []).find(
-        entry =>
-          entry.game === game &&
-          !entry._isDeleted &&
-          (!selectedExecutable || entry.executable === selectedExecutable)
-      );
-      if (gameInfo) return gameInfo;
-    } catch (error) {
-      if (error.code !== "ENOENT")
-        console.warn("Could not read custom game metadata:", error.message);
-    }
+    const byGame = getCustomGamesIndexSync(directory);
+    const matches = byGame?.get(game);
+    if (!matches) continue;
+    const gameInfo = selectedExecutable
+      ? matches.find(entry => entry.executable === selectedExecutable)
+      : matches[0];
+    if (gameInfo) return gameInfo;
+  }
+  return null;
+}
+
+async function findCustomGameAsync(game, settings, selectedExecutable = null) {
+  for (const directory of [
+    settings.downloadDirectory,
+    ...(settings.additionalDirectories || []),
+  ].filter(Boolean)) {
+    const byGame = await getCustomGamesIndexAsync(directory);
+    const matches = byGame?.get(game);
+    if (!matches) continue;
+    const gameInfo = selectedExecutable
+      ? matches.find(entry => entry.executable === selectedExecutable)
+      : matches[0];
+    if (gameInfo) return gameInfo;
   }
   return null;
 }
@@ -104,6 +305,48 @@ function getCustomGameDirectory(gameInfo, settings) {
           if (fs.existsSync(candidate)) {
             const stats = fs.lstatSync(candidate);
             if (stats.isSymbolicLink() || !stats.isDirectory()) return null;
+          }
+        }
+        return assetDirectory;
+      } catch (error) {
+        return null;
+      }
+    }
+    return null;
+  }
+  return typeof gameInfo.executable === "string" && gameInfo.executable
+    ? path.dirname(gameInfo.executable)
+    : null;
+}
+
+async function getCustomGameDirectoryAsync(gameInfo, settings) {
+  if (!gameInfo) return null;
+  if (gameInfo.assetDirectory || gameInfo.launcher) {
+    if (
+      typeof gameInfo.assetDirectory !== "string" ||
+      !path.isAbsolute(gameInfo.assetDirectory)
+    )
+      return null;
+    const assetDirectory = path.resolve(gameInfo.assetDirectory);
+    for (const directory of [
+      settings.downloadDirectory,
+      ...(settings.additionalDirectories || []),
+    ].filter(Boolean)) {
+      const root = path.resolve(directory);
+      const importedRoot = path.join(root, "games", "imported");
+      const relative = path.relative(importedRoot, assetDirectory);
+      if (!/^[a-zA-Z0-9_-]+$/.test(relative)) continue;
+      try {
+        for (const candidate of [
+          path.join(root, "games"),
+          importedRoot,
+          assetDirectory,
+        ]) {
+          try {
+            const stats = await fs.promises.lstat(candidate);
+            if (stats.isSymbolicLink() || !stats.isDirectory()) return null;
+          } catch (error) {
+            if (error.code !== "ENOENT") return null;
           }
         }
         return assetDirectory;
@@ -580,15 +823,15 @@ function registerGameHandlers() {
     ];
 
     // 1. Custom
-    const gameInfo = findCustomGame(game, settings);
-    gameDirectory = getCustomGameDirectory(gameInfo, settings);
+    const gameInfo = await findCustomGameAsync(game, settings);
+    gameDirectory = await getCustomGameDirectoryAsync(gameInfo, settings);
     if ((gameInfo?.launcher || gameInfo?.assetDirectory) && !gameDirectory) return false;
 
     // 2. Standard
     if (!gameDirectory) {
-      for (const dir of allDirectories) {
+      for (const dir of allDirectories.filter(Boolean)) {
         const stdDir = path.join(dir, sanitizeGameName(game));
-        if (fs.existsSync(stdDir)) {
+        if (await pathExistsAsync(stdDir)) {
           gameDirectory = stdDir;
           break;
         }
@@ -598,13 +841,14 @@ function registerGameHandlers() {
     if (gameDirectory) {
       // Start downloading (which first checks if the files exist)
       try {
-        fs.ensureDirSync(gameDirectory);
+        await fs.ensureDir(gameDirectory);
         const result = gameInfo?.launcher
           ? ["complete", "partial"].includes(
               await require("./launcher-import").ensureImportedAssets(gameInfo)
             )
           : await steamgrid.fetchGameAssets(game, gameDirectory, null);
         if (result) {
+          invalidateGameImageCache(game);
           // Notify all windows that assets were updated
           const { BrowserWindow } = require("electron");
           BrowserWindow.getAllWindows().forEach(win => {
@@ -1893,6 +2137,20 @@ function registerGameHandlers() {
     const settings = settingsManager.getSettings();
     if (!settings.downloadDirectory) return null;
 
+    const allDirectories = [
+      settings.downloadDirectory,
+      ...(settings.additionalDirectories || []),
+    ].filter(Boolean);
+    const cacheKey = `${type}\0${game}\0${allDirectories.join("\0")}`;
+    const cached = gameImagePathCache.get(cacheKey);
+    if (cached) {
+      gameImagePathCache.delete(cacheKey);
+      gameImagePathCache.set(cacheKey, cached);
+      const cachedBuffer = await tryReadFile(cached.filePath).catch(() => null);
+      if (cachedBuffer) return cachedBuffer.toString("base64");
+      gameImagePathCache.delete(cacheKey);
+    }
+
     // Define search patterns
     const legacyPatterns = [
       "header.ascendara.jpg",
@@ -1914,8 +2172,8 @@ function registerGameHandlers() {
     }
 
     // 1. Search in games.json (Custom Games)
-    const gameInfo = findCustomGame(game, settings);
-    const customDir = getCustomGameDirectory(gameInfo, settings);
+    const gameInfo = await findCustomGameAsync(game, settings);
+    const customDir = await getCustomGameDirectoryAsync(gameInfo, settings);
     if (customDir && gameInfo.assetDirectory && type === "header") {
       searchPatterns = [
         ...searchPatterns,
@@ -1931,13 +2189,14 @@ function registerGameHandlers() {
       ["grid", "header"].includes(type) &&
       path.basename(game) === game
     ) {
-      for (const directory of [
-        settings.downloadDirectory,
-        ...(settings.additionalDirectories || []),
-      ].filter(Boolean)) {
+      for (const directory of allDirectories) {
         for (const extension of [".jpg", ".png", ".jpeg"]) {
           const cover = path.join(directory, "games", `${game}.ascendara${extension}`);
-          if (fs.existsSync(cover)) return fs.readFileSync(cover).toString("base64");
+          const buffer = await tryReadFile(cover).catch(() => null);
+          if (buffer) {
+            cacheResolvedImagePath(cacheKey, cover, game);
+            return buffer.toString("base64");
+          }
         }
       }
     }
@@ -1945,28 +2204,27 @@ function registerGameHandlers() {
       try {
         for (const pattern of searchPatterns) {
           const p = path.join(customDir, pattern);
-          if (fs.existsSync(p)) {
-            const buffer = fs.readFileSync(p);
-            return Buffer.from(buffer).toString("base64");
+          const buffer = await tryReadFile(p);
+          if (buffer) {
+            cacheResolvedImagePath(cacheKey, p, game);
+            return buffer.toString("base64");
           }
         }
       } catch (e) {}
     }
     if (gameInfo?.launcher || gameInfo?.assetDirectory) return null;
 
-    // 2. Search in standard direcotries
-    const allDirectories = [
-      settings.downloadDirectory,
-      ...(settings.additionalDirectories || []),
-    ];
+    // 2. Search in standard directories
+    const sanitizedGame = sanitizeGameName(game);
     for (const dir of allDirectories) {
-      const stdDir = path.join(dir, sanitizeGameName(game));
-      if (fs.existsSync(stdDir)) {
+      const stdDir = path.join(dir, sanitizedGame);
+      if (await pathExistsAsync(stdDir)) {
         for (const pattern of searchPatterns) {
           const p = path.join(stdDir, pattern);
-          if (fs.existsSync(p)) {
-            const buffer = fs.readFileSync(p);
-            return Buffer.from(buffer).toString("base64");
+          const buffer = await tryReadFile(p).catch(() => null);
+          if (buffer) {
+            cacheResolvedImagePath(cacheKey, p, game);
+            return buffer.toString("base64");
           }
         }
       }
@@ -1974,14 +2232,15 @@ function registerGameHandlers() {
 
     // 3. Fallback: "games" folder (For custom images)
     const centralGamesDir = path.join(settings.downloadDirectory, "games");
-    if (fs.existsSync(centralGamesDir)) {
+    if (await pathExistsAsync(centralGamesDir)) {
       const baseName = `${game}.ascendara`;
       const exts = [".jpg", ".png", ".jpeg"];
       for (const ext of exts) {
         const p = path.join(centralGamesDir, baseName + ext);
-        if (fs.existsSync(p)) {
-          const buffer = fs.readFileSync(p);
-          return Buffer.from(buffer).toString("base64");
+        const buffer = await tryReadFile(p).catch(() => null);
+        if (buffer) {
+          cacheResolvedImagePath(cacheKey, p, game);
+          return buffer.toString("base64");
         }
       }
     }
@@ -2012,21 +2271,22 @@ function registerGameHandlers() {
       ) {
         return { success: false, error: "Invalid asset filename" };
       }
-      fs.ensureDirSync(gameDir);
+      await fs.ensureDir(gameDir);
 
       // Delete old assets with same type (e.g., old grid.ascendara.jpg)
       const assetType = filename.split(".")[0]; // grid, logo, or hero
       const oldPatterns = [`${assetType}.ascendara.jpg`, `${assetType}.ascendara.png`];
       for (const pattern of oldPatterns) {
         const oldPath = path.join(gameDir, pattern);
-        if (fs.existsSync(oldPath)) {
-          fs.unlinkSync(oldPath);
-        }
+        await fs.promises.unlink(oldPath).catch(error => {
+          if (error.code !== "ENOENT") throw error;
+        });
       }
 
       // Save new asset
       const assetPath = path.join(gameDir, filename);
-      fs.writeFileSync(assetPath, buffer);
+      await fs.promises.writeFile(assetPath, buffer);
+      invalidateGameImageCache(gameName);
 
       return { success: true, path: assetPath };
     } catch (error) {
@@ -2044,7 +2304,7 @@ function registerGameHandlers() {
     const { dir: gameDir } = findGameAssetDirectory(gameName, settings);
     if (gameDir && !force) {
       for (const name of ["grid.ascendara.jpg", "grid.ascendara.png"]) {
-        if (fs.existsSync(path.join(gameDir, name))) return null;
+        if (await pathExistsAsync(path.join(gameDir, name))) return null;
       }
     }
 
@@ -2066,23 +2326,27 @@ function registerGameHandlers() {
 
     try {
       if (gameDir) {
-        fs.ensureDirSync(gameDir);
+        await fs.ensureDir(gameDir);
         for (const name of ["grid.ascendara.jpg", "grid.ascendara.png"]) {
-          fs.removeSync(path.join(gameDir, name));
+          await fs.remove(path.join(gameDir, name));
         }
-        fs.writeFileSync(path.join(gameDir, "grid.ascendara.jpg"), buffer);
+        await fs.promises.writeFile(path.join(gameDir, "grid.ascendara.jpg"), buffer);
       } else {
         // Not installed (e.g. a favorite): same spot custom covers use
         if (path.basename(gameName) !== gameName) return null;
         const centralDir = path.join(settings.downloadDirectory, "games");
-        fs.ensureDirSync(centralDir);
-        fs.writeFileSync(path.join(centralDir, `${gameName}.ascendara.jpg`), buffer);
+        await fs.ensureDir(centralDir);
+        await fs.promises.writeFile(
+          path.join(centralDir, `${gameName}.ascendara.jpg`),
+          buffer
+        );
       }
     } catch (error) {
       console.error("[save-steam-cover] Error:", error);
       return null;
     }
 
+    invalidateGameImageCache(gameName);
     BrowserWindow.getAllWindows().forEach(win => {
       if (!win.isDestroyed()) {
         win.webContents.send("game-assets-updated", { game: gameName, success: true });
@@ -2105,14 +2369,15 @@ function registerGameHandlers() {
     const allDirectories = [
       settings.downloadDirectory,
       ...(settings.additionalDirectories || []),
-    ];
+    ].filter(Boolean);
     for (const dir of allDirectories) {
       const testDir = path.join(dir, sanitizedGame);
       const testInfoPath = path.join(testDir, `${sanitizedGame}.ascendara.json`);
-      if (fs.existsSync(testInfoPath)) {
+      const rawInfo = await tryReadFile(testInfoPath).catch(() => null);
+      if (rawInfo !== null) {
         gameDirectory = testDir;
         try {
-          gameInfo = JSON.parse(fs.readFileSync(testInfoPath, "utf8"));
+          gameInfo = JSON.parse(rawInfo.toString("utf8"));
         } catch (e) {}
         break;
       }
@@ -2123,12 +2388,12 @@ function registerGameHandlers() {
     // Check if header image already exists (race condition guard)
     let files = [];
     try {
-      files = fs.readdirSync(gameDirectory);
+      files = await fs.promises.readdir(gameDirectory);
     } catch (e) {}
     const existingHeader = files.find(f => f.startsWith("header.ascendara"));
     if (existingHeader) {
-      const buffer = fs.readFileSync(path.join(gameDirectory, existingHeader));
-      return Buffer.from(buffer).toString("base64");
+      const buffer = await fs.promises.readFile(path.join(gameDirectory, existingHeader));
+      return buffer.toString("base64");
     }
 
     const gameID = gameInfo?.gameID;
@@ -2137,39 +2402,35 @@ function registerGameHandlers() {
 
     // 1. Try local index: find imgID by matching gameID in ascendara_games.json
     if (settings.localIndex) {
-      const gamesJsonPath = path.join(settings.localIndex, "ascendara_games.json");
-      if (fs.existsSync(gamesJsonPath)) {
-        try {
-          const gamesData = JSON.parse(fs.readFileSync(gamesJsonPath, "utf8"));
-          const games = Array.isArray(gamesData) ? gamesData : gamesData.games || [];
+      try {
+        const lookup = await getLocalIndexImgIdLookupAsync(settings.localIndex);
+        if (lookup) {
           let imgID = null;
           if (gameID) {
-            const match = games.find(g => g.gameID === gameID);
-            if (match?.imgID) imgID = match.imgID;
+            imgID = lookup.byGameId.get(gameID) || null;
           }
           if (!imgID) {
-            const match = games.find(
-              g => (g.game || g.name || "").toLowerCase() === gameName.toLowerCase()
-            );
-            if (match?.imgID) imgID = match.imgID;
+            imgID = lookup.byLowerName.get(gameName.toLowerCase()) || null;
           }
           if (imgID) {
             const localImagePath = path.join(settings.localIndex, "imgs", `${imgID}.jpg`);
-            if (fs.existsSync(localImagePath)) {
-              imageBuffer = fs.readFileSync(localImagePath);
+            const localBuffer = await tryReadFile(localImagePath).catch(() => null);
+            if (localBuffer) {
+              imageBuffer = localBuffer;
               headerImagePath = path.join(gameDirectory, "header.ascendara.jpg");
               await fs.promises.writeFile(headerImagePath, imageBuffer);
+              invalidateGameImageCache(gameName);
               console.log(
                 `[repair-game-image] Restored header from local index for: ${gameName}`
               );
             }
           }
-        } catch (e) {
-          console.warn(
-            `[repair-game-image] Local index lookup failed for ${gameName}:`,
-            e.message
-          );
         }
+      } catch (e) {
+        console.warn(
+          `[repair-game-image] Local index lookup failed for ${gameName}:`,
+          e.message
+        );
       }
     }
 
@@ -2189,6 +2450,7 @@ function registerGameHandlers() {
           const ext = getExtensionFromMimeType(mimeType);
           headerImagePath = path.join(gameDirectory, `header.ascendara${ext}`);
           await fs.promises.writeFile(headerImagePath, imageBuffer);
+          invalidateGameImageCache(gameName);
           console.log(
             `[repair-game-image] Restored header from SteamGridDB for: ${gameName}`
           );
@@ -2202,7 +2464,7 @@ function registerGameHandlers() {
     }
 
     if (imageBuffer) {
-      return Buffer.from(imageBuffer).toString("base64");
+      return imageBuffer.toString("base64");
     }
     return null;
   });
@@ -2880,4 +3142,10 @@ module.exports = {
   createStartMenuShortcut,
   validateGameExecutable,
   findGameAssetDirectory,
+  findCustomGame,
+  findCustomGameAsync,
+  getCustomGameDirectory,
+  getCustomGameDirectoryAsync,
+  invalidateGameImageCache,
+  clearArtworkCaches,
 };
