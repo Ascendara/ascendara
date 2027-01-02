@@ -51,6 +51,97 @@ const isLinuxHost = process.platform === "linux";
 const LINUX_EXECUTABLE_RE = /\.(x86_64|x86|amd64|arm64|aarch64|bin|appimage|sh)$/i;
 const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 
+const INITIAL_LOG_CHUNK_BYTES = 64 * 1024;
+const MAX_LOG_CHUNK_BYTES = 512 * 1024;
+const MAX_LOG_TAIL_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Tail-seek the last `lines` newline-delimited lines from a UTF-8 log file
+ * without loading the full file into memory.
+ */
+async function readLastLines(filePath, lines = 200) {
+  const targetLines = Number.isFinite(Number(lines)) ? Math.floor(Number(lines)) : 200;
+  if (targetLines <= 0) return "";
+
+  let handle;
+  try {
+    handle = await fs.promises.open(filePath, "r");
+  } catch (err) {
+    if (err.code === "ENOENT") return "";
+    throw err;
+  }
+
+  try {
+    const { size } = await handle.stat();
+    if (size === 0) return "";
+
+    let position = size;
+    let chunkSize = INITIAL_LOG_CHUNK_BYTES;
+    let totalRead = 0;
+    let newlineCount = 0;
+    const chunks = [];
+
+    while (position > 0 && totalRead < MAX_LOG_TAIL_BYTES) {
+      const remainingBudget = MAX_LOG_TAIL_BYTES - totalRead;
+      const toRead = Math.min(chunkSize, position, remainingBudget);
+      position -= toRead;
+
+      const buffer = Buffer.allocUnsafe(toRead);
+      let filled = 0;
+      while (filled < toRead) {
+        const { bytesRead } = await handle.read(
+          buffer,
+          filled,
+          toRead - filled,
+          position + filled
+        );
+        if (bytesRead === 0) break;
+        filled += bytesRead;
+      }
+      const chunk = filled === toRead ? buffer : buffer.subarray(0, filled);
+      totalRead += chunk.length;
+
+      // Scan backwards for 0x0A ('\n'), which never occurs inside multi-byte UTF-8
+      let cutIndex = -1;
+      for (let i = chunk.length - 1; i >= 0; i--) {
+        if (chunk[i] === 0x0a) {
+          newlineCount++;
+          if (newlineCount === targetLines) {
+            cutIndex = i + 1;
+            break;
+          }
+        }
+      }
+
+      if (cutIndex !== -1) {
+        chunks.push(chunk.subarray(cutIndex));
+        break;
+      }
+
+      chunks.push(chunk);
+      if (chunk.length < toRead) break;
+      chunkSize = Math.min(chunkSize * 2, MAX_LOG_CHUNK_BYTES);
+    }
+
+    chunks.reverse();
+    let result = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+
+    // If capped mid-file (not at offset 0 and not after 0x0A), skip any leading
+    // UTF-8 continuation bytes so decoding never emits a replacement character.
+    if (position > 0 && newlineCount < targetLines) {
+      let offset = 0;
+      while (offset < result.length && (result[offset] & 0xc0) === 0x80) {
+        offset++;
+      }
+      if (offset > 0) result = result.subarray(offset);
+    }
+
+    return result.toString("utf-8");
+  } finally {
+    await handle.close();
+  }
+}
+
 async function isElfBinary(filePath) {
   let handle;
   try {
@@ -1111,10 +1202,7 @@ function registerMiscHandlers() {
         "Ascendara by tagoWorks",
         "downloadmanager.log"
       );
-      if (!fs.existsSync(logPath)) return "";
-      const content = await fs.promises.readFile(logPath, "utf-8");
-      const all = content.split("\n");
-      return all.slice(-lines).join("\n");
+      return await readLastLines(logPath, lines);
     } catch (err) {
       return `[Error reading log: ${err.message}]`;
     }
@@ -3210,4 +3298,5 @@ function registerMiscHandlers() {
 
 module.exports = {
   registerMiscHandlers,
+  readLastLines,
 };

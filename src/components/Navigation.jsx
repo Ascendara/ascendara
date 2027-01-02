@@ -262,19 +262,34 @@ const Navigation = memo(({ items }) => {
   }, [t, settings, debridNavVisible]);
 
   useEffect(() => {
+    let timeout = null;
+    let canceled = false;
+
+    const updateCount = count => {
+      if (count !== downloadCountRef.current) {
+        downloadCountRef.current = count;
+        setDownloadCount(count);
+      }
+    };
+
+    if (!settings?.downloadDirectory) {
+      updateCount(0);
+      return undefined;
+    }
+
     const checkDownloaderStatus = async () => {
-      if (!settings?.downloadDirectory || settings.downloadDirectory === "") return;
       try {
-        const games = await window.electron.getGames();
-        if (!games || !Array.isArray(games)) {
-          if (downloadCountRef.current !== 0) {
-            downloadCountRef.current = 0;
-            setDownloadCount(0);
-          }
+        const active =
+          typeof window.electron?.getDownloads === "function"
+            ? await window.electron.getDownloads()
+            : await window.electron?.getGames?.();
+        if (canceled) return;
+        if (!Array.isArray(active)) {
+          updateCount(0);
           return;
         }
-        const downloadingGames = games.filter(game => {
-          const { downloadingData } = game;
+        const count = active.filter(item => {
+          const { downloadingData } = item;
           return (
             downloadingData &&
             (downloadingData.downloading ||
@@ -282,22 +297,16 @@ const Navigation = memo(({ items }) => {
               downloadingData.updating ||
               downloadingData.error)
           );
-        });
-        const count = downloadingGames.length;
-        // Only update state if count changed to prevent unnecessary rerenders
-        if (count !== downloadCountRef.current) {
-          downloadCountRef.current = count;
-          setDownloadCount(count);
-        }
+        }).length;
+        updateCount(count);
       } catch (error) {
         console.error("Error checking downloading games:", error);
       }
     };
 
-    // Poll quickly only while something is downloading; download events and
-    // page changes trigger an immediate recheck in between.
-    let timeout = null;
-    let canceled = false;
+    // Poll quickly only while something is downloading; download IPC events and
+    // Downloads page updates trigger immediate refreshes without re-scanning on
+    // every route transition.
     const schedule = () => {
       clearTimeout(timeout);
       if (canceled) return;
@@ -318,19 +327,28 @@ const Navigation = memo(({ items }) => {
     const handleProgress = () => {
       if (downloadCountRef.current === 0 && Date.now() - lastCheck > 2000) recheck();
     };
+    const handleDownloadCountEvent = event => {
+      const nextCount = Number(event?.detail);
+      if (!Number.isFinite(nextCount) || nextCount < 0) return;
+      const prevCount = downloadCountRef.current;
+      updateCount(nextCount);
+      if (prevCount > 0 !== nextCount > 0) schedule();
+    };
 
     recheck();
     const unsubProgress = window.electron.onDownloadProgress?.(handleProgress);
     const unsubComplete = window.electron.onDownloadComplete?.(recheck);
     const unsubError = window.electron.onDownloadError?.(recheck);
+    window.addEventListener("ascendara:download-count", handleDownloadCountEvent);
     return () => {
       canceled = true;
       clearTimeout(timeout);
       if (typeof unsubProgress === "function") unsubProgress();
       if (typeof unsubComplete === "function") unsubComplete();
       if (typeof unsubError === "function") unsubError();
+      window.removeEventListener("ascendara:download-count", handleDownloadCountEvent);
     };
-  }, [settings?.downloadDirectory, location.pathname]);
+  }, [settings?.downloadDirectory]);
 
   useEffect(() => {
     const handleResize = () => {

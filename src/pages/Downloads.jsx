@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, memo, useCallback } from "react";
+import React, { useState, useEffect, useRef, memo, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   canRetryExtraction,
@@ -92,6 +92,7 @@ import { freedByPause, isDownloadHalted } from "@/services/downloads/downloadSta
 import { useDownloadStall } from "@/hooks/useDownloadStall";
 import CloudTorrentList, { useCloudTorrents } from "@/components/debrid/CloudTorrentList";
 import { blockGamePageNavigation } from "@/lib/gamePageAccess";
+import { heroImageCache } from "@/lib/gameImageCache";
 
 // Helper function to check if download speed is above 50 MB/s
 const isHighSpeed = speedString => {
@@ -455,6 +456,20 @@ const IDLE_COMMAND_CHECK_INTERVAL = 15000;
 // Games whose download start is already marked on the graph (pausing keeps them here).
 const graphedDownloads = new Set();
 
+const IDLE_DISK_STATE = {
+  extracting: 0,
+  reported: false,
+  read: 0,
+  write: 0,
+  speed: 0,
+  fileRate: 0,
+  percent: 0,
+  filesDone: 0,
+  filesTotal: 0,
+  files: false,
+  extract: 0,
+};
+
 const Downloads = () => {
   const navigate = useNavigate();
   const { t } = useLanguage();
@@ -684,13 +699,16 @@ const Downloads = () => {
   const targetSpeedRef = useRef(0);
   // What the extracting games are doing: speed (MB/s, or files/s when the archive
   // tool gives no sizes), and disk read/write when the downloader reports them.
-  const diskRef = useRef({ extract: 0, read: 0, write: 0 });
-  const [disk, setDisk] = useState({ extracting: 0 });
+  const diskRef = useRef(IDLE_DISK_STATE);
+  const [disk, setDisk] = useState(IDLE_DISK_STATE);
   // Track the actual peak speed separately (persists until page refresh or no active downloads)
   const [peakSpeed, setPeakSpeed] = useState(() => {
     const savedPeak = localStorage.getItem("peakSpeed");
-    return savedPeak ? parseFloat(savedPeak) : 0;
+    const parsed = savedPeak ? parseFloat(savedPeak) : 0;
+    return Number.isFinite(parsed) ? parsed : 0;
   });
+  const peakSpeedRef = useRef(peakSpeed);
+  const lastBadgeCountRef = useRef(null);
 
   const normalizeSpeed = speed => {
     const match = String(speed || "").match(/([\d.]+)\s*(B|KB|MB|GB|TB)\/s/i);
@@ -708,7 +726,22 @@ const Downloads = () => {
       if (disposed || fetching) return;
       fetching = true;
       try {
-        const games = await window.electron.getGames();
+        const idlePrevious =
+          downloadingGamesRef.current.length === 0 &&
+          completedGamesRef.current.size === 0 &&
+          fadingGamesRef.current.size === 0 &&
+          resumingDownloadsRef.current.size === 0;
+        let games;
+        if (idlePrevious && typeof window.electron.getDownloads === "function") {
+          const active = await window.electron.getDownloads();
+          if (disposed) return;
+          games =
+            Array.isArray(active) && active.length === 0
+              ? []
+              : await window.electron.getGames();
+        } else {
+          games = await window.electron.getGames();
+        }
         if (disposed) return;
         const downloading = games.filter(game => {
           const { downloadingData } = game;
@@ -860,9 +893,45 @@ const Downloads = () => {
           }
         });
 
+        // Reuse previous object references for unchanged cards so memo(DownloadCard)
+        // skips re-rendering paused/idle cards on every 1s poll tick.
+        const prevByKey = new Map(prevGames.map(g => [`${g.game}-${g.executable}`, g]));
+        const stabilizedGames = allGames.map(nextGame => {
+          const prevGame = prevByKey.get(`${nextGame.game}-${nextGame.executable}`);
+          if (prevGame && JSON.stringify(prevGame) === JSON.stringify(nextGame)) {
+            return prevGame;
+          }
+          return nextGame;
+        });
+
         // Update the ref BEFORE setting state to prevent stale reads
-        downloadingGamesRef.current = allGames;
-        setDownloadingGames(allGames);
+        downloadingGamesRef.current = stabilizedGames;
+        setDownloadingGames(prev => {
+          if (prev.length === 0 && stabilizedGames.length === 0) return prev;
+          if (
+            prev.length === stabilizedGames.length &&
+            prev.every((item, idx) => item === stabilizedGames[idx])
+          ) {
+            return prev;
+          }
+          return stabilizedGames;
+        });
+
+        // Sync Navigation badge count immediately without triggering extra scans
+        const badgeCount = downloading.filter(
+          ({ downloadingData }) =>
+            downloadingData &&
+            (downloadingData.downloading ||
+              downloadingData.extracting ||
+              downloadingData.updating ||
+              downloadingData.error)
+        ).length;
+        if (badgeCount !== lastBadgeCountRef.current) {
+          lastBadgeCountRef.current = badgeCount;
+          window.dispatchEvent(
+            new CustomEvent("ascendara:download-count", { detail: badgeCount })
+          );
+        }
 
         let totalSpeedNum = 0;
         let activeCount = 0;
@@ -931,7 +1000,21 @@ const Downloads = () => {
             ? diskNow.fileRate
             : diskNow.speed;
         diskRef.current = diskNow;
-        setDisk(diskNow);
+        setDisk(prev =>
+          prev.extracting === diskNow.extracting &&
+          prev.reported === diskNow.reported &&
+          prev.read === diskNow.read &&
+          prev.write === diskNow.write &&
+          prev.speed === diskNow.speed &&
+          prev.fileRate === diskNow.fileRate &&
+          prev.percent === diskNow.percent &&
+          prev.filesDone === diskNow.filesDone &&
+          prev.filesTotal === diskNow.filesTotal &&
+          prev.files === diskNow.files &&
+          prev.extract === diskNow.extract
+            ? prev
+            : diskNow
+        );
 
         // Start/stop command checking based on download count
         hasLiveDownloadRef.current = downloading.some(
@@ -949,17 +1032,13 @@ const Downloads = () => {
         const formattedSpeed = `${totalSpeedNum.toFixed(2)} MB/s`;
         setTotalSpeed(formattedSpeed);
 
-        // Update peak speed if current speed is higher
-        setPeakSpeed(prevPeak => {
-          const newPeak = Math.max(prevPeak, totalSpeedNum);
-          localStorage.setItem("peakSpeed", newPeak.toString());
-          return newPeak;
-        });
-
-        // Reset peak when no active downloads
-        if (activeCount === 0) {
-          setPeakSpeed(0);
-          localStorage.setItem("peakSpeed", "0");
+        // Only persist peakSpeed when it actually changes (resetting to 0 when idle)
+        const nextPeak =
+          activeCount === 0 ? 0 : Math.max(peakSpeedRef.current, totalSpeedNum);
+        if (nextPeak !== peakSpeedRef.current) {
+          peakSpeedRef.current = nextPeak;
+          setPeakSpeed(nextPeak);
+          localStorage.setItem("peakSpeed", nextPeak.toString());
         }
 
         // The queue waits until no download is downloading, unpacking or
@@ -1041,198 +1120,218 @@ const Downloads = () => {
     };
   }, [downloadingGames.length]);
 
-  const handlePauseDownload = async game => {
-    setStoppingDownloads(prev => new Set([...prev, game.game]));
-    try {
-      const result = await window.electron.stopDownload(game.game, false);
-      if (!result) {
-        throw new Error("Failed to pause download");
-      }
-      toast.success(t("downloads.pauseSuccess"));
-      // Trigger immediate sync to update monitor endpoint
-      forceSyncDownloads();
-    } catch (error) {
-      console.error("Error pausing download:", error);
-      toast.error(t("downloads.errors.pauseFailed"), {
-        variant: "destructive",
-      });
-    } finally {
-      setStoppingDownloads(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(game.game);
-        return newSet;
-      });
-    }
-  };
-
-  const executeKillDownload = async (game, deleteFiles = true) => {
-    console.log("Executing kill download for:", game, "deleteFiles:", deleteFiles);
-    setStoppingDownloads(prev => new Set([...prev, game.game]));
-    setQueuedDownloads(removeQueuedResume(game.game));
-    try {
-      const result = await window.electron.stopDownload(game.game, deleteFiles, true);
-      console.log("Kill download result:", result);
-      if (!result) {
-        throw new Error("Failed to kill download");
-      }
-      if (deleteFiles) {
-        // Clear the cached download data since the download is being deleted
-        clearCachedDownloadData(game.game);
-      }
-      setDownloadingGames(prev => prev.filter(g => g.game !== game.game));
-      toast.success(
-        deleteFiles ? t("downloads.killSuccess") : t("downloads.killSuccessKeepFiles")
-      );
-
-      // Wait for the download to be fully removed from filesystem
-      // before syncing, so the sync reflects the removal
-      console.log("[Downloads] Waiting 1s for filesystem cleanup before sync...");
-      await new Promise(resolve => setTimeout(resolve, 1000));
-
-      // Trigger immediate sync to update monitor endpoint
-      console.log("[Downloads] Syncing after manual kill...");
-      forceSyncDownloads();
-    } catch (error) {
-      console.error("Error killing download:", error);
-      toast.error(t("downloads.errors.killFailed"), {
-        variant: "destructive",
-      });
-    } finally {
-      setStoppingDownloads(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(game.game);
-        return newSet;
-      });
-    }
-  };
-
-  const handleResumeDownload = async game => {
-    // Check if there's an active download OR another download is currently resuming
-    const hasActive = downloadingGames.some(
-      g => g.downloadingData?.downloading && g.game !== game.game
-    );
-    const hasResuming = resumingDownloads.size > 0 && !resumingDownloads.has(game.game);
-
-    // If there's an active download or another resuming download and user doesn't have Ascend, show warning
-    if ((hasActive || hasResuming) && !isAuthenticated) {
-      toast(t("downloads.ascendRequired.title"), {
-        description: t("downloads.ascendRequired.description"),
-        action: {
-          label: t("downloads.ascendRequired.learnMore"),
-          onClick: () => navigate("/ascend"),
-        },
-      });
-      return;
-    }
-
-    // Proceed with resume
-    await executeResumeDownload(game);
-  };
-
-  // A paused download waits in the queue instead of running alongside the others
-  const handleQueueResume = game => {
-    if (!isAuthenticated && getDownloadQueue().length >= 1) {
-      toast.error(t("download.toast.downloadQueueLimit"));
-      return;
-    }
-    queueResume(game);
-    setQueuedDownloads(getDownloadQueue());
-    toast.success(t("download.toast.downloadQueued"));
-  };
-
-  const executeResumeDownload = async game => {
-    setQueuedDownloads(removeQueuedResume(game.game));
-    setResumingDownloads(prev => new Set([...prev, game.game]));
-    try {
-      const result = await window.electron.resumeDownload(game.game);
-      if (result.success) {
-        toast.success(t("downloads.resumeSuccess"));
+  const handlePauseDownload = useCallback(
+    async game => {
+      setStoppingDownloads(prev => new Set([...prev, game.game]));
+      try {
+        const result = await window.electron.stopDownload(game.game, false);
+        if (!result) {
+          throw new Error("Failed to pause download");
+        }
+        toast.success(t("downloads.pauseSuccess"));
         // Trigger immediate sync to update monitor endpoint
         forceSyncDownloads();
-        // Keep in resuming state until download actually starts (check every 500ms)
-        const checkInterval = setInterval(() => {
-          const currentGames = downloadingGamesRef.current;
-          const gameRestarted = currentGames.some(
-            g => g.game === game.game && g.downloadingData?.downloading
-          );
+      } catch (error) {
+        console.error("Error pausing download:", error);
+        toast.error(t("downloads.errors.pauseFailed"), {
+          variant: "destructive",
+        });
+      } finally {
+        setStoppingDownloads(prev => {
+          const newSet = new Set(prev);
+          newSet.delete(game.game);
+          return newSet;
+        });
+      }
+    },
+    [t]
+  );
 
-          if (gameRestarted) {
+  const executeKillDownload = useCallback(
+    async (game, deleteFiles = true) => {
+      console.log("Executing kill download for:", game, "deleteFiles:", deleteFiles);
+      setStoppingDownloads(prev => new Set([...prev, game.game]));
+      setQueuedDownloads(removeQueuedResume(game.game));
+      try {
+        const result = await window.electron.stopDownload(game.game, deleteFiles, true);
+        console.log("Kill download result:", result);
+        if (!result) {
+          throw new Error("Failed to kill download");
+        }
+        if (deleteFiles) {
+          // Clear the cached download data since the download is being deleted
+          clearCachedDownloadData(game.game);
+        }
+        setDownloadingGames(prev => prev.filter(g => g.game !== game.game));
+        toast.success(
+          deleteFiles ? t("downloads.killSuccess") : t("downloads.killSuccessKeepFiles")
+        );
+
+        // Wait for the download to be fully removed from filesystem
+        // before syncing, so the sync reflects the removal
+        console.log("[Downloads] Waiting 1s for filesystem cleanup before sync...");
+        await new Promise(resolve => setTimeout(resolve, 1000));
+
+        // Trigger immediate sync to update monitor endpoint
+        console.log("[Downloads] Syncing after manual kill...");
+        forceSyncDownloads();
+      } catch (error) {
+        console.error("Error killing download:", error);
+        toast.error(t("downloads.errors.killFailed"), {
+          variant: "destructive",
+        });
+      } finally {
+        setStoppingDownloads(prev => {
+          const newSet = new Set(prev);
+          newSet.delete(game.game);
+          return newSet;
+        });
+      }
+    },
+    [t]
+  );
+
+  const executeResumeDownload = useCallback(
+    async game => {
+      setQueuedDownloads(removeQueuedResume(game.game));
+      setResumingDownloads(prev => new Set([...prev, game.game]));
+      try {
+        const result = await window.electron.resumeDownload(game.game);
+        if (result.success) {
+          toast.success(t("downloads.resumeSuccess"));
+          // Trigger immediate sync to update monitor endpoint
+          forceSyncDownloads();
+          // Keep in resuming state until download actually starts (check every 500ms)
+          const checkInterval = setInterval(() => {
+            const currentGames = downloadingGamesRef.current;
+            const gameRestarted = currentGames.some(
+              g => g.game === game.game && g.downloadingData?.downloading
+            );
+
+            if (gameRestarted) {
+              clearInterval(checkInterval);
+              setResumingDownloads(prev => {
+                const newSet = new Set(prev);
+                newSet.delete(game.game);
+                return newSet;
+              });
+              // Sync again when download actually restarts
+              forceSyncDownloads();
+            }
+          }, 500);
+
+          // Fallback: clear after 5 seconds even if download hasn't started
+          setTimeout(() => {
             clearInterval(checkInterval);
             setResumingDownloads(prev => {
               const newSet = new Set(prev);
               newSet.delete(game.game);
               return newSet;
             });
-            // Sync again when download actually restarts
-            forceSyncDownloads();
-          }
-        }, 500);
-
-        // Fallback: clear after 5 seconds even if download hasn't started
-        setTimeout(() => {
-          clearInterval(checkInterval);
+          }, 5000);
+        } else {
           setResumingDownloads(prev => {
             const newSet = new Set(prev);
             newSet.delete(game.game);
             return newSet;
           });
-        }, 5000);
-      } else {
+          toast.error(t("downloads.resumeError"), {
+            description: result.error || t("downloads.resumeErrorDescription"),
+          });
+        }
+      } catch (error) {
+        console.error("Error resuming download:", error);
         setResumingDownloads(prev => {
           const newSet = new Set(prev);
           newSet.delete(game.game);
           return newSet;
         });
         toast.error(t("downloads.resumeError"), {
-          description: result.error || t("downloads.resumeErrorDescription"),
+          description: error.message,
         });
       }
-    } catch (error) {
-      console.error("Error resuming download:", error);
-      setResumingDownloads(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(game.game);
-        return newSet;
-      });
-      toast.error(t("downloads.resumeError"), {
-        description: error.message,
-      });
-    }
-  };
+    },
+    [t]
+  );
 
-  const handleRetryDownload = async game => {
-    // An expired link is replaced and the download continues where it was
-    const refreshed = await window.electron.refreshDownloadLink(game.game);
-    if (refreshed?.success) return;
-    if (refreshed?.offline) {
-      toast.error(t("downloads.resumeError"), { description: refreshed.error });
-      return;
-    }
-    if (blockGamePageNavigation(settings, t)) return;
-    // Try to get cached download data for this game
-    const cachedData = getCachedDownloadData(game.game);
+  const handleResumeDownload = useCallback(
+    async game => {
+      // Check if there's an active download OR another download is currently resuming
+      const hasActive = downloadingGamesRef.current.some(
+        g => g.downloadingData?.downloading && g.game !== game.game
+      );
+      const hasResuming =
+        resumingDownloadsRef.current.size > 0 &&
+        !resumingDownloadsRef.current.has(game.game);
 
-    if (cachedData) {
-      await window.electron.deleteGameDirectory(game.game);
-      clearCachedDownloadData(game.game);
+      // If there's an active download or another resuming download and user doesn't have Ascend, show warning
+      if ((hasActive || hasResuming) && !isAuthenticated) {
+        toast(t("downloads.ascendRequired.title"), {
+          description: t("downloads.ascendRequired.description"),
+          action: {
+            label: t("downloads.ascendRequired.learnMore"),
+            onClick: () => navigate("/ascend"),
+          },
+        });
+        return;
+      }
 
-      setDownloadingGames(prev => prev.filter(g => g.game !== game.game));
+      // Proceed with resume
+      await executeResumeDownload(game);
+    },
+    [isAuthenticated, navigate, t, executeResumeDownload]
+  );
 
-      navigate("/download", {
-        state: {
-          gameData: cachedData,
-        },
-      });
-    } else {
-      toast.error(t("downloads.retryDataNotAvailable"));
-      await window.electron.deleteGameDirectory(game.game);
-      setDownloadingGames(prev => prev.filter(g => g.game !== game.game));
-    }
-  };
+  // A paused download waits in the queue instead of running alongside the others
+  const handleQueueResume = useCallback(
+    game => {
+      if (!isAuthenticated && getDownloadQueue().length >= 1) {
+        toast.error(t("download.toast.downloadQueueLimit"));
+        return;
+      }
+      queueResume(game);
+      setQueuedDownloads(getDownloadQueue());
+      toast.success(t("download.toast.downloadQueued"));
+    },
+    [isAuthenticated, t]
+  );
 
-  const handleOpenFolder = async game => {
+  const handleRetryDownload = useCallback(
+    async game => {
+      // An expired link is replaced and the download continues where it was
+      const refreshed = await window.electron.refreshDownloadLink(game.game);
+      if (refreshed?.success) return;
+      if (refreshed?.offline) {
+        toast.error(t("downloads.resumeError"), { description: refreshed.error });
+        return;
+      }
+      if (blockGamePageNavigation(settingsRef.current, t)) return;
+      // Try to get cached download data for this game
+      const cachedData = getCachedDownloadData(game.game);
+
+      if (cachedData) {
+        await window.electron.deleteGameDirectory(game.game);
+        clearCachedDownloadData(game.game);
+
+        setDownloadingGames(prev => prev.filter(g => g.game !== game.game));
+
+        navigate("/download", {
+          state: {
+            gameData: cachedData,
+          },
+        });
+      } else {
+        toast.error(t("downloads.retryDataNotAvailable"));
+        await window.electron.deleteGameDirectory(game.game);
+        setDownloadingGames(prev => prev.filter(g => g.game !== game.game));
+      }
+    },
+    [navigate, t]
+  );
+
+  const handleOpenFolder = useCallback(async game => {
     await window.electron.openGameDirectory(game.game);
-  };
+  }, []);
 
   const currentSpeed = parseFloat(totalSpeed) || 0;
   const highSpeed = isHighSpeed(totalSpeed);
@@ -1279,12 +1378,15 @@ const Downloads = () => {
     downloadingGames.length > 0 &&
     downloadingGames.every(game => game.downloadingData?.stopped);
   const filesPerSecond = `${t("downloads.files", "files")}/s`;
-  const graphLabels = {
-    extract: t("downloads.extractionSpeed", "Extraction"),
-    read: t("downloads.diskRead", "Read"),
-    write: t("downloads.diskWrite", "Write"),
-    filesUnit: filesPerSecond,
-  };
+  const graphLabels = useMemo(
+    () => ({
+      extract: t("downloads.extractionSpeed", "Extraction"),
+      read: t("downloads.diskRead", "Read"),
+      write: t("downloads.diskWrite", "Write"),
+      filesUnit: filesPerSecond,
+    }),
+    [t, filesPerSecond]
+  );
   const extractReadouts = !extractMode
     ? []
     : disk.reported
@@ -1486,14 +1588,12 @@ const Downloads = () => {
                         ? torboxStates[game.torboxWebdownloadId]
                         : undefined
                     }
-                    onPause={() => handlePauseDownload(game)}
-                    onKill={deleteFiles => executeKillDownload(game, deleteFiles)}
-                    onResume={() => handleResumeDownload(game)}
-                    onQueue={
-                      canQueueResume(game) ? () => handleQueueResume(game) : undefined
-                    }
-                    onRetry={() => handleRetryDownload(game)}
-                    onOpenFolder={() => handleOpenFolder(game)}
+                    onPause={handlePauseDownload}
+                    onKill={executeKillDownload}
+                    onResume={handleResumeDownload}
+                    onQueue={canQueueResume(game) ? handleQueueResume : undefined}
+                    onRetry={handleRetryDownload}
+                    onOpenFolder={handleOpenFolder}
                     isStopping={stoppingDownloads.has(game.game)}
                     isResuming={resumingDownloads.has(game.game)}
                     isCompleted={
@@ -1603,7 +1703,7 @@ const Downloads = () => {
   );
 };
 
-const DownloadCard = ({
+const DownloadCardContent = ({
   game,
   onPause,
   onKill,
@@ -1638,7 +1738,9 @@ const DownloadCard = ({
   };
   const [confirmingKill, setConfirmingKill] = useState(false);
   const [showLargeFileNotice, setShowLargeFileNotice] = useState(false);
-  const [heroImage, setHeroImage] = useState(null);
+  const [heroImage, setHeroImage] = useState(() =>
+    game?.game ? heroImageCache.get(game.game) || null : null
+  );
   const [logDialogOpen, setLogDialogOpen] = useState(false);
   const [logContent, setLogContent] = useState("");
   const [logLoading, setLogLoading] = useState(false);
@@ -1673,13 +1775,29 @@ const DownloadCard = ({
 
   useEffect(() => {
     const gameName = game?.game;
-    if (!gameName) return;
+    if (!gameName) {
+      setHeroImage(null);
+      return;
+    }
+    const cached = heroImageCache.get(gameName);
+    if (cached) {
+      setHeroImage(cached);
+      return;
+    }
+    setHeroImage(null);
+    let cancelled = false;
     window.electron
       .getGameImage(gameName, "hero")
       .then(b64 => {
-        if (b64) setHeroImage(`data:image/jpeg;base64,${b64}`);
+        if (!b64) return;
+        const dataUrl = `data:image/jpeg;base64,${b64}`;
+        heroImageCache.set(gameName, dataUrl);
+        if (!cancelled) setHeroImage(dataUrl);
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [game?.game]);
 
   // The log belongs to the extraction; close it when that ends.
@@ -2112,7 +2230,7 @@ const DownloadCard = ({
     }
     setIsSubmittingRecovery(false);
     if (canRetryExtraction(game)) await handleRetryExtraction();
-    else onRetry();
+    else onRetry(game);
   };
 
   const rawProgress = parseFloat(downloadingData?.progressCompleted);
@@ -2282,14 +2400,14 @@ const DownloadCard = ({
                 <IconAction
                   label={t("downloads.addToQueue")}
                   icon={ListPlus}
-                  onClick={onQueue}
+                  onClick={() => onQueue(game)}
                   disabled={isResuming || isStopping}
                 />
               )}
               {isStopped ? (
                 <Button
                   size="sm"
-                  onClick={onResume}
+                  onClick={() => onResume(game)}
                   disabled={isResuming || isStopping}
                   className="mr-1 h-8 gap-1.5 text-secondary"
                 >
@@ -2308,7 +2426,7 @@ const DownloadCard = ({
                   <IconAction
                     label={t("downloads.actions.pauseDownload")}
                     icon={Pause}
-                    onClick={onPause}
+                    onClick={() => onPause(game)}
                     disabled={isStopping || isResuming}
                     spinning={isStopping}
                   />
@@ -2318,7 +2436,7 @@ const DownloadCard = ({
                 <IconAction
                   label={t("downloads.actions.openFolder")}
                   icon={FolderOpen}
-                  onClick={onOpenFolder}
+                  onClick={() => onOpenFolder(game)}
                 />
               )}
               <IconAction
@@ -2350,7 +2468,7 @@ const DownloadCard = ({
                   className="border-red-500/40 text-red-600 hover:bg-red-500/10 hover:text-red-600"
                   onClick={() => {
                     setConfirmingKill(false);
-                    onKill(true);
+                    onKill(game, true);
                   }}
                 >
                   {t("downloads.actions.deleteFilesOption")}
@@ -2361,7 +2479,7 @@ const DownloadCard = ({
                   disabled={isStopping}
                   onClick={() => {
                     setConfirmingKill(false);
-                    onKill(false);
+                    onKill(game, false);
                   }}
                 >
                   {t("downloads.actions.keepFilesOption")}
@@ -2921,7 +3039,11 @@ const DownloadCard = ({
                 <Button
                   size="sm"
                   variant={offerProtection ? "outline" : "default"}
-                  onClick={canRetryExtraction(game) ? handleRetryExtraction : onRetry}
+                  onClick={
+                    canRetryExtraction(game)
+                      ? handleRetryExtraction
+                      : () => onRetry(game)
+                  }
                   disabled={isSubmittingRecovery}
                   className="gap-2 text-secondary"
                 >
@@ -3017,5 +3139,8 @@ const DownloadCard = ({
     </div>
   );
 };
+
+const DownloadCard = memo(DownloadCardContent);
+DownloadCard.displayName = "DownloadCard";
 
 export default Downloads;

@@ -433,31 +433,95 @@ function deleteStartMenuShortcut(gameName) {
 function registerGameHandlers() {
   const settingsManager = getSettingsManager();
 
+  // Cache parsed <dir>.ascendara.json metadata and installedAt timestamps by
+  // file mtimeMs + size so frequent 1s polls skip re-reading unchanged games.
+  const gameMetadataCache = new Map();
+  let gamesJsonStubsCache = {
+    filePath: null,
+    mtimeMs: -1,
+    size: -1,
+    stubsByName: null,
+  };
+
   // Get all games
   // When a game finished installing: the file map is written once extraction
   // is done. Creation time, since updates rewrite it. Falls back to the game's
   // info file, which is created when its download starts.
-  async function installedAt(gameDirectory, gameInfoPath) {
-    for (const file of [
-      path.join(gameDirectory, "filemap.ascendara.json"),
-      gameInfoPath,
-    ]) {
-      try {
-        const stats = await fs.promises.stat(file);
-        return Math.round(stats.birthtimeMs > 0 ? stats.birthtimeMs : stats.mtimeMs);
-      } catch {}
+  async function resolveInstalledAt(gameDirectory, infoStats) {
+    try {
+      const stats = await fs.promises.stat(
+        path.join(gameDirectory, "filemap.ascendara.json")
+      );
+      return {
+        value: Math.round(stats.birthtimeMs > 0 ? stats.birthtimeMs : stats.mtimeMs),
+        fromFilemap: true,
+      };
+    } catch {
+      return {
+        value: Math.round(
+          infoStats.birthtimeMs > 0 ? infoStats.birthtimeMs : infoStats.mtimeMs
+        ),
+        fromFilemap: false,
+      };
     }
-    return null;
+  }
+
+  async function getDeletedStubsByName(downloadDirectory) {
+    const gamesFilePath = path.join(downloadDirectory, "games.json");
+    try {
+      const stats = await fs.promises.stat(gamesFilePath);
+      if (
+        gamesJsonStubsCache.filePath === gamesFilePath &&
+        gamesJsonStubsCache.mtimeMs === stats.mtimeMs &&
+        gamesJsonStubsCache.size === stats.size
+      ) {
+        return gamesJsonStubsCache.stubsByName;
+      }
+      const raw = await fs.promises.readFile(gamesFilePath, "utf8");
+      const gamesData = JSON.parse(raw);
+      const stubsByName = new Map();
+      for (const entry of gamesData.games || []) {
+        if (entry && entry._isDeleted && !stubsByName.has(entry.game)) {
+          stubsByName.set(entry.game, entry);
+        }
+      }
+      gamesJsonStubsCache = {
+        filePath: gamesFilePath,
+        mtimeMs: stats.mtimeMs,
+        size: stats.size,
+        stubsByName,
+      };
+      return stubsByName;
+    } catch (e) {
+      gamesJsonStubsCache = {
+        filePath: null,
+        mtimeMs: -1,
+        size: -1,
+        stubsByName: null,
+      };
+      if (e.code !== "ENOENT") {
+        console.warn("[get-games] Could not check deleted stubs:", e.message);
+      }
+      return null;
+    }
   }
 
   ipcMain.handle("get-games", async () => {
     const settings = settingsManager.getSettings();
     try {
       if (!settings.downloadDirectory) {
+        gameMetadataCache.clear();
+        gamesJsonStubsCache = {
+          filePath: null,
+          mtimeMs: -1,
+          size: -1,
+          stubsByName: null,
+        };
         return [];
       }
 
       const allDownloadDirectories = getGameDirectories(settings);
+      const seenPaths = new Set();
 
       const allGamesPromises = allDownloadDirectories.map(async downloadDir => {
         try {
@@ -477,23 +541,50 @@ function registerGameHandlers() {
 
           const dirGames = await Promise.all(
             gameDirectories.map(async dir => {
-              const gameInfoPath = path.join(downloadDir, dir, `${dir}.ascendara.json`);
+              const gameDirectory = path.join(downloadDir, dir);
+              const gameInfoPath = path.join(gameDirectory, `${dir}.ascendara.json`);
+              seenPaths.add(gameInfoPath);
               try {
-                const gameInfoData = await fs.promises.readFile(gameInfoPath, "utf8");
-                const parsed = JSON.parse(gameInfoData);
-                ensureInstallSize(parsed, path.join(downloadDir, dir), gameInfoPath);
+                const infoStats = await fs.promises.stat(gameInfoPath);
+                let cached = gameMetadataCache.get(gameInfoPath);
+                if (
+                  !cached ||
+                  cached.mtimeMs !== infoStats.mtimeMs ||
+                  cached.size !== infoStats.size
+                ) {
+                  const gameInfoData = await fs.promises.readFile(gameInfoPath, "utf8");
+                  const parsed = JSON.parse(gameInfoData);
+                  ensureInstallSize(parsed, gameDirectory, gameInfoPath);
+                  const installed = await resolveInstalledAt(gameDirectory, infoStats);
+                  cached = {
+                    mtimeMs: infoStats.mtimeMs,
+                    size: infoStats.size,
+                    parsed,
+                    installedAt: installed.value,
+                    installedAtFromFilemap: installed.fromFilemap,
+                  };
+                  gameMetadataCache.set(gameInfoPath, cached);
+                } else if (
+                  !cached.installedAtFromFilemap &&
+                  cached.parsed.downloadingData
+                ) {
+                  // An active download writes filemap.ascendara.json upon extraction
+                  const installed = await resolveInstalledAt(gameDirectory, infoStats);
+                  if (installed.fromFilemap) {
+                    cached.installedAt = installed.value;
+                    cached.installedAtFromFilemap = true;
+                  }
+                }
                 return {
-                  ...parsed,
-                  installedAt: await installedAt(
-                    path.join(downloadDir, dir),
-                    gameInfoPath
-                  ),
+                  ...cached.parsed,
+                  installedAt: cached.installedAt,
                   isCustom: false,
                   custom: false,
                   _sourceDir: downloadDir,
                   _folderName: dir,
                 };
               } catch (error) {
+                gameMetadataCache.delete(gameInfoPath);
                 const errorKey = `${dir}_${error.code}`;
                 if (shouldLogError(errorKey)) {
                   console.error(`Error reading game info file for ${dir}:`, error);
@@ -513,24 +604,22 @@ function registerGameHandlers() {
         .flat()
         .filter(game => game !== null);
 
-      // Flag reinstalled games that have a _isDeleted stub so the frontend can prompt to restore
-      const gamesFilePath = path.join(settings.downloadDirectory, "games.json");
-      if (fs.existsSync(gamesFilePath)) {
-        try {
-          const gamesData = JSON.parse(fs.readFileSync(gamesFilePath, "utf8"));
-          const deletedStubs = (gamesData.games || []).filter(g => g._isDeleted);
-          if (deletedStubs.length > 0) {
-            allGames = allGames.map(installedGame => {
-              const gameName = installedGame.game || installedGame.name || "";
-              const stub = deletedStubs.find(s => s.game === gameName);
-              if (!stub) return installedGame;
-              // Attach stub data so the frontend can show a restore prompt
-              return { ...installedGame, _deletedStub: stub };
-            });
-          }
-        } catch (e) {
-          console.warn("[get-games] Could not check deleted stubs:", e.message);
+      for (const cachedPath of gameMetadataCache.keys()) {
+        if (!seenPaths.has(cachedPath)) {
+          gameMetadataCache.delete(cachedPath);
         }
+      }
+
+      // Flag reinstalled games that have a _isDeleted stub so the frontend can prompt to restore
+      const stubsByName = await getDeletedStubsByName(settings.downloadDirectory);
+      if (stubsByName && stubsByName.size > 0) {
+        allGames = allGames.map(installedGame => {
+          const gameName = installedGame.game || installedGame.name || "";
+          const stub = stubsByName.get(gameName);
+          if (!stub) return installedGame;
+          // Attach stub data so the frontend can show a restore prompt
+          return { ...installedGame, _deletedStub: stub };
+        });
       }
 
       return allGames;

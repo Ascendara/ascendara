@@ -224,9 +224,22 @@ function useBigPicturePage() {
     let disposed = false;
     let timeoutId;
     let active = false;
+    let hadDownloads = false;
     const fetchDownloadingGames = async () => {
       try {
+        // When idle, check cached active downloads first so polling avoids
+        // serializing the entire installed library over IPC on every tick.
+        if (!hadDownloads && typeof window.electron?.getDownloads === "function") {
+          const activeDownloads = await window.electron.getDownloads();
+          if (disposed) return;
+          if (Array.isArray(activeDownloads) && activeDownloads.length === 0) {
+            active = false;
+            setDownloadingGames(prev => (prev.length === 0 ? prev : []));
+            return;
+          }
+        }
         const games = await window.electron.getGames();
+        if (disposed) return;
         const downloading = games.filter(game => {
           const { downloadingData } = game;
           return (
@@ -240,6 +253,7 @@ function useBigPicturePage() {
               downloadingData.error)
           );
         });
+        hadDownloads = downloading.length > 0;
         active = downloading.some(
           ({ downloadingData }) =>
             downloadingData.downloading ||
