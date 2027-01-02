@@ -1,16 +1,21 @@
 import { useState, useRef, useEffect } from "react";
 import { Grid } from "lucide-react";
 import { displayPlayTime } from "@/lib/playTime";
+import { gameImageCache, headerImageCache } from "@/lib/gameImageCache";
 
 // Library card component
 const GameCard = ({ game, index, isSelected, onClick, isGridMode, t }) => {
-  const [imageSrc, setImageSrc] = useState(null);
   const playTime = displayPlayTime(game) || 0;
   const cardRef = useRef(null);
 
   // Determine if it's the "Hero" card
   const isHero = !isGridMode && index === 0 && !game.isSeeMore;
   const gameName = game.game || game.name;
+  const coverCache = isHero ? headerImageCache : gameImageCache;
+  const [imageSrc, setImageSrc] = useState(() => {
+    if (game.isFake || game.isSeeMore || !gameName) return null;
+    return coverCache.get(gameName) || null;
+  });
 
   useEffect(() => {
     if (!isGridMode && isSelected && cardRef.current) {
@@ -30,20 +35,26 @@ const GameCard = ({ game, index, isSelected, onClick, isGridMode, t }) => {
   }, [isSelected, index, isGridMode]);
 
   useEffect(() => {
-    if (game.isFake || game.isSeeMore) return;
+    if (game.isFake || game.isSeeMore || !gameName) return;
+
+    const imageType = isHero ? "header" : "grid";
+    const cache = isHero ? headerImageCache : gameImageCache;
+    const cached = cache.get(gameName);
+    if (cached) {
+      setImageSrc(cached);
+      return;
+    }
 
     let isMounted = true;
     const loadCover = async () => {
-      // For "Hero" --> header
-      // Others --> grid
-      const imageType = isHero ? "header" : "grid";
-
       try {
         const base64 = await window.electron.getGameImage(gameName, imageType);
 
         if (isMounted) {
           if (base64) {
-            setImageSrc(`data:image/jpeg;base64,${base64}`);
+            const dataUrl = `data:image/jpeg;base64,${base64}`;
+            cache.set(gameName, dataUrl);
+            setImageSrc(dataUrl);
           } else {
             setImageSrc(game.cover || game.image || null);
           }
@@ -57,7 +68,7 @@ const GameCard = ({ game, index, isSelected, onClick, isGridMode, t }) => {
     return () => {
       isMounted = false;
     };
-  }, [game, isHero]);
+  }, [gameName, game.isFake, game.isSeeMore, game.cover, game.image, isHero]);
 
   // Card to Library
   if (game.isSeeMore) {

@@ -5,11 +5,13 @@ import { holdLoad, releaseWhenDecoded } from "@/lib/loadGate";
 // without re-fetching via IPC. Keyed by game name; values are data URLs (or null
 // when we've confirmed the asset doesn't exist).
 export const gameImageCache = new Map();
+export const headerImageCache = new Map();
 export const heroImageCache = new Map();
 export const logoImageCache = new Map();
 
 export const clearGameImageCaches = gameId => {
   gameImageCache.delete(gameId);
+  headerImageCache.delete(gameId);
   heroImageCache.delete(gameId);
   logoImageCache.delete(gameId);
 };

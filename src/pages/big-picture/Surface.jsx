@@ -6,9 +6,47 @@ import { useLanguage } from "@/context/LanguageContext";
 import { useSettings } from "@/context/SettingsContext";
 import { gamePagesDisabled } from "@/lib/gamePageAccess";
 import { gameSource } from "@/lib/combinedSources";
+import { gameImageCache } from "@/lib/gameImageCache";
 import { moveFocus, gameName } from "./surfaceNavigation";
 import { scrollSurfaceFocus, cancelSurfaceScroll } from "./controllerNavigation";
 import { CrossfadeImage } from "./CrossfadeImage";
+
+const surfaceVisibilityCallbacks = new WeakMap();
+let sharedSurfaceObserver = null;
+
+function getSharedSurfaceObserver() {
+  if (typeof IntersectionObserver === "undefined") return null;
+  if (!sharedSurfaceObserver) {
+    sharedSurfaceObserver = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const callback = surfaceVisibilityCallbacks.get(entry.target);
+          sharedSurfaceObserver.unobserve(entry.target);
+          surfaceVisibilityCallbacks.delete(entry.target);
+          callback?.();
+        }
+      },
+      { rootMargin: "300px" }
+    );
+  }
+  return sharedSurfaceObserver;
+}
+
+function observeSurfaceVisibility(element, onVisible) {
+  if (!element) return () => {};
+  const observer = getSharedSurfaceObserver();
+  if (!observer) {
+    onVisible();
+    return () => {};
+  }
+  surfaceVisibilityCallbacks.set(element, onVisible);
+  observer.observe(element);
+  return () => {
+    surfaceVisibilityCallbacks.delete(element);
+    observer.unobserve(element);
+  };
+}
 
 export function useSurface(
   navigation,
@@ -115,39 +153,50 @@ export const SurfaceGame = memo(function SurfaceGame({
   const { t } = useLanguage();
   const { settings } = useSettings();
   const source = showSource ? gameSource(game, settings) : null;
-  const [image, setImage] = useState(game.cover || game.image || null);
+  const name = gameName(game);
+  const [image, setImage] = useState(
+    () =>
+      (!game.platform && name ? gameImageCache.get(name) : null) ||
+      game.cover ||
+      game.image ||
+      null
+  );
   const [visible, setVisible] = useState(false);
   const [failed, setFailed] = useState(null);
   const { cachedImage } = useImageLoader(game.imgID, {
-    enabled: visible && !!game.imgID,
+    enabled: visible && !!game.imgID && !image,
     quality: "high",
     priority: "normal",
   });
   const ref = useRef(null);
-  const name = gameName(game);
   useEffect(() => {
     let live = true;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
-        setVisible(true);
-        if (game.platform) return;
-        window.electron
-          ?.getGameImage(name, "grid")
-          .then((data) => {
-            if (live && data) setImage(`data:image/jpeg;base64,${data}`);
-          })
-          .catch(() => {});
-      },
-      { rootMargin: "300px" },
-    );
-    if (ref.current) observer.observe(ref.current);
+    const initialCached = !game.platform && name ? gameImageCache.get(name) || null : null;
+    setImage(initialCached || game.cover || game.image || null);
+    const stopObserving = observeSurfaceVisibility(ref.current, () => {
+      if (!live) return;
+      setVisible(true);
+      if (game.platform || !name) return;
+      const cached = gameImageCache.get(name);
+      if (cached) {
+        setImage(cached);
+        return;
+      }
+      window.electron
+        ?.getGameImage(name, "grid")
+        .then(data => {
+          if (!data) return;
+          const dataUrl = `data:image/jpeg;base64,${data}`;
+          gameImageCache.set(name, dataUrl);
+          if (live) setImage(dataUrl);
+        })
+        .catch(() => {});
+    });
     return () => {
       live = false;
-      observer.disconnect();
+      stopObserving();
     };
-  }, [name, game.imgID, game.platform]);
+  }, [name, game.cover, game.image, game.imgID, game.platform]);
   const artwork = image || cachedImage;
   return (
     <button
