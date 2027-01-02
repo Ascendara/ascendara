@@ -15,10 +15,18 @@ const fs = require("fs-extra");
 const path = require("path");
 const os = require("os");
 const zlib = require("zlib");
-const { execFileSync, spawn } = require("child_process");
+const { execFile, execFileSync, spawn } = require("child_process");
+const { promisify } = require("util");
 const { ipcMain } = require("electron");
 const { isLinux, isWindows, isDev, STEAM_INSTALL_PATHS } = require("../core/config");
 const { getSettingsManager } = require("../core/settings");
+
+const execFileAsync = promisify(execFile);
+const STEAM_CHECK_TIMEOUT_MS = 3000;
+const STEAM_ROOT_CACHE_TTL_MS = 60 * 1000;
+const STEAM_ROOT_MISS_TTL_MS = 10 * 1000;
+let steamRootCache = null;
+let steamRootInFlight = null;
 
 const STEAM_ID64_BASE = 76561197960265728n;
 const SHORTCUT_TAG = "Ascendara";
@@ -113,29 +121,59 @@ function writeBinaryVdf(map) {
 
 // Steam install and user
 
-function getSteamRoot() {
+async function resolveSteamRoot() {
   if (isWindows) {
     try {
-      const output = execFileSync(
+      const { stdout } = await execFileAsync(
         "reg",
         ["query", "HKCU\\Software\\Valve\\Steam", "/v", "SteamPath"],
-        { encoding: "utf8", windowsHide: true }
+        { encoding: "utf8", windowsHide: true, timeout: STEAM_CHECK_TIMEOUT_MS }
       );
-      const match = output.match(/SteamPath\s+REG_SZ\s+(.+)/);
-      if (match && fs.existsSync(match[1].trim())) return path.normalize(match[1].trim());
+      const match = stdout.match(/SteamPath\s+REG_SZ\s+(.+)/);
+      if (match) {
+        const candidate = path.normalize(match[1].trim());
+        if (await fs.pathExists(candidate)) return candidate;
+      }
     } catch {}
     const fallback = path.join(
       process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
       "Steam"
     );
-    return fs.existsSync(fallback) ? fallback : null;
+    return (await fs.pathExists(fallback)) ? fallback : null;
   }
   if (isLinux) {
     for (const root of STEAM_INSTALL_PATHS) {
-      if (fs.existsSync(path.join(root, "userdata"))) return root;
+      if (await fs.pathExists(path.join(root, "userdata"))) return root;
     }
   }
   return null;
+}
+
+async function getSteamRoot() {
+  const now = Date.now();
+  if (steamRootCache && now < steamRootCache.expiresAt) {
+    if (!steamRootCache.value || (await fs.pathExists(steamRootCache.value))) {
+      return steamRootCache.value;
+    }
+    steamRootCache = null;
+  }
+  if (steamRootInFlight) return steamRootInFlight;
+
+  const lookup = resolveSteamRoot()
+    .then(value => {
+      steamRootCache = {
+        value,
+        expiresAt:
+          Date.now() + (value ? STEAM_ROOT_CACHE_TTL_MS : STEAM_ROOT_MISS_TTL_MS),
+      };
+      return value;
+    })
+    .finally(() => {
+      if (steamRootInFlight === lookup) steamRootInFlight = null;
+    });
+
+  steamRootInFlight = lookup;
+  return lookup;
 }
 
 function isFlatpakSteam(root) {
@@ -175,17 +213,17 @@ function getSteamUserDir(root) {
   }
 }
 
-function isSteamRunning() {
+async function isSteamRunning() {
   try {
     if (isWindows) {
-      const output = execFileSync(
+      const { stdout } = await execFileAsync(
         "tasklist",
         ["/FI", "IMAGENAME eq steam.exe", "/NH", "/FO", "CSV"],
-        { encoding: "utf8", windowsHide: true }
+        { encoding: "utf8", windowsHide: true, timeout: STEAM_CHECK_TIMEOUT_MS }
       );
-      return /"steam\.exe"/i.test(output);
+      return /"steam\.exe"/i.test(stdout);
     }
-    execFileSync("pgrep", ["-x", "steam"], { stdio: "ignore" });
+    await execFileAsync("pgrep", ["-x", "steam"], { timeout: STEAM_CHECK_TIMEOUT_MS });
     return true;
   } catch {
     return false;
@@ -398,10 +436,10 @@ function writeShortcutsFile(file, parsed) {
 async function waitFor(check, timeoutMs) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    if (check()) return true;
+    if (await check()) return true;
     await new Promise(resolve => setTimeout(resolve, 500));
   }
-  return check();
+  return Boolean(await check());
 }
 
 // Puts the staged file in place once Steam has exited, unless Steam changed
@@ -464,7 +502,7 @@ function startLinuxHelper(file, parsed, root) {
  * and the result asks for a restart instead.
  */
 async function addGamesToSteam(games, { restartSteam = false } = {}) {
-  const root = getSteamRoot();
+  const root = await getSteamRoot();
   if (!root) return { success: false, error: "steam-not-found" };
   const userDir = getSteamUserDir(root);
   if (!userDir) return { success: false, error: "steam-user-not-found" };
@@ -504,7 +542,7 @@ async function addGamesToSteam(games, { restartSteam = false } = {}) {
   }
   if (!entries.length) return { success: true, added, skipped, restarting: false };
 
-  const running = isSteamRunning();
+  const running = await isSteamRunning();
   if (running && !restartSteam) {
     return { success: true, added: [], skipped, pending: added, needsRestart: true };
   }
@@ -525,7 +563,7 @@ async function addGamesToSteam(games, { restartSteam = false } = {}) {
     // Windows: Steam closing doesn't take Ascendara with it, so do it here
     const [command, args] = steamCommand(root, ["-shutdown"]);
     runDetached(command, args);
-    if (!(await waitFor(() => !isSteamRunning(), 60000))) {
+    if (!(await waitFor(async () => !(await isSteamRunning()), 60000))) {
       return { success: false, error: "steam-did-not-close" };
     }
     // Read again in case Steam saved changes on the way out
@@ -542,9 +580,9 @@ async function addGamesToSteam(games, { restartSteam = false } = {}) {
 /**
  * Which of these games already have a Steam shortcut from Ascendara
  */
-function getGamesInSteam(games) {
+async function getGamesInSteam(games) {
   try {
-    const root = getSteamRoot();
+    const root = await getSteamRoot();
     const userDir = root && getSteamUserDir(root);
     if (!userDir) return [];
     const file = path.join(userDir, "config", "shortcuts.vdf");
@@ -562,8 +600,8 @@ function getGamesInSteam(games) {
   }
 }
 
-function isSupported() {
-  return (isLinux || isWindows) && Boolean(getSteamRoot());
+async function isSupported() {
+  return (isLinux || isWindows) && Boolean(await getSteamRoot());
 }
 
 function registerSteamShortcutHandlers() {
@@ -580,6 +618,8 @@ module.exports = {
   registerSteamShortcutHandlers,
   addGamesToSteam,
   getGamesInSteam,
+  getSteamRoot,
+  isSteamRunning,
   parseBinaryVdf,
   writeBinaryVdf,
   shortcutAppId,

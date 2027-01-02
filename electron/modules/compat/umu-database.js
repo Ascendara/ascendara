@@ -10,12 +10,18 @@ const UMU_CSV_URL =
 const CSV_CACHE_PATH = path.join(linuxConfigDir, "umu-database.csv");
 const CSV_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
+let csvIndexCache = null; // { mtimeMs: number, size: number, index: object }
+
 // ─── Download / Cache ───────────────────────────────────────────────
 
 async function refreshUmuDatabase() {
-  const needsRefresh =
-    !fs.existsSync(CSV_CACHE_PATH) ||
-    Date.now() - fs.statSync(CSV_CACHE_PATH).mtimeMs > CSV_MAX_AGE_MS;
+  let needsRefresh = true;
+  try {
+    const stat = await fs.promises.stat(CSV_CACHE_PATH);
+    needsRefresh = Date.now() - stat.mtimeMs > CSV_MAX_AGE_MS;
+  } catch {
+    needsRefresh = true;
+  }
 
   if (!needsRefresh) return { success: true, source: "cache" };
 
@@ -25,8 +31,9 @@ async function refreshUmuDatabase() {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
-    fs.ensureDirSync(linuxConfigDir);
+    await fs.ensureDir(linuxConfigDir);
     await fs.writeFile(CSV_CACHE_PATH, text, "utf8");
+    csvIndexCache = null;
     console.log("[UMU-DB] Database refreshed from network");
     return { success: true, source: "network" };
   } catch (err) {
@@ -70,12 +77,22 @@ async function findGameDataLocation(gameName) {
 // Format : TITLE,STORE,CODENAME,UMU_ID,COMMON ACRONYM (Optional),NOTE (Optional),EXE_STRINGS (Optional)
 
 function parseCsvLine(line) {
+  if (!line.includes('"')) {
+    return line.split(",").map(col => col.trim());
+  }
   const cols = [];
   let current = "";
   let inQuotes = false;
   for (const char of line) {
-    if (char === '"') { inQuotes = !inQuotes; continue; }
-    if (char === "," && !inQuotes) { cols.push(current.trim()); current = ""; continue; }
+    if (char === '"') {
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (char === "," && !inQuotes) {
+      cols.push(current.trim());
+      current = "";
+      continue;
+    }
     current += char;
   }
   cols.push(current.trim());
@@ -94,12 +111,12 @@ function parseUmuCsv(csvText) {
     if (cols.length < 4) continue;
 
     entries.push({
-      title: cols[0],        // TITLE
+      title: cols[0], // TITLE
       store: cols[1]?.toLowerCase(), // STORE
-      codename: cols[2],     // CODENAME
-      umuId: cols[3],        // UMU_ID (ex: "umu-20920")
+      codename: cols[2], // CODENAME
+      umuId: cols[3], // UMU_ID (ex: "umu-20920")
       acronym: cols[4] || "", // COMMON ACRONYM (optional)
-      note: cols[5] || "",   // NOTE (optional)
+      note: cols[5] || "", // NOTE (optional)
       exeStrings: cols[6] || "", // EXE_STRINGS (optional)
     });
   }
@@ -107,43 +124,127 @@ function parseUmuCsv(csvText) {
   return entries;
 }
 
+function normalizeTitle(title) {
+  return title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function buildUmuIndex(entries) {
+  const exactTitleMap = new Map();
+  const acronymMap = new Map();
+  const normalizedTitleMap = new Map();
+  const searchableEntries = [];
+
+  for (const entry of entries) {
+    if (entry.title) {
+      const titleLower = entry.title.toLowerCase();
+      if (!exactTitleMap.has(titleLower)) {
+        exactTitleMap.set(titleLower, entry.umuId);
+      }
+      if (entry.umuId) {
+        const norm = normalizeTitle(titleLower);
+        if (norm && !normalizedTitleMap.has(norm)) {
+          normalizedTitleMap.set(norm, entry.umuId);
+        }
+        searchableEntries.push({
+          titleLower,
+          len: titleLower.length,
+          umuId: entry.umuId,
+        });
+      }
+    }
+    if (entry.acronym) {
+      const acronymLower = entry.acronym.toLowerCase();
+      if (!acronymMap.has(acronymLower)) {
+        acronymMap.set(acronymLower, entry.umuId);
+      }
+    }
+  }
+
+  return {
+    exactTitleMap,
+    acronymMap,
+    normalizedTitleMap,
+    searchableEntries,
+  };
+}
+
+async function getUmuDatabaseIndex() {
+  let stat;
+  try {
+    stat = await fs.promises.stat(CSV_CACHE_PATH);
+  } catch {
+    const refresh = await refreshUmuDatabase();
+    if (!refresh.success) return null;
+    try {
+      stat = await fs.promises.stat(CSV_CACHE_PATH);
+    } catch {
+      return null;
+    }
+  }
+
+  if (
+    csvIndexCache &&
+    csvIndexCache.mtimeMs === stat.mtimeMs &&
+    csvIndexCache.size === stat.size
+  ) {
+    return csvIndexCache.index;
+  }
+
+  const csv = await fs.promises.readFile(CSV_CACHE_PATH, "utf8");
+  const index = buildUmuIndex(parseUmuCsv(csv));
+  csvIndexCache = { mtimeMs: stat.mtimeMs, size: stat.size, index };
+  return index;
+}
+
 // ─── Research ────────────────────────────────────────────────────────────
 
 async function findUmuId(gameName) {
-  if (!fs.existsSync(CSV_CACHE_PATH)) {
-    const refresh = await refreshUmuDatabase();
-    if (!refresh.success) return null;
-  }
-
-  const csv = await fs.readFile(CSV_CACHE_PATH, "utf8");
-  const entries = parseUmuCsv(csv);
+  if (typeof gameName !== "string") return null;
   const needle = gameName.toLowerCase().trim();
+  if (!needle) return null;
+
+  const index = await getUmuDatabaseIndex();
+  if (!index) return null;
 
   // 1. Exact match on the title
-  for (const entry of entries) {
-    if (entry.title?.toLowerCase() === needle) return entry.umuId;
+  if (index.exactTitleMap.has(needle)) {
+    return index.exactTitleMap.get(needle);
   }
 
   // 2. Exact match on the acronym
-  for (const entry of entries) {
-    if (entry.acronym && entry.acronym.toLowerCase() === needle) return entry.umuId;
+  if (index.acronymMap.has(needle)) {
+    return index.acronymMap.get(needle);
   }
 
-  // 3. Partial match on the title
+  // 3. Normalized title match (punctuation / whitespace insensitive)
+  const norm = normalizeTitle(needle);
+  if (norm && index.normalizedTitleMap.has(norm)) {
+    return index.normalizedTitleMap.get(norm);
+  }
+
+  // 4. Partial match on the title (prune entries whose length ratio cannot beat 0.7 or bestScore)
+  const needleLen = needle.length;
   let bestMatch = null;
   let bestScore = 0;
 
-  for (const entry of entries) {
-    if (!entry.title || !entry.umuId) continue;
-    const entryTitle = entry.title.toLowerCase();
-
-    let score = 0;
-    if (entryTitle.includes(needle)) score = needle.length / entryTitle.length;
-    else if (needle.includes(entryTitle)) score = entryTitle.length / needle.length;
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestMatch = entry.umuId;
+  for (const entry of index.searchableEntries) {
+    if (entry.len >= needleLen) {
+      const potential = needleLen / entry.len;
+      if (potential < 0.7 || potential <= bestScore) continue;
+      if (entry.titleLower.includes(needle)) {
+        bestScore = potential;
+        bestMatch = entry.umuId;
+      }
+    } else {
+      const potential = entry.len / needleLen;
+      if (potential < 0.7 || potential <= bestScore) continue;
+      if (needle.includes(entry.titleLower)) {
+        bestScore = potential;
+        bestMatch = entry.umuId;
+      }
     }
   }
 

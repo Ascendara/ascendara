@@ -15,6 +15,7 @@ const SCAN_VERSION = 3;
 
 const MAX_SCAN_DIRS = 16;
 const UE_SEARCH_DEPTH = 4;
+const SCAN_CONCURRENCY = 16;
 const SKIP_SCAN_DIR = /^(?:engine|saved|content|node_modules)$/i;
 
 const stripDllExt = n => n.replace(/\.dll$/i, "");
@@ -26,39 +27,51 @@ function isInside(root, target) {
 
 // Unreal games keep the real binary in <Project>/Binaries/<Platform>. The exe
 // at the game root is only a bootstrap, so fixes live next to the engine
-// binary instead. Walk a bounded part of the tree and collect those folders,
-// skipping Engine/Saved/Content so we never pick up third-party Steam DLLs.
-function collectUeBinaryDirs(gameDir) {
+// binary instead. Walk a bounded part of the tree asynchronously with bounded
+// concurrency, skipping Engine/Saved/Content so we never pick up third-party
+// Steam DLLs.
+async function collectUeBinaryDirs(gameDir) {
   const dirs = [];
   const queue = [{ dir: gameDir, depth: 0 }];
+  let head = 0;
   let visited = 0;
-  while (queue.length && visited < 4000 && dirs.length < MAX_SCAN_DIRS) {
-    const { dir, depth } = queue.shift();
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const e of entries) {
-      if (!e.isDirectory() || e.isSymbolicLink()) continue;
-      if (e.name.startsWith(".") || SKIP_SCAN_DIR.test(e.name)) continue;
-      const full = path.join(dir, e.name);
-      visited += 1;
-      if (
-        /^(?:Win64|Win32|WinGDK|Linux|Mac)$/i.test(e.name) &&
-        path.basename(dir).toLowerCase() === "binaries"
-      ) {
-        dirs.push(full);
-        continue;
+
+  while (head < queue.length && visited < 4000 && dirs.length < MAX_SCAN_DIRS) {
+    const batchEnd = Math.min(head + SCAN_CONCURRENCY, queue.length);
+    const batch = queue.slice(head, batchEnd);
+    head = batchEnd;
+
+    const batchEntries = await Promise.all(
+      batch.map(item =>
+        fs.promises.readdir(item.dir, { withFileTypes: true }).catch(() => null)
+      )
+    );
+
+    for (let i = 0; i < batch.length; i++) {
+      if (visited >= 4000 || dirs.length >= MAX_SCAN_DIRS) break;
+      const entries = batchEntries[i];
+      if (!entries) continue;
+      const { dir, depth } = batch[i];
+      const inBinaries = path.basename(dir).toLowerCase() === "binaries";
+
+      for (const e of entries) {
+        if (!e.isDirectory() || e.isSymbolicLink()) continue;
+        if (e.name.startsWith(".") || SKIP_SCAN_DIR.test(e.name)) continue;
+        const full = path.join(dir, e.name);
+        visited += 1;
+        if (inBinaries && /^(?:Win64|Win32|WinGDK|Linux|Mac)$/i.test(e.name)) {
+          dirs.push(full);
+          if (dirs.length >= MAX_SCAN_DIRS) break;
+          continue;
+        }
+        if (depth < UE_SEARCH_DEPTH) queue.push({ dir: full, depth: depth + 1 });
       }
-      if (depth < UE_SEARCH_DEPTH) queue.push({ dir: full, depth: depth + 1 });
     }
   }
   return dirs;
 }
 
-function collectScanDirs(gameDir, { executable, extraScanDirs } = {}) {
+async function collectScanDirs(gameDir, { executable, extraScanDirs } = {}) {
   const candidates = [gameDir];
   if (typeof executable === "string" && executable.trim()) {
     const abs = path.isAbsolute(executable)
@@ -67,26 +80,33 @@ function collectScanDirs(gameDir, { executable, extraScanDirs } = {}) {
     candidates.push(path.dirname(abs));
   }
   if (Array.isArray(extraScanDirs)) candidates.push(...extraScanDirs);
-  candidates.push(...collectUeBinaryDirs(gameDir));
+  candidates.push(...(await collectUeBinaryDirs(gameDir)));
 
   const seen = new Set();
-  const dirs = [];
+  const uniqueCandidates = [];
   for (const candidate of candidates) {
     if (typeof candidate !== "string" || !candidate) continue;
     const resolved = path.resolve(candidate);
     if (!isInside(gameDir, resolved)) continue;
-    let stat;
-    try {
-      stat = fs.statSync(resolved);
-    } catch {
-      continue;
-    }
-    if (!stat.isDirectory()) continue;
     const key = resolved.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    dirs.push(resolved);
-    if (dirs.length >= MAX_SCAN_DIRS) break;
+    uniqueCandidates.push(resolved);
+  }
+
+  const dirs = [];
+  for (
+    let i = 0;
+    i < uniqueCandidates.length && dirs.length < MAX_SCAN_DIRS;
+    i += SCAN_CONCURRENCY
+  ) {
+    const batch = uniqueCandidates.slice(i, i + SCAN_CONCURRENCY);
+    const stats = await Promise.all(
+      batch.map(dir => fs.promises.stat(dir).catch(() => null))
+    );
+    for (let j = 0; j < batch.length && dirs.length < MAX_SCAN_DIRS; j++) {
+      if (stats[j]?.isDirectory()) dirs.push(batch[j]);
+    }
   }
   return dirs;
 }
@@ -137,21 +157,26 @@ function writeIniValue(content, section, key, value) {
   return lines.join("\n");
 }
 
-function findRecursive(dir, name, depth = 6) {
+async function findRecursive(dir, name, depth = 6) {
   if (depth < 0) return null;
   let entries;
   try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
   } catch {
     return null;
   }
+  const target = name.toLowerCase();
   for (const e of entries) {
-    if (e.isFile() && e.name.toLowerCase() === name.toLowerCase())
-      return path.join(dir, e.name);
+    if (e.isFile() && e.name.toLowerCase() === target) return path.join(dir, e.name);
   }
   for (const e of entries) {
-    if (e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules") {
-      const found = findRecursive(path.join(dir, e.name), name, depth - 1);
+    if (
+      e.isDirectory() &&
+      !e.isSymbolicLink() &&
+      !e.name.startsWith(".") &&
+      e.name !== "node_modules"
+    ) {
+      const found = await findRecursive(path.join(dir, e.name), name, depth - 1);
       if (found) return found;
     }
   }
@@ -159,17 +184,19 @@ function findRecursive(dir, name, depth = 6) {
 }
 
 async function parseOnlineFix(gameDir, options = {}) {
-  if (!gameDir || !fs.existsSync(gameDir)) return null;
+  if (!gameDir || !(await fs.pathExists(gameDir))) return null;
 
-  const scanDirs = collectScanDirs(gameDir, options);
+  const scanDirs = await collectScanDirs(gameDir, options);
+  const dirListings = await Promise.all(
+    scanDirs.map(dir =>
+      fs.promises.readdir(dir, { withFileTypes: true }).catch(() => null)
+    )
+  );
   const entries = [];
-  for (const dir of scanDirs) {
-    let dirents;
-    try {
-      dirents = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
+  for (let i = 0; i < scanDirs.length; i++) {
+    const dirents = dirListings[i];
+    if (!dirents) continue;
+    const dir = scanDirs[i];
     for (const d of dirents) {
       if (d.isFile() && SCAN_PATTERN.test(d.name)) entries.push({ dir, name: d.name });
     }
@@ -196,7 +223,8 @@ async function parseOnlineFix(gameDir, options = {}) {
 
     if (/^(winmm|dlllist)\.txt$/i.test(name)) {
       try {
-        for (const raw of fs.readFileSync(filePath, "utf8").split("\n")) {
+        const text = await fs.promises.readFile(filePath, "utf8");
+        for (const raw of text.split("\n")) {
           const t = raw.trim();
           if (!t.toLowerCase().endsWith(".dll")) continue;
           addOverride(stripDllExt(path.basename(t.replace(/\\/g, "/"))), "n");
@@ -206,12 +234,13 @@ async function parseOnlineFix(gameDir, options = {}) {
     }
 
     if (/^(online|steam)fix\.ini$/i.test(name)) {
-      let content;
+      let originalContent;
       try {
-        content = fs.readFileSync(filePath, "utf8");
+        originalContent = await fs.promises.readFile(filePath, "utf8");
       } catch {
         continue;
       }
+      let content = originalContent;
       const ini = parseIni(content);
       realAppId = ini["OnlineFix Linux"]?.RealAppId ?? ini.Main?.RealAppId ?? realAppId;
       fakeAppId = ini.Main?.FakeAppId ?? fakeAppId;
@@ -225,24 +254,31 @@ async function parseOnlineFix(gameDir, options = {}) {
       if (ini.Misc?.ExtraProtection !== undefined) {
         content = writeIniValue(content, "Misc", "ExtraProtection", "false");
       }
-      try {
-        fs.writeFileSync(filePath, content, "utf8");
-      } catch {}
+      if (content !== originalContent) {
+        try {
+          await fs.promises.writeFile(filePath, content, "utf8");
+        } catch {}
+      }
       continue;
     }
 
     if (/^launch_data\.of|^onlinefix\.json$/i.test(lower)) {
       fixType = "photon";
-      const anchor = fs.existsSync(path.join(dir, "Launcher.exe")) ? dir : gameDir;
+      const anchor = (await fs.pathExists(path.join(dir, "Launcher.exe")))
+        ? dir
+        : gameDir;
       const newton = path.join(anchor, "Newtonsoft.Json.dll");
-      if (fs.existsSync(path.join(anchor, "Launcher.exe")) && !fs.existsSync(newton)) {
-        const found = findRecursive(gameDir, "Newtonsoft.Json.dll");
+      if (
+        (await fs.pathExists(path.join(anchor, "Launcher.exe"))) &&
+        !(await fs.pathExists(newton))
+      ) {
+        const found = await findRecursive(gameDir, "Newtonsoft.Json.dll");
         if (found && found !== newton) {
           try {
-            fs.symlinkSync(found, newton);
+            await fs.promises.symlink(found, newton);
           } catch {
             try {
-              fs.copyFileSync(found, newton);
+              await fs.promises.copyFile(found, newton);
             } catch {}
           }
         } else {
@@ -280,27 +316,33 @@ async function parseOnlineFix(gameDir, options = {}) {
 // would otherwise replace with its builtin. Unlike Online-Fix files these need
 // no marker, and the scan is side-effect free so it runs on every launch and
 // picks up mods added since the last one.
-const MOD_LOADER_PATTERN = /^win.*\.dll$|^(?:dinput8|version)\.dll$|^(winmm|dlllist)\.txt$/i;
+const MOD_LOADER_PATTERN =
+  /^win.*\.dll$|^(?:dinput8|version)\.dll$|^(winmm|dlllist)\.txt$/i;
 
 function modLoaderMode(dll) {
   return /^win/i.test(dll) || /^(?:dinput8|version)$/i.test(dll) ? "n,b" : "n";
 }
 
-function scanModLoaderOverrides(gameDir, options = {}) {
-  if (!gameDir || !fs.existsSync(gameDir)) return "";
+async function scanModLoaderOverrides(gameDir, options = {}) {
+  if (!gameDir || !(await fs.pathExists(gameDir))) return "";
   const overrides = [];
   const add = dll => {
     const key = dll.toLowerCase();
     if (!key || overrides.some(o => o.startsWith(key + "="))) return;
     overrides.push(`${key}=${modLoaderMode(key)}`);
   };
-  for (const dir of collectScanDirs(gameDir, options)) {
-    let dirents;
-    try {
-      dirents = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
+
+  const scanDirs = await collectScanDirs(gameDir, options);
+  const dirListings = await Promise.all(
+    scanDirs.map(dir =>
+      fs.promises.readdir(dir, { withFileTypes: true }).catch(() => null)
+    )
+  );
+
+  for (let i = 0; i < scanDirs.length; i++) {
+    const dirents = dirListings[i];
+    if (!dirents) continue;
+    const dir = scanDirs[i];
     for (const d of dirents) {
       if (!d.isFile() || !MOD_LOADER_PATTERN.test(d.name)) continue;
       if (!/\.txt$/i.test(d.name)) {
@@ -308,7 +350,8 @@ function scanModLoaderOverrides(gameDir, options = {}) {
         continue;
       }
       try {
-        for (const raw of fs.readFileSync(path.join(dir, d.name), "utf8").split("\n")) {
+        const text = await fs.promises.readFile(path.join(dir, d.name), "utf8");
+        for (const raw of text.split("\n")) {
           const t = raw.trim();
           if (t.toLowerCase().endsWith(".dll"))
             add(stripDllExt(path.basename(t.replace(/\\/g, "/"))));
