@@ -277,7 +277,9 @@ test("createImportBatch matches saveImportedGame across dedup, stubs, multi-dir,
   // Normalize assetDirectory prefixes (reference vs batched) before comparing persisted JSON
   const normalizeJson = (file, rootName) =>
     JSON.parse(
-      fs.readFileSync(file, "utf8").replaceAll(path.join(root, rootName), "<ROOT>")
+      fs
+        .readFileSync(file, "utf8")
+        .replaceAll(JSON.stringify(path.join(root, rootName)).slice(1, -1), "<ROOT>")
     );
   assert.deepEqual(
     normalizeJson(path.join(bat.primary, "games.json"), "batched"),
