@@ -1068,6 +1068,9 @@ function registerDownloadHandlers() {
         gameInfo.executable = executable;
       }
       delete gameInfo.downloadingData;
+      delete gameInfo.sizeMeasured;
+      delete gameInfo.installedBytes;
+      delete gameInfo.sizeReported;
       fs.writeFileSync(gameInfoPath, JSON.stringify(gameInfo, null, 4));
 
       return { success: true, executable: executable || null };

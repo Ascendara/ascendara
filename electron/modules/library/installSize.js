@@ -8,9 +8,9 @@
  */
 
 const fs = require("fs-extra");
-const path = require("path");
 const authHelper = require("../core/auth-helper");
 const { API_URL } = require("../core/config");
+const { calculateDirectorySize } = require("../system/dirSize");
 
 const queued = new Set();
 const queue = [];
@@ -30,21 +30,10 @@ function formatSize(bytes) {
 }
 
 async function folderSize(directory) {
-  let total = 0;
-  const entries = await fs.promises.readdir(directory, { withFileTypes: true });
-  for (const entry of entries) {
-    const entryPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      total += await folderSize(entryPath);
-    } else if (entry.isFile()) {
-      try {
-        total += (await fs.promises.lstat(entryPath)).size;
-      } catch {
-        // Removed while measuring
-      }
-    }
-  }
-  return total;
+  return calculateDirectorySize(directory, {
+    filesOnly: true,
+    throwOnReadDirError: true,
+  });
 }
 
 // Nothing else is writing the info file of a finished game that isn't running
@@ -151,4 +140,4 @@ function ensureInstallSize(info, gameDirectory, gameInfoPath) {
   }
 }
 
-module.exports = { ensureInstallSize };
+module.exports = { ensureInstallSize, folderSize };
