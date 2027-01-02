@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
@@ -55,7 +55,7 @@ function MenuItem({ icon: Icon, iconClassName, destructive, title, description, 
 
 // Games owned on a connected store. They mirror the regular library card,
 // including its right-click menu; launching or installing goes through the store.
-export default function StoreOwnedGameCard({
+function StoreOwnedGameCard({
   game,
   viewMode,
   favorite,
@@ -71,7 +71,6 @@ export default function StoreOwnedGameCard({
   const navigate = useNavigate();
   const card = useRef(null);
   const [visible, setVisible] = useState(false);
-  const [isHovered, setIsHovered] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [contextMenuPosition, setContextMenuPosition] = useState({ x: 0, y: 0 });
   const [fixOpen, setFixOpen] = useState(false);
@@ -96,9 +95,13 @@ export default function StoreOwnedGameCard({
   const isRunning = useGameRunning(game.game) || Boolean(details?.running);
   const playTime = displayPlayTime(game);
   const showDetails = () => {
-    if (selectionMode) onSelect?.();
+    if (selectionMode) onSelect?.(game);
     else navigate("/gamescreen", { state: { gameData: game, libraryPage: true } });
   };
+  const handleRename = useCallback(
+    newName => onRename?.(game, newName),
+    [onRename, game]
+  );
   const selectionCheckbox = selectionMode && (
     <input type="checkbox" checked={isSelected} readOnly tabIndex={-1}
       aria-label={game.game}
@@ -116,8 +119,8 @@ export default function StoreOwnedGameCard({
     : t("library.view.addFavorite");
   const toggleFavorite = event => {
     event.stopPropagation();
-    if (selectionMode) return onSelect?.();
-    onToggleFavorite();
+    if (selectionMode) return onSelect?.(game);
+    onToggleFavorite?.(game.game);
   };
   const runStoreAction = async intent => {
     try {
@@ -168,7 +171,7 @@ export default function StoreOwnedGameCard({
         onOpenChange={setFixOpen}
         game={game}
         artwork={artwork}
-        onRename={onRename}
+        onRename={handleRename}
       />
     </span>
   );
@@ -236,7 +239,7 @@ export default function StoreOwnedGameCard({
                   icon={FolderPlus}
                   title={t("library.moveToFolder.title")}
                   description={t("library.moveToFolder.menuDescription")}
-                  onClick={fromMenu(onMoveToFolder)}
+                  onClick={fromMenu(() => onMoveToFolder(game))}
                 />
               )}
               <MenuItem
@@ -250,7 +253,7 @@ export default function StoreOwnedGameCard({
                 destructive
                 title={t("common.contextMenu.removeGame")}
                 description={t("storeAccounts.removeDescription", "Hide it from your library")}
-                onClick={fromMenu(onRemove)}
+                onClick={fromMenu(() => onRemove?.(game))}
               />
 
               <div className="my-1.5 h-px bg-gradient-to-r from-transparent via-border to-transparent" />
@@ -398,8 +401,6 @@ export default function StoreOwnedGameCard({
       onClick={showDetails}
       onKeyDown={onKeyDown}
       onContextMenu={handleContextMenu}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
       className="press group relative cursor-pointer overflow-hidden rounded-xl border border-border bg-card shadow-md transition-all duration-200 hover:-translate-y-1 hover:border-primary/30 hover:shadow-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
     >
       {contextMenuPortal}
@@ -425,9 +426,10 @@ export default function StoreOwnedGameCard({
           {/* Hover overlay with title + favorite, same as installed games */}
           <div
             className={cn(
-              "absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/80 via-black/20 to-transparent p-3 transition-opacity duration-200",
-              selectionMode && "hidden",
-              isHovered && !selectionMode ? "opacity-100" : "pointer-events-none opacity-0"
+              "pointer-events-none absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/80 via-black/20 to-transparent p-3 opacity-0 transition-opacity duration-200",
+              selectionMode
+                ? "hidden"
+                : "group-hover:pointer-events-auto group-hover:opacity-100"
             )}
           >
             <p className="mb-2 line-clamp-2 text-sm font-semibold leading-tight text-white">
@@ -476,3 +478,5 @@ export default function StoreOwnedGameCard({
     </Card>
   );
 }
+
+export default memo(StoreOwnedGameCard);

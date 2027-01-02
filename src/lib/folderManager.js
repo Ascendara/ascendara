@@ -7,19 +7,49 @@ import { getGameDisplayName, normalizeGameName } from "./libraryGames.js";
 
 const FOLDERS_STORAGE_KEY = "library-folders";
 
-/**
- * Load all folders from localStorage
- * @returns {Array} Array of folder objects
- */
-export const loadFolders = () => {
+let cachedFoldersRaw = null;
+let cachedFoldersValue = null;
+let cachedFolderMembers = null;
+let cachedGamesInFolders = null;
+let cachedFolderMemberNameSet = null;
+
+const resetFoldersSnapshotCache = () => {
+  cachedFoldersRaw = null;
+  cachedFoldersValue = null;
+  cachedFolderMembers = null;
+  cachedGamesInFolders = null;
+  cachedFolderMemberNameSet = null;
+};
+
+const readFoldersSnapshot = () => {
   try {
     const savedFolders = localStorage.getItem(FOLDERS_STORAGE_KEY);
-    return savedFolders ? JSON.parse(savedFolders) : [];
+    if (!savedFolders) {
+      if (cachedFoldersRaw !== null) resetFoldersSnapshotCache();
+      return [];
+    }
+    if (savedFolders === cachedFoldersRaw && cachedFoldersValue) {
+      return cachedFoldersValue;
+    }
+    const parsed = JSON.parse(savedFolders);
+    const value = Array.isArray(parsed) ? parsed : [];
+    cachedFoldersRaw = savedFolders;
+    cachedFoldersValue = value;
+    cachedFolderMembers = null;
+    cachedGamesInFolders = null;
+    cachedFolderMemberNameSet = null;
+    return value;
   } catch (error) {
     console.error("Error loading folders:", error);
     return [];
   }
 };
+
+/**
+ * Load all folders from localStorage
+ * @returns {Array} Array of folder objects
+ */
+export const loadFolders = () => readFoldersSnapshot().slice();
 
 /**
  * Save folders to localStorage
@@ -28,6 +58,7 @@ export const loadFolders = () => {
 export const saveFolders = folders => {
   try {
     localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(folders));
+    resetFoldersSnapshotCache();
     // Lets cloud sync pick up the change
     globalThis.window?.dispatchEvent(new CustomEvent("library-folders-saved"));
   } catch (error) {
@@ -130,15 +161,29 @@ export const isGameInFolder = game => {
  * @returns {Array} Array of game objects, with the ones not installed marked _missing
  */
 export const getFolderMembers = () => {
-  const folders = loadFolders();
-  return folders.flatMap(folder => folder.items || []);
+  const folders = readFoldersSnapshot();
+  if (!folders.length) return [];
+  if (!cachedFolderMembers) {
+    cachedFolderMembers = folders.flatMap(folder => folder.items || []);
+  }
+  return cachedFolderMembers.slice();
 };
 
 /**
  * Get all installed games that are in folders
  * @returns {Array} Array of game objects that are in folders
  */
-export const getGamesInFolders = () => getFolderMembers().filter(game => !game._missing);
+export const getGamesInFolders = () => {
+  const folders = readFoldersSnapshot();
+  if (!folders.length) return [];
+  if (!cachedGamesInFolders) {
+    if (!cachedFolderMembers) {
+      cachedFolderMembers = folders.flatMap(folder => folder.items || []);
+    }
+    cachedGamesInFolders = cachedFolderMembers.filter(game => !game._missing);
+  }
+  return cachedGamesInFolders.slice();
+};
 
 /**
  * Carry a game's folders and folder favorites over to its new title
@@ -196,12 +241,21 @@ export const forgetGameInFolders = gameId => {
  * @returns {Array} Array of games that are not in any folder
  */
 export const filterGamesNotInFolders = games => {
-  // Titles match the way folder membership does, whatever their casing
-  const members = new Set(
-    getFolderMembers().map(game => normalizeGameName(getGameDisplayName(game)))
-  );
+  const folders = readFoldersSnapshot();
+  if (!folders.length) return games.slice();
+  if (!cachedFolderMemberNameSet) {
+    if (!cachedFolderMembers) {
+      cachedFolderMembers = folders.flatMap(folder => folder.items || []);
+    }
+    // Titles match the way folder membership does, whatever their casing
+    cachedFolderMemberNameSet = new Set(
+      cachedFolderMembers.map(game => normalizeGameName(getGameDisplayName(game)))
+    );
+  }
 
-  return games.filter(game => !members.has(normalizeGameName(getGameDisplayName(game))));
+  return games.filter(
+    game => !cachedFolderMemberNameSet.has(normalizeGameName(getGameDisplayName(game)))
+  );
 };
 
 /**

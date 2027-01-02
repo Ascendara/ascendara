@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Download, FolderPlus, Gamepad2, RotateCcw, Trash2 } from "lucide-react";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { useLanguage } from "@/context/LanguageContext";
@@ -6,7 +6,7 @@ import { loadGameCover } from "@/lib/gameImageCache";
 import { cn } from "@/lib/utils";
 
 // A game in the library that isn't installed: saved in Play Later, or kept in History
-export default function CollectionGameCard({
+function CollectionGameCard({
   game,
   viewMode = "grid",
   disabled = false,
@@ -31,7 +31,7 @@ export default function CollectionGameCard({
 
   const isHistory = game._collection === "history";
   const open = () => {
-    if (!disabled) onOpen();
+    if (!disabled) onOpen?.(game);
   };
   const cardProps = {
     role: "button",
@@ -84,8 +84,8 @@ export default function CollectionGameCard({
   const actions = !disabled && (
     <>
       {onMoveToFolder &&
-        action(FolderPlus, t("library.moveToFolder.title"), onMoveToFolder)}
-      {onRemove && action(Trash2, t("library.playLater.remove"), onRemove)}
+        action(FolderPlus, t("library.moveToFolder.title"), () => onMoveToFolder(game))}
+      {onRemove && action(Trash2, t("library.playLater.remove"), () => onRemove(game))}
     </>
   );
 
@@ -142,3 +142,5 @@ export default function CollectionGameCard({
     </Card>
   );
 }
+
+export default memo(CollectionGameCard);

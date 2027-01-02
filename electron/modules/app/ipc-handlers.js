@@ -2365,6 +2365,7 @@ function registerMiscHandlers() {
 
       const filePath = path.join(gamesDirectory, `${game}.ascendara${extension}`);
       await fs.promises.writeFile(filePath, imageBuffer);
+      require("../library/games").invalidateGameImageCache?.(game);
 
       BrowserWindow.getAllWindows().forEach(win => {
         if (!win.isDestroyed()) {
