@@ -1420,6 +1420,8 @@ function registerDownloadHandlers() {
     };
   });
 
+  const VERIFY_CONCURRENCY = 48;
+
   // Check an installed game against its filemap. Shared by verify and keep.
   async function checkInstallation(game, libraryDirectory) {
     const target = await dllRepair.resolveTarget(
@@ -1428,8 +1430,17 @@ function registerDownloadHandlers() {
       libraryDirectory
     );
     const gameDirectory = target.directory;
-    const gameInfoPath = await dllRepair.safePath(gameDirectory, target.metadataName);
-    const filemapPath = await dllRepair.safePath(gameDirectory, "filemap.ascendara.json");
+    const verifiedDirs = new Set();
+    const gameInfoPath = await dllRepair.safePath(
+      gameDirectory,
+      target.metadataName,
+      verifiedDirs
+    );
+    const filemapPath = await dllRepair.safePath(
+      gameDirectory,
+      "filemap.ascendara.json",
+      verifiedDirs
+    );
     const filemap = JSON.parse(
       await dllRepair.readBounded(
         gameDirectory,
@@ -1458,38 +1469,73 @@ function registerDownloadHandlers() {
     // manifests, settings) differ in size without being damaged.
     const filemapStat = await fs.promises.stat(filemapPath);
     const installedAt = filemapStat.mtimeMs;
-    const verifyErrors = [];
-    for (const filePath in filemap) {
-      // Older filemaps list Ascendara's metadata, library artwork
-      // (grid/hero/logo/header.ascendara.*) and its own working folders
-      // (.ascendara_backup from old updates, staging), none of them game files.
-      const normalized = filePath.replace(/\\/g, "/").toLowerCase();
-      if (
-        (!normalized.includes("/") && normalized.includes(".ascendara.")) ||
-        normalized.startsWith(".ascendara") ||
-        normalized.endsWith(".log")
-      )
-        continue;
-      try {
-        const fullPath = await dllRepair.safePath(gameDirectory, filePath);
-        const stat = await fs.promises.lstat(fullPath);
-        const changedByGame = stat.isFile() && stat.mtimeMs > installedAt + 2000;
-        if (!stat.isFile() || (stat.size !== filemap[filePath].size && !changedByGame)) {
-          verifyErrors.push({
+    const entries =
+      filemap && typeof filemap === "object"
+        ? Object.keys(filemap).filter(filePath => {
+            // Older filemaps list Ascendara's metadata, library artwork
+            // (grid/hero/logo/header.ascendara.*) and its own working folders
+            // (.ascendara_backup from old updates, staging), none of them game files.
+            const normalized = filePath.replace(/\\/g, "/").toLowerCase();
+            return !(
+              (!normalized.includes("/") && normalized.includes(".ascendara.")) ||
+              normalized.startsWith(".ascendara") ||
+              normalized.endsWith(".log")
+            );
+          })
+        : [];
+
+    const results = new Array(entries.length);
+    const workerCount = Math.min(VERIFY_CONCURRENCY, entries.length);
+    let nextIndex = 0;
+    let fatalError = null;
+
+    const worker = async () => {
+      while (!fatalError) {
+        const index = nextIndex++;
+        if (index >= entries.length) break;
+        const filePath = entries[index];
+        try {
+          const { stat } = await dllRepair.safePathWithStat(
+            gameDirectory,
+            filePath,
+            verifiedDirs
+          );
+          if (!stat) {
+            results[index] = {
+              file: filePath,
+              error: "File not found",
+              expected_size: filemap[filePath].size,
+            };
+            continue;
+          }
+          const changedByGame = stat.isFile() && stat.mtimeMs > installedAt + 2000;
+          if (
+            !stat.isFile() ||
+            (stat.size !== filemap[filePath].size && !changedByGame)
+          ) {
+            results[index] = {
+              file: filePath,
+              error: "File size mismatch",
+              expected_size: filemap[filePath].size,
+            };
+          }
+        } catch (error) {
+          if (error.code !== "ENOENT") {
+            if (!fatalError) fatalError = error;
+            return;
+          }
+          results[index] = {
             file: filePath,
-            error: "File size mismatch",
+            error: "File not found",
             expected_size: filemap[filePath].size,
-          });
+          };
         }
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-        verifyErrors.push({
-          file: filePath,
-          error: "File not found",
-          expected_size: filemap[filePath].size,
-        });
       }
-    }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, worker));
+    if (fatalError) throw fatalError;
+    const verifyErrors = results.filter(Boolean);
     return {
       gameInfo,
       gameInfoPath,
@@ -1524,7 +1570,7 @@ function registerDownloadHandlers() {
             timeUntilComplete: "0s",
             verifyError: verifyErrors,
           };
-          fs.writeFileSync(gameInfoPath, JSON.stringify(gameInfo, null, 4));
+          await fs.promises.writeFile(gameInfoPath, JSON.stringify(gameInfo, null, 4));
         }
         return {
           success: false,
@@ -1533,7 +1579,7 @@ function registerDownloadHandlers() {
         };
       } else {
         delete gameInfo.downloadingData;
-        fs.writeFileSync(gameInfoPath, JSON.stringify(gameInfo, null, 4));
+        await fs.promises.writeFile(gameInfoPath, JSON.stringify(gameInfo, null, 4));
         return { success: true };
       }
     } catch (error) {
@@ -1550,13 +1596,13 @@ function registerDownloadHandlers() {
       const { gameInfo, gameInfoPath, filemap, filemapPath, filemapStat, verifyErrors } =
         await checkInstallation(game, libraryDirectory);
       for (const { file } of verifyErrors) delete filemap[file];
-      fs.writeFileSync(filemapPath, JSON.stringify(filemap));
+      await fs.promises.writeFile(filemapPath, JSON.stringify(filemap));
       // The filemap's time marks the installation; files the game rewrote
       // since then must keep counting as changed by the game.
       await fs.promises.utimes(filemapPath, filemapStat.atime, filemapStat.mtime);
       delete gameInfo.downloadingData;
       delete gameInfo.extractionSources;
-      fs.writeFileSync(gameInfoPath, JSON.stringify(gameInfo, null, 4));
+      await fs.promises.writeFile(gameInfoPath, JSON.stringify(gameInfo, null, 4));
       return { success: true, ignored: verifyErrors.length };
     } catch (error) {
       console.error("Error keeping unverified game:", error);

@@ -111,6 +111,146 @@ async function findFolderExecutables(folderPath) {
   return { executables, inaccessible, truncated: hitLimit || queue.length > 0 };
 }
 
+const ACHIEVEMENT_IO_CONCURRENCY = 32;
+const achievementFileLocks = new Map();
+
+async function withAchievementFileLock(filePath, fn) {
+  const resolved = path.resolve(filePath);
+  const key = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  const previous = achievementFileLocks.get(key) || Promise.resolve();
+  let release;
+  const current = new Promise(resolve => {
+    release = resolve;
+  });
+  const tail = previous.then(() => current);
+  achievementFileLocks.set(key, tail);
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (achievementFileLocks.get(key) === tail) {
+      achievementFileLocks.delete(key);
+    }
+  }
+}
+
+async function writeJsonAtomic(filePath, data) {
+  const tempPath = path.join(
+    path.dirname(filePath),
+    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${Math.random()
+      .toString(16)
+      .slice(2)}.tmp`
+  );
+  try {
+    await fs.promises.writeFile(tempPath, JSON.stringify(data, null, 4), "utf8");
+    await fs.promises.rename(tempPath, filePath);
+  } catch (error) {
+    await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+async function migrateStandardAchievementFile(achievementsPath) {
+  await withAchievementFileLock(achievementsPath, async () => {
+    const latest = JSON.parse(await fs.promises.readFile(achievementsPath, "utf8"));
+    if (latest?.achievementWater && !latest.watcher) {
+      latest.watcher = latest.achievementWater;
+      delete latest.achievementWater;
+      await writeJsonAtomic(achievementsPath, latest);
+    }
+  });
+}
+
+async function migrateCustomGamesAchievementWater(gamesFile, gameNames) {
+  await withAchievementFileLock(gamesFile, async () => {
+    const latest = JSON.parse(await fs.promises.readFile(gamesFile, "utf8"));
+    if (!Array.isArray(latest?.games)) return;
+    let changed = false;
+    for (const entry of latest.games) {
+      if (
+        entry?.game &&
+        !entry._isDeleted &&
+        gameNames.has(entry.game) &&
+        entry.achievementWater &&
+        !entry.achievementWatcher
+      ) {
+        entry.achievementWatcher = entry.achievementWater;
+        delete entry.achievementWater;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await writeJsonAtomic(gamesFile, latest);
+    }
+  });
+}
+
+async function runWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  const workerCount = Math.min(limit, items.length);
+  let nextIndex = 0;
+  const runWorker = async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) break;
+      results[index] = await worker(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, runWorker));
+  return results;
+}
+
+function getLibraryDirectories(settings) {
+  if (!settings?.downloadDirectory) return [];
+  const seen = new Set();
+  return [settings.downloadDirectory, ...(settings.additionalDirectories || [])]
+    .filter(dir => typeof dir === "string" && dir.length > 0)
+    .filter(dir => {
+      const resolved = path.resolve(dir);
+      const key = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+async function loadCustomGamesIndex(directories) {
+  const byName = new Map();
+  const loaded = await Promise.all(
+    directories.map(async directory => {
+      const gamesFile = path.join(directory, "games.json");
+      try {
+        const [raw, stat] = await Promise.all([
+          fs.promises.readFile(gamesFile, "utf8"),
+          fs.promises.stat(gamesFile),
+        ]);
+        const gamesData = JSON.parse(raw);
+        if (!Array.isArray(gamesData?.games)) return null;
+        return { gamesFile, gamesData, mtimeMs: stat.mtimeMs };
+      } catch (error) {
+        if (error.code !== "ENOENT") {
+          console.error("Error reading games.json:", error);
+        }
+        return null;
+      }
+    })
+  );
+
+  for (const entry of loaded) {
+    if (!entry) continue;
+    for (const gameInfo of entry.gamesData.games) {
+      if (!gameInfo?.game || gameInfo._isDeleted || byName.has(gameInfo.game)) continue;
+      byName.set(gameInfo.game, {
+        gameInfo,
+        gamesFile: entry.gamesFile,
+        mtimeMs: entry.mtimeMs,
+      });
+    }
+  }
+  return byName;
+}
+
 /**
  * Register miscellaneous IPC handlers
  */
@@ -1715,19 +1855,21 @@ function registerMiscHandlers() {
 
       if (!Array.isArray(games) || games.length === 0) return [];
 
-      // Reuse the existing achievements reader via a local invoke-style call.
-      // We intentionally call the underlying IPC handler logic by invoking the same
-      // reader through ipcMain's handler directly is not supported, so we replicate
-      // the minimal read logic here.
       const settings = settingsManager.getSettings();
-      if (!settings.downloadDirectory || !settings.additionalDirectories) {
+      const allDirectories = getLibraryDirectories(settings);
+      if (allDirectories.length === 0) {
         return [];
       }
 
-      const allDirectories = [
-        settings.downloadDirectory,
-        ...settings.additionalDirectories,
-      ];
+      const normalizedGames = games.map(g => ({
+        gameName: typeof g === "string" ? g : g?.gameName || g?.game || g?.name,
+        isCustom: typeof g === "object" ? !!g?.isCustom : false,
+      }));
+      const hasCustom = normalizedGames.some(g => g.isCustom && g.gameName);
+      const customGamesByName = hasCustom
+        ? await loadCustomGamesIndex(allDirectories)
+        : new Map();
+      const customMigrationsByFile = new Map();
 
       const readAchievements = async (gameName, isCustom) => {
         if (!gameName) return null;
@@ -1739,70 +1881,75 @@ function registerMiscHandlers() {
               gameName,
               "achievements.ascendara.json"
             );
-            if (fs.existsSync(achievementsPath)) {
-              try {
-                const data = fs.readFileSync(achievementsPath, "utf8");
-                const parsed = JSON.parse(data);
+            let data;
+            try {
+              data = await fs.promises.readFile(achievementsPath, "utf8");
+            } catch (error) {
+              if (error.code === "ENOENT") continue;
+              console.error("Error reading achievements file:", error);
+              return null;
+            }
+            try {
+              const parsed = JSON.parse(data);
 
-                if (parsed.achievementWater && !parsed.watcher) {
-                  parsed.watcher = parsed.achievementWater;
-                  delete parsed.achievementWater;
-                  fs.writeFileSync(
-                    achievementsPath,
-                    JSON.stringify(parsed, null, 4),
-                    "utf8"
-                  );
-                }
-
-                return parsed;
-              } catch (error) {
-                console.error("Error reading achievements file:", error);
-                return null;
+              if (parsed.achievementWater && !parsed.watcher) {
+                parsed.watcher = parsed.achievementWater;
+                delete parsed.achievementWater;
+                await migrateStandardAchievementFile(achievementsPath).catch(error =>
+                  console.error("Error migrating achievements file:", error)
+                );
               }
+
+              return parsed;
+            } catch (error) {
+              console.error("Error reading achievements file:", error);
+              return null;
             }
           }
           return null;
         }
 
         // Custom game: stored in games.json (achievementWatcher) or alongside executable
-        try {
-          const gamesFilePath = path.join(settings.downloadDirectory, "games.json");
-          const gamesData = JSON.parse(fs.readFileSync(gamesFilePath, "utf8"));
-          const gameInfo = gamesData.games.find(g => g.game === gameName);
+        const customEntry = customGamesByName.get(gameName);
+        if (!customEntry) return null;
+        const { gameInfo, gamesFile } = customEntry;
 
-          if (gameInfo) {
-            if (gameInfo.achievementWater && !gameInfo.achievementWatcher) {
-              gameInfo.achievementWatcher = gameInfo.achievementWater;
-              delete gameInfo.achievementWater;
-              fs.writeFileSync(gamesFilePath, JSON.stringify(gamesData, null, 4), "utf8");
-            }
+        if (gameInfo.achievementWater && !gameInfo.achievementWatcher) {
+          let names = customMigrationsByFile.get(gamesFile);
+          if (!names) {
+            names = new Set();
+            customMigrationsByFile.set(gamesFile, names);
+          }
+          names.add(gameName);
+          return gameInfo.achievementWater;
+        }
 
-            if (gameInfo.achievementWatcher) {
-              return gameInfo.achievementWatcher;
-            }
+        if (gameInfo.achievementWatcher) {
+          return gameInfo.achievementWatcher;
+        }
 
-            if (gameInfo.executable) {
-              const achievementsPath = path.join(
-                path.dirname(gameInfo.executable),
-                "achievements.ascendara.json"
-              );
-              if (fs.existsSync(achievementsPath)) {
-                return JSON.parse(fs.readFileSync(achievementsPath, "utf8"));
-              }
+        if (typeof gameInfo.executable === "string" && gameInfo.executable) {
+          const achievementsPath = path.join(
+            path.dirname(gameInfo.executable),
+            "achievements.ascendara.json"
+          );
+          try {
+            const data = await fs.promises.readFile(achievementsPath, "utf8");
+            return JSON.parse(data);
+          } catch (error) {
+            if (error.code !== "ENOENT") {
+              console.error("Error reading achievements file:", error);
             }
           }
-        } catch (error) {
-          console.error("Error reading games.json:", error);
         }
 
         return null;
       };
 
-      const entries = await Promise.all(
-        games.map(async g => {
-          const gameName = typeof g === "string" ? g : g?.gameName || g?.game || g?.name;
-          const isCustom = typeof g === "object" ? !!g?.isCustom : false;
-
+      const entries = await runWithConcurrency(
+        normalizedGames,
+        ACHIEVEMENT_IO_CONCURRENCY,
+        async ({ gameName, isCustom }) => {
           const achievementData = await readAchievements(gameName, isCustom);
 
           // The achievement data structure has achievements nested in .achievements property
@@ -1821,8 +1968,18 @@ function registerMiscHandlers() {
             total,
             percentage: total > 0 ? Math.round((unlocked / total) * 100) : 0,
           };
-        })
+        }
       );
+
+      if (customMigrationsByFile.size > 0) {
+        await Promise.all(
+          [...customMigrationsByFile.entries()].map(([gamesFile, gameNames]) =>
+            migrateCustomGamesAchievementWater(gamesFile, gameNames).catch(error =>
+              console.error("Error writing games.json:", error)
+            )
+          )
+        );
+      }
 
       return entries
         .filter(Boolean)
@@ -1841,48 +1998,76 @@ function registerMiscHandlers() {
 
   // Where a game's achievement display lives: its own file, or the
   // achievementWatcher key of its entry in games.json for custom games
-  const locateAchievementDisplay = (game, isCustom) => {
-    const settings = settingsManager.getSettings();
-    if (!settings.downloadDirectory || typeof game !== "string") return null;
+  const locateAchievementDisplay = async (
+    game,
+    isCustom,
+    { directories, customGamesByName } = {}
+  ) => {
+    const allDirectories =
+      directories || getLibraryDirectories(settingsManager.getSettings());
+    if (allDirectories.length === 0 || typeof game !== "string") return null;
 
     if (!isCustom) {
-      for (const directory of [
-        settings.downloadDirectory,
-        ...(settings.additionalDirectories || []),
-      ]) {
+      for (const directory of allDirectories) {
         const file = path.join(directory, game, "achievements.ascendara.json");
-        if (fs.existsSync(file)) return { file };
+        try {
+          const stat = await fs.promises.stat(file);
+          return { file, mtimeMs: stat.mtimeMs };
+        } catch (_) {}
       }
       return null;
     }
 
-    try {
-      const gamesFile = path.join(settings.downloadDirectory, "games.json");
-      const gameInfo = JSON.parse(fs.readFileSync(gamesFile, "utf8")).games?.find(
-        g => g.game === game
+    const index = customGamesByName || (await loadCustomGamesIndex(allDirectories));
+    const entry = index.get(game);
+    if (!entry) return null;
+    const { gameInfo, gamesFile, mtimeMs } = entry;
+    if (gameInfo?.achievementWatcher) return { file: gamesFile, custom: true, mtimeMs };
+    if (typeof gameInfo?.executable === "string" && gameInfo.executable) {
+      const file = path.join(
+        path.dirname(gameInfo.executable),
+        "achievements.ascendara.json"
       );
-      if (gameInfo?.achievementWatcher) return { file: gamesFile, custom: true };
-      if (gameInfo?.executable) {
-        const file = path.join(
-          path.dirname(gameInfo.executable),
-          "achievements.ascendara.json"
-        );
-        if (fs.existsSync(file)) return { file };
-      }
-    } catch (_) {}
+      try {
+        const stat = await fs.promises.stat(file);
+        return { file, mtimeMs: stat.mtimeMs };
+      } catch (_) {}
+    }
     return null;
   };
 
   // Last-modified time of each game's achievement display, so the renderer
   // can tell which games' achievements changed without reading every file
   ipcMain.handle("get-achievement-stamps", async (_, games = []) => {
+    const list = Array.isArray(games) ? games : [];
+    if (list.length === 0) return {};
+
+    const directories = getLibraryDirectories(settingsManager.getSettings());
+    if (directories.length === 0) return {};
+
+    const hasCustom = list.some(
+      game => !!game?.isCustom && typeof game?.name === "string"
+    );
+    const customGamesByName = hasCustom
+      ? await loadCustomGamesIndex(directories)
+      : new Map();
+
+    const resolved = await runWithConcurrency(
+      list,
+      ACHIEVEMENT_IO_CONCURRENCY,
+      async game => {
+        const location = await locateAchievementDisplay(game?.name, !!game?.isCustom, {
+          directories,
+          customGamesByName,
+        });
+        if (!location) return null;
+        return { name: game.name, mtimeMs: location.mtimeMs };
+      }
+    );
+
     const stamps = {};
-    for (const game of Array.isArray(games) ? games : []) {
-      const location = locateAchievementDisplay(game?.name, !!game?.isCustom);
-      if (!location) continue;
-      try {
-        stamps[game.name] = (await fs.promises.stat(location.file)).mtimeMs;
-      } catch (_) {}
+    for (const item of resolved) {
+      if (item) stamps[item.name] = item.mtimeMs;
     }
     return stamps;
   });
@@ -1901,12 +2086,13 @@ function registerMiscHandlers() {
     "merge-game-achievements",
     async (_, gameName, isCustom = false, unlocks = []) => {
       try {
-        const location = locateAchievementDisplay(gameName, isCustom);
+        const location = await locateAchievementDisplay(gameName, isCustom);
         if (!location) return { success: false, error: "No achievement data yet" };
 
         const document = JSON.parse(await fs.promises.readFile(location.file, "utf8"));
         const display = location.custom
-          ? document.games?.find(g => g.game === gameName)?.achievementWatcher
+          ? document.games?.find(g => g.game === gameName && !g._isDeleted)
+              ?.achievementWatcher
           : document;
         if (!display?.appid || !Array.isArray(display.achievements)) {
           return { success: false, error: "Achievements not linked to a Steam app yet" };

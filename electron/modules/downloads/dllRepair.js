@@ -11,6 +11,13 @@ const crypto = require("node:crypto");
 const MAX_DLL = 32 * 1024 * 1024;
 const MAX_TOTAL = 128 * 1024 * 1024;
 const sha256 = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
+function hasControlChar(part) {
+  for (let i = 0; i < part.length; i++) {
+    if (part.charCodeAt(i) < 32) return true;
+  }
+  return false;
+}
+
 function relativeName(value) {
   if (typeof value !== "string" || value.length > 500)
     throw new Error("Invalid repair path.");
@@ -24,7 +31,7 @@ function relativeName(value) {
           part === "." ||
           part === ".." ||
           /[<>:"|?*]/.test(part) ||
-          [...part].some(character => character.charCodeAt(0) < 32) ||
+          hasControlChar(part) ||
           /[. ]$/.test(part) ||
           /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part)
       )
@@ -34,27 +41,90 @@ function relativeName(value) {
   return name;
 }
 
-async function safePath(root, relative) {
-  const target = path.resolve(root, relativeName(relative));
+const inFlightDirChecks = new WeakMap();
+const trustedDirCaches = new WeakMap();
+
+function getTrustedCache(verifiedDirs) {
+  if (!(verifiedDirs instanceof Set)) return null;
+  let trusted = trustedDirCaches.get(verifiedDirs);
+  if (!trusted) {
+    trusted = new Set();
+    trustedDirCaches.set(verifiedDirs, trusted);
+  } else if (verifiedDirs.size < trusted.size) {
+    // Caller removed/cleared entries from verifiedDirs: drop stale trust so
+    // removed ancestors and their descendants are re-verified via lstat.
+    trusted.clear();
+  }
+  return trusted;
+}
+
+function isTrustedDir(dirPath, verifiedDirs, trusted) {
+  return Boolean(trusted?.has(dirPath) && verifiedDirs.has(dirPath));
+}
+
+async function verifyDirectory(dirPath, verifiedDirs, trusted) {
+  if (isTrustedDir(dirPath, verifiedDirs, trusted)) return;
+  let inFlight = verifiedDirs instanceof Set ? inFlightDirChecks.get(verifiedDirs) : null;
+  if (verifiedDirs instanceof Set && !inFlight) {
+    inFlight = new Map();
+    inFlightDirChecks.set(verifiedDirs, inFlight);
+  }
+  const pending = inFlight?.get(dirPath);
+  if (pending) return pending;
+
+  const check = (async () => {
+    const stat = await fs.lstat(dirPath);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error("Repair does not follow links or junctions.");
+    }
+    if (verifiedDirs instanceof Set) verifiedDirs.add(dirPath);
+    trusted?.add(dirPath);
+  })();
+
+  if (inFlight) {
+    inFlight.set(dirPath, check);
+    try {
+      await check;
+    } finally {
+      if (inFlight.get(dirPath) === check) inFlight.delete(dirPath);
+    }
+  } else {
+    await check;
+  }
+}
+
+async function safePathWithStat(root, relative, verifiedDirs = null) {
   const absoluteRoot = path.resolve(root);
+  const target = path.resolve(absoluteRoot, relativeName(relative));
   if (!target.startsWith(absoluteRoot + path.sep))
     throw new Error("Path escapes game folder.");
   // Check the library ancestors too: junctions must not redirect writes elsewhere.
-  const parsed = path.parse(target);
-  let current = parsed.root;
-  const parts = target.slice(parsed.root.length).split(path.sep);
-  for (let index = 0; index < parts.length; index++) {
-    current = path.join(current, parts[index]);
-    try {
-      const stat = await fs.lstat(current);
-      if (stat.isSymbolicLink() || (index < parts.length - 1 && !stat.isDirectory())) {
-        throw new Error("Repair does not follow links or junctions.");
-      }
-    } catch (error) {
-      if (error.code === "ENOENT" && index === parts.length - 1) return target;
-      throw error;
+  const trusted = getTrustedCache(verifiedDirs);
+  const parentDir = path.dirname(target);
+  if (!isTrustedDir(parentDir, verifiedDirs, trusted)) {
+    const parsed = path.parse(target);
+    let current = parsed.root;
+    const parts = target.slice(parsed.root.length).split(path.sep);
+    for (let index = 0; index < parts.length - 1; index++) {
+      current = path.join(current, parts[index]);
+      if (isTrustedDir(current, verifiedDirs, trusted)) continue;
+      await verifyDirectory(current, verifiedDirs, trusted);
     }
   }
+  try {
+    const stat = await fs.lstat(target);
+    if (stat.isSymbolicLink()) {
+      throw new Error("Repair does not follow links or junctions.");
+    }
+    return { path: target, stat };
+  } catch (error) {
+    if (error.code === "ENOENT") return { path: target, stat: null };
+    throw error;
+  }
+}
+
+async function safePath(root, relative, verifiedDirs = null) {
+  const { path: target } = await safePathWithStat(root, relative, verifiedDirs);
   return target;
 }
 
@@ -297,6 +367,7 @@ module.exports = {
   resolveTarget,
   relativeName,
   safePath,
+  safePathWithStat,
   readBounded,
   releaseIdentity,
   listedDlls,

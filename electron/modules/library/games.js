@@ -4,6 +4,15 @@
  */
 
 const fs = require("fs-extra");
+// Electron's patched fs treats .asar archives inside games as directories,
+// which makes async fs.promises.rm fail with EBUSY on Windows; original-fs
+// sees them as regular files.
+let rawFs = fs;
+try {
+  rawFs = require("original-fs");
+} catch {
+  // Outside Electron there is no asar patching
+}
 const path = require("path");
 const os = require("os");
 const axios = require("axios");
@@ -1672,8 +1681,12 @@ function registerGameHandlers() {
           gameDirectory,
           `${path.basename(gameDirectory)}.ascendara.json`
         );
-        if (!fs.existsSync(metadata)) continue;
-        fs.rmSync(gameDirectory, { recursive: true, force: true });
+        try {
+          await rawFs.promises.access(metadata);
+        } catch {
+          continue;
+        }
+        await rawFs.promises.rm(gameDirectory, { recursive: true, force: true });
         if (isWindows || isLinux) {
           deleteGameShortcut(game);
           deleteStartMenuShortcut(game);
