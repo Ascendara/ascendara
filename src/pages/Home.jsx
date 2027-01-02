@@ -46,6 +46,7 @@ import useTonight from "@/hooks/useTonight";
 import { TIME_STOPS } from "@/lib/tonight";
 import { readPlayLater } from "@/lib/libraryCollection";
 import gameService from "@/services/games/gameService";
+import gamePagePreparer from "@/services/games/gamePagePreparer";
 import imageCacheService from "@/services/images/imageCacheService";
 import { holdLoad, releaseWhenDecoded } from "@/lib/loadGate";
 import { orderedSources } from "@/lib/combinedSources";
@@ -136,6 +137,7 @@ GameCoverFallback.displayName = "GameCoverFallback";
 // Compact Game Card for horizontal scrolling sections
 const CompactGameCard = memo(({ game, onClick, onContextMenu }) => {
   const cardRef = useRef(null);
+  const prefetchTimer = useRef(null);
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
@@ -146,7 +148,10 @@ const CompactGameCard = memo(({ game, onClick, onContextMenu }) => {
       { rootMargin: "200px", threshold: 0.1 }
     );
     if (cardRef.current) observer.observe(cardRef.current);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      clearTimeout(prefetchTimer.current);
+    };
   }, []);
 
   const { cachedImage: imageUrl, loading } = useImageLoader(game?.imgID, {
@@ -165,6 +170,17 @@ const CompactGameCard = memo(({ game, onClick, onContextMenu }) => {
       className="group relative flex-shrink-0 cursor-pointer"
       style={{ width: "280px" }}
       onClick={onClick}
+      onPointerEnter={() => {
+        clearTimeout(prefetchTimer.current);
+        prefetchTimer.current = setTimeout(() => gamePagePreparer.prefetch(game), 200);
+      }}
+      onPointerLeave={() => clearTimeout(prefetchTimer.current)}
+      onPointerDown={e => {
+        if (e.button === 0) {
+          clearTimeout(prefetchTimer.current);
+          gamePagePreparer.prefetch(game);
+        }
+      }}
       onContextMenu={e => {
         e.preventDefault();
         e.stopPropagation();
@@ -989,6 +1005,7 @@ const Home = memo(() => {
   const openGame = useCallback(
     game => {
       if (blockGamePageNavigation(settings, t)) return;
+      gamePagePreparer.prefetch(game);
       const container = document.querySelector(".page-container");
       if (container) {
         container.classList.add("fade-out");

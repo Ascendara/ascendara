@@ -140,6 +140,12 @@ const TasteCard = memo(function TasteCard({
           prefetchTimer.current = setTimeout(() => gamePagePreparer.prefetch(game), 200);
         }}
         onPointerLeave={() => clearTimeout(prefetchTimer.current)}
+        onPointerDown={event => {
+          if (event.button === 0) {
+            clearTimeout(prefetchTimer.current);
+            gamePagePreparer.prefetch(game);
+          }
+        }}
         className={cn(
           "group relative flex cursor-pointer overflow-hidden rounded-xl bg-card transition-shadow duration-300 animate-in fade-in-50 hover:shadow-xl hover:shadow-primary/10",
           featured ? "flex-col md:flex-row" : "h-full flex-col"

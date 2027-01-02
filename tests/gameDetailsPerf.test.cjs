@@ -73,8 +73,8 @@ async function loadGameInfoService(cacheImpl, langRef = { language: "en" }) {
   return import(url);
 }
 
-async function loadGamePagePreparer(stubs) {
-  const source = fs
+async function loadGamePagePreparer(stubs, { prepareTimeoutMs } = {}) {
+  let source = fs
     .readFileSync(
       path.resolve(__dirname, "../src/services/games/gamePagePreparer.js"),
       "utf8"
@@ -99,6 +99,12 @@ async function loadGamePagePreparer(stubs) {
       /^import \{ findGameDetails \}.*$/m,
       "const findGameDetails = globalThis.__prepStubs.findGameDetails;"
     );
+  if (typeof prepareTimeoutMs === "number") {
+    source = source.replace(
+      /const PREPARE_TIMEOUT_MS = \d+;/,
+      `const PREPARE_TIMEOUT_MS = ${prepareTimeoutMs};`
+    );
+  }
   globalThis.__prepStubs = stubs;
   const url = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}#prep-${instance++}`;
   return (await import(url)).default;
@@ -890,5 +896,515 @@ test("hltbService deduplicates concurrent renderer IPC calls", async () => {
     assert.equal(ipcCalls, 1, "concurrent renderer calls share one IPC request");
   } finally {
     globalThis.window = prevWindow;
+  }
+});
+
+test("direct steamAppId skips Steam search, honors explicit overrides over stale cache, and deduplicates callers", async () => {
+  const prevStorage = globalThis.localStorage;
+  const prevFetch = globalThis.fetch;
+  const prevRic = globalThis.requestIdleCallback;
+
+  globalThis.localStorage = createMockLocalStorage({ "image-cache-purge-v1": "done" });
+  globalThis.requestIdleCallback = () => 1;
+
+  try {
+    const realCache = await loadCacheService();
+    const langRef = { language: "en" };
+    const { default: service, normalizeSteamAppId } = await loadGameInfoService(
+      realCache,
+      langRef
+    );
+
+    assert.equal(normalizeSteamAppId(1091500), "1091500");
+    assert.equal(normalizeSteamAppId(" 367520 "), "367520");
+    assert.equal(normalizeSteamAppId("0042"), "42");
+    assert.equal(normalizeSteamAppId(0), null);
+    assert.equal(normalizeSteamAppId(-5), null);
+    assert.equal(normalizeSteamAppId(1.5), null);
+    assert.equal(normalizeSteamAppId("abc"), null);
+    assert.equal(normalizeSteamAppId(""), null);
+    assert.equal(normalizeSteamAppId(null), null);
+    assert.equal(normalizeSteamAppId(undefined), null);
+    assert.equal(normalizeSteamAppId({}), null);
+
+    const fetchUrls = [];
+    let releaseAppDetails;
+    const gate = new Promise(resolve => {
+      releaseAppDetails = resolve;
+    });
+
+    globalThis.fetch = async url => {
+      fetchUrls.push(url);
+      if (url.includes("/appdetails?appids=1091500")) {
+        await gate;
+        const lang = new URL(url).searchParams.get("lang");
+        return jsonResponse({
+          1091500: {
+            success: true,
+            data: {
+              steam_appid: 1091500,
+              name: lang === "de" ? "Cyberpunk 2077 (DE)" : "Cyberpunk 2077",
+              type: "game",
+            },
+          },
+        });
+      }
+      if (url.includes("/appdetails?appids=222")) {
+        return jsonResponse({
+          222: {
+            success: true,
+            data: { steam_appid: 222, name: "Corrected Game", type: "game" },
+          },
+        });
+      }
+      if (url.includes("/appdetails?appids=777")) {
+        return jsonResponse({
+          777: {
+            success: true,
+            data: { steam_appid: 777, name: "Recovered Missed Game", type: "game" },
+          },
+        });
+      }
+      if (url.includes("/search?term=Invalid%20Id%20Game")) {
+        return jsonResponse({ items: [{ id: 555, name: "Invalid Id Game" }] });
+      }
+      if (url.includes("/appdetails?appids=555")) {
+        return jsonResponse({
+          555: { success: true, data: { steam_appid: 555, name: "Invalid Id Game" } },
+        });
+      }
+      return jsonResponse({ items: [] });
+    };
+
+    // Concurrent calls (one with steamAppId, one without) share one /appdetails request (0 /search)
+    const p1 = service.getGameDetails("Cyberpunk 2077", { steamAppId: 1091500 });
+    const p2 = service.getGameDetails("Cyberpunk 2077");
+    releaseAppDetails();
+    const [r1, r2] = await Promise.all([p1, p2]);
+
+    assert.equal(r1.appid, 1091500);
+    assert.equal(r2.appid, 1091500);
+    assert.equal(fetchUrls.length, 1);
+    assert.equal(
+      fetchUrls.some(u => u.includes("/search")),
+      false
+    );
+
+    // Subsequent lookup without steamAppId hits gameApiCache (0 fetches)
+    const cachedHit = await service.getGameDetails("Cyberpunk 2077");
+    assert.equal(cachedHit.appid, 1091500);
+    assert.equal(fetchUrls.length, 1);
+
+    // Different title with same steamAppId hits appDetailsCache L1 (0 fetches)
+    const aliasHit = await service.getGameDetails("Cyberpunk 2077: Ultimate Edition", {
+      steamAppId: "1091500",
+    });
+    assert.equal(aliasHit.appid, 1091500);
+    assert.equal(fetchUrls.length, 1);
+
+    // Language switch fetches /appdetails directly in the new language (still 0 /search)
+    langRef.language = "de";
+    const deResult = await service.getGameDetails("Cyberpunk 2077", {
+      steamAppId: 1091500,
+    });
+    assert.equal(deResult.name, "Cyberpunk 2077 (DE)");
+    assert.equal(fetchUrls.length, 2);
+    assert.equal(fetchUrls[1].includes("lang=de"), true);
+
+    // Prior negative miss does not block a subsequent explicit steamAppId lookup
+    langRef.language = "en";
+    realCache.cacheMiss("Recovered Missed Game", "steam", "en");
+    const recovered = await service.getGameDetails("Recovered Missed Game", {
+      steamAppId: 777,
+    });
+    assert.equal(recovered?.appid, 777);
+    assert.equal(
+      realCache.getCachedLookup("Recovered Missed Game", "steam", "en")?.appid,
+      777
+    );
+
+    // Explicit steamAppId overrides a cached hit with a different appid (e.g. edited match)
+    realCache.cacheGame(
+      "Corrected Game",
+      { id: 111, appid: 111, name: "Wrong Cached Match" },
+      "steam",
+      "en"
+    );
+    const corrected = await service.getGameDetails("Corrected Game", {
+      steamAppId: 222,
+    });
+    assert.equal(corrected?.appid, 222);
+    assert.equal(realCache.getCachedLookup("Corrected Game", "steam", "en")?.appid, 222);
+
+    // Invalid steamAppId falls back cleanly to name search
+    const fallback = await service.getGameDetails("Invalid Id Game", {
+      steamAppId: "not-a-number",
+    });
+    assert.equal(fallback.appid, 555);
+    assert.equal(
+      fetchUrls.some(u => u.includes("/search?term=Invalid%20Id%20Game")),
+      true
+    );
+  } finally {
+    globalThis.localStorage = prevStorage;
+    globalThis.fetch = prevFetch;
+    globalThis.requestIdleCallback = prevRic;
+  }
+});
+
+test("direct steamAppId falls back to search on null appdetails and propagates transient errors without negative caching", async () => {
+  const prevStorage = globalThis.localStorage;
+  const prevFetch = globalThis.fetch;
+  const prevRic = globalThis.requestIdleCallback;
+  const prevTimeout = globalThis.setTimeout;
+
+  globalThis.localStorage = createMockLocalStorage({ "image-cache-purge-v1": "done" });
+  globalThis.requestIdleCallback = () => 1;
+  globalThis.setTimeout = (fn, _ms, ...args) => prevTimeout(fn, 0, ...args);
+
+  try {
+    const realCache = await loadCacheService();
+    const { default: service, SteamLookupError } = await loadGameInfoService(realCache);
+    const fetchUrls = [];
+
+    globalThis.fetch = async url => {
+      fetchUrls.push(url);
+      if (url.includes("/appdetails?appids=999999")) {
+        return jsonResponse({ 999999: { success: false } });
+      }
+      if (url.includes("/search?term=Delisted%20Remake")) {
+        return jsonResponse({ items: [{ id: 777, name: "Delisted Remake" }] });
+      }
+      if (url.includes("/appdetails?appids=777")) {
+        return jsonResponse({
+          777: { success: true, data: { steam_appid: 777, name: "Delisted Remake" } },
+        });
+      }
+      if (url.includes("/appdetails?appids=888888")) {
+        return jsonResponse(null, 503);
+      }
+      if (url.includes("/appdetails?appids=444444")) {
+        return jsonResponse({ 444444: { success: false } });
+      }
+      return jsonResponse({ items: [] });
+    };
+
+    // Stale/delisted steamAppId returning success: false falls back to name search
+    const recovered = await service.getGameDetails("Delisted Remake", {
+      steamAppId: 999999,
+    });
+    assert.equal(recovered.appid, 777);
+    assert.equal(
+      fetchUrls.some(u => u.includes("/appdetails?appids=999999")),
+      true
+    );
+    assert.equal(
+      fetchUrls.some(u => u.includes("/search?term=Delisted%20Remake")),
+      true
+    );
+
+    // Transient 503 on direct appdetails throws SteamLookupError, skips /search, and does not negative-cache
+    const beforeError = fetchUrls.length;
+    await assert.rejects(
+      service.getGameDetails("Outage Direct Game", { steamAppId: 888888 }),
+      SteamLookupError
+    );
+    const errorUrls = fetchUrls.slice(beforeError);
+    assert.equal(
+      errorUrls.some(u => u.includes("/search")),
+      false
+    );
+    assert.equal(
+      realCache.getCachedLookup("Outage Direct Game", "steam", "en"),
+      undefined
+    );
+
+    // Confirmed dead steamAppId + confirmed search miss negative-caches and makes 0 fetches on repeat
+    assert.equal(
+      await service.getGameDetails("Missing Everywhere", { steamAppId: 444444 }),
+      null
+    );
+    assert.equal(realCache.getCachedLookup("Missing Everywhere", "steam", "en"), null);
+    const afterMiss = fetchUrls.length;
+    assert.equal(
+      await service.getGameDetails("Missing Everywhere", { steamAppId: 444444 }),
+      null
+    );
+    assert.equal(fetchUrls.length, afterMiss);
+  } finally {
+    globalThis.localStorage = prevStorage;
+    globalThis.fetch = prevFetch;
+    globalThis.requestIdleCallback = prevRic;
+    globalThis.setTimeout = prevTimeout;
+  }
+});
+
+test("gamePagePreparer eliminates double timeout and exposes in-flight state cleanly", async () => {
+  const prevImage = globalThis.Image;
+  globalThis.Image = class {
+    set src(_val) {
+      queueMicrotask(() => this.onload?.());
+    }
+    decode() {
+      return Promise.resolve();
+    }
+  };
+
+  let releaseSteam;
+  const steamGate = new Promise(resolve => {
+    releaseSteam = resolve;
+  });
+
+  try {
+    const preparer = await loadGamePagePreparer(
+      {
+        artworkOverrideService: {
+          peek: () => null,
+          fetch: async () => null,
+        },
+        steamGridImageService: {
+          peekCover: () => undefined,
+          getCover: async () => null,
+          peek: () => null,
+          getAssets: async () => null,
+          pickUrl: () => null,
+        },
+        imageCacheService: { getImage: async () => null },
+        steamService: {
+          getDetailsLanguage: () => "en",
+          getGameDetails: async () => null,
+          formatImageUrl: url => url,
+          normalizeSteamAppId: v => (v ? String(v) : null),
+        },
+        findGameDetails: async () => {
+          await steamGate;
+          return { appid: 100, name: "Slow Game", type: "game" };
+        },
+      },
+      { prepareTimeoutMs: 60 }
+    );
+
+    const game = { gameID: "slow-1", game: "Slow Game" };
+
+    // First prepare() times out after PREPARE_TIMEOUT_MS
+    const first = await preparer.prepare(game);
+    assert.equal(first, null);
+    assert.equal(preparer.peek(game), null);
+    assert.equal(preparer.hasTimedOut(game), true);
+    const inflight = preparer.pending(game);
+    assert.ok(inflight instanceof Promise);
+
+    // Second prepare() on the timed-out entry returns null immediately instead of waiting again
+    const t0 = Date.now();
+    const second = await preparer.prepare(game);
+    const elapsed = Date.now() - t0;
+    assert.equal(second, null);
+    assert.ok(
+      elapsed < 30,
+      `second prepare() must not wait another timeout, took ${elapsed}ms`
+    );
+
+    // Once in-flight preparation resolves, peek() hits and hasTimedOut() clears
+    releaseSteam();
+    const resolved = await inflight;
+    assert.equal(resolved.steamData.appid, 100);
+    assert.equal(preparer.hasTimedOut(game), false);
+    assert.equal(preparer.pending(game), null);
+    assert.equal(preparer.peek(game)?.steamData?.appid, 100);
+
+    const third = await preparer.prepare(game);
+    assert.equal(third.steamData.appid, 100);
+  } finally {
+    globalThis.Image = prevImage;
+  }
+});
+
+test("gamePagePreparer pipelines banner preload ahead of slow SteamGridDB and uses Steam portrait cover when steamAppId is present", async () => {
+  const prevImage = globalThis.Image;
+  const preloadStarts = [];
+  let failSteamPortrait = false;
+  const normalizeId = v =>
+    Number.isSafeInteger(Number(v)) && Number(v) > 0 ? String(Number(v)) : null;
+
+  globalThis.Image = class {
+    set src(val) {
+      preloadStarts.push({ url: val, at: Date.now() });
+      setTimeout(() => {
+        if (failSteamPortrait && val.includes("library_600x900.jpg")) {
+          this.onerror?.();
+        } else {
+          this.onload?.();
+        }
+      }, 10);
+    }
+    decode() {
+      return Promise.resolve();
+    }
+  };
+
+  try {
+    // 1. Without steamAppId: banner preloading starts before slow SteamGridDB finishes
+    let sgdbFinishedAt = 0;
+    const preparerPipelined = await loadGamePagePreparer({
+      artworkOverrideService: {
+        peek: () => undefined,
+        fetch: async () => null,
+      },
+      steamGridImageService: {
+        peekCover: () => undefined,
+        getCover: async () => {
+          await new Promise(resolve => setTimeout(resolve, 90));
+          sgdbFinishedAt = Date.now();
+          return "https://sgdb.test/portrait.jpg";
+        },
+        peek: () => null,
+        getAssets: async () => null,
+        pickUrl: () => null,
+      },
+      imageCacheService: { getImage: async () => null },
+      steamService: {
+        getDetailsLanguage: () => "en",
+        getGameDetails: async () => null,
+        formatImageUrl: url => url,
+        normalizeSteamAppId: normalizeId,
+      },
+      findGameDetails: async () => ({
+        appid: 42,
+        name: "Pipelined Game",
+        screenshots: [{ url: "https://steam.test/banner.jpg" }],
+      }),
+    });
+
+    const pipeRes = await preparerPipelined.prepare({
+      gameID: "pipe-1",
+      game: "Pipelined Game",
+    });
+    const bannerStart = preloadStarts.find(
+      e => e.url === "https://steam.test/banner.jpg"
+    );
+    assert.ok(bannerStart, "banner preload should have started");
+    assert.ok(
+      bannerStart.at < sgdbFinishedAt,
+      `banner preload (${bannerStart.at}) should start before SteamGridDB finishes (${sgdbFinishedAt})`
+    );
+    assert.equal(pipeRes.coverGridUrl, "https://sgdb.test/portrait.jpg");
+
+    // 2. With steamAppId: skips SteamGridDB, uses Steam 600x900 portrait cover, and threads steamAppId
+    let sgdbCalls = 0;
+    const receivedConfigs = [];
+    const preparerDirect = await loadGamePagePreparer({
+      artworkOverrideService: {
+        peek: () => undefined,
+        fetch: async () => null,
+      },
+      steamGridImageService: {
+        peekCover: () => undefined,
+        getCover: async () => {
+          sgdbCalls += 1;
+          return "https://sgdb.test/unused.jpg";
+        },
+        peek: () => null,
+        getAssets: async () => null,
+        pickUrl: () => null,
+      },
+      imageCacheService: { getImage: async () => null },
+      steamService: {
+        getDetailsLanguage: () => "en",
+        getGameDetails: async (name, config) => {
+          receivedConfigs.push({ name, config });
+          return {
+            appid: 1091500,
+            name: "Cyberpunk 2077",
+            type: "game",
+            screenshots: [{ url: "https://steam.test/cp-banner.jpg" }],
+          };
+        },
+        formatImageUrl: url => url,
+        normalizeSteamAppId: normalizeId,
+      },
+      findGameDetails: async (title, lookup) => lookup(title),
+    });
+
+    const directRes = await preparerDirect.prepare({
+      gameID: "cp-1",
+      game: "Cyberpunk 2077",
+      steamAppId: 1091500,
+    });
+    assert.equal(sgdbCalls, 0);
+    assert.equal(
+      directRes.coverGridUrl,
+      "https://cdn.cloudflare.steamstatic.com/steam/apps/1091500/library_600x900.jpg"
+    );
+    assert.deepEqual(receivedConfigs, [
+      { name: "Cyberpunk 2077", config: { steamAppId: "1091500" } },
+    ]);
+
+    // 3. Approved artwork override still wins over Steam portrait cover
+    const preparerOverride = await loadGamePagePreparer({
+      artworkOverrideService: {
+        peek: () => undefined,
+        fetch: async () => ({ gridUrl: "https://override.test/custom-grid.jpg" }),
+      },
+      steamGridImageService: {
+        peekCover: () => undefined,
+        getCover: async () => "https://sgdb.test/unused.jpg",
+        peek: () => null,
+        getAssets: async () => null,
+        pickUrl: () => null,
+      },
+      imageCacheService: { getImage: async () => null },
+      steamService: {
+        getDetailsLanguage: () => "en",
+        getGameDetails: async () => null,
+        formatImageUrl: url => url,
+        normalizeSteamAppId: normalizeId,
+      },
+      findGameDetails: async () => null,
+    });
+
+    const overrideRes = await preparerOverride.prepare({
+      gameID: "ov-1",
+      game: "Cyberpunk 2077",
+      steamAppId: 1091500,
+    });
+    assert.equal(overrideRes.coverGridUrl, "https://override.test/custom-grid.jpg");
+
+    // 4. Steam portrait 404 (onerror) automatically falls back to SteamGridDB
+    failSteamPortrait = true;
+    let fallbackSgdbCalls = 0;
+    const preparerFallback = await loadGamePagePreparer({
+      artworkOverrideService: {
+        peek: () => undefined,
+        fetch: async () => null,
+      },
+      steamGridImageService: {
+        peekCover: () => undefined,
+        getCover: async () => {
+          fallbackSgdbCalls += 1;
+          return "https://sgdb.test/fallback-portrait.jpg";
+        },
+        peek: () => null,
+        getAssets: async () => null,
+        pickUrl: () => null,
+      },
+      imageCacheService: { getImage: async () => null },
+      steamService: {
+        getDetailsLanguage: () => "en",
+        getGameDetails: async () => null,
+        formatImageUrl: url => url,
+        normalizeSteamAppId: normalizeId,
+      },
+      findGameDetails: async () => null,
+    });
+
+    const fallbackRes = await preparerFallback.prepare({
+      gameID: "old-1",
+      game: "Old Classic",
+      steamAppId: 220,
+    });
+    assert.equal(fallbackSgdbCalls, 1);
+    assert.equal(fallbackRes.coverGridUrl, "https://sgdb.test/fallback-portrait.jpg");
+  } finally {
+    globalThis.Image = prevImage;
   }
 });

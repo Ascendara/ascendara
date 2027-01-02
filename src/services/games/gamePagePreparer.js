@@ -17,8 +17,16 @@ const BANNER_IMAGE_TIMEOUT_MS = 1000;
 const ENTRY_TTL_MS = 10 * 60 * 1000;
 const MAX_ENTRIES = 60;
 
-// key -> { promise, result, at }
+// key -> { promise, result, preparePromise, timedOut, at }
 const entries = new Map();
+
+const normalizeSteamAppId = value => steamService.normalizeSteamAppId?.(value) ?? null;
+
+const steamPortraitCoverUrl = appId =>
+  steamService.formatImageUrl(
+    `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/library_600x900.jpg`,
+    "cover_big"
+  );
 
 // Includes the language so switching it doesn't reuse game info in the old one
 const keyFor = game =>
@@ -39,12 +47,18 @@ export const markImageReady = url => {
   if (url) readyImages.add(url);
 };
 
-const preloadImage = (url, timeoutMs) =>
+const preloadImageWithStatus = (url, timeoutMs) =>
   new Promise(resolve => {
-    if (!url) return resolve(false);
-    if (readyImages.has(url)) return resolve(true);
+    if (!url) return resolve("error");
+    if (readyImages.has(url)) return resolve("loaded");
     const img = new Image();
-    const timer = setTimeout(() => resolve(false), timeoutMs);
+    let settled = false;
+    const finish = status => {
+      if (settled) return;
+      settled = true;
+      resolve(status);
+    };
+    const timer = setTimeout(() => finish("timeout"), timeoutMs);
     img.onload = () => {
       clearTimeout(timer);
       // Decoding up front keeps the first paint from stalling on the image
@@ -53,15 +67,18 @@ const preloadImage = (url, timeoutMs) =>
         .then(() => {
           // Still recorded when it finishes after the timeout
           readyImages.add(url);
-          resolve(true);
+          finish("loaded");
         });
     };
     img.onerror = () => {
       clearTimeout(timer);
-      resolve(false);
+      finish("error");
     };
     img.src = url;
   });
+
+const preloadImage = (url, timeoutMs) =>
+  preloadImageWithStatus(url, timeoutMs).then(status => status === "loaded");
 
 const loadIndexImage = async game => {
   if (game.imgID) return imageCacheService.getImage(game.imgID);
@@ -93,48 +110,118 @@ const resolveGamePage = async game => {
     ? artworkOverrideService.peek(game.gameID)
     : undefined;
   const overridePromise = resolveOverride(game, cachedOverride);
-  // Start SteamGrid cover lookup in parallel with the override API call instead
-  // of waiting serially for the override response first (unless a cached override
-  // already supplies a gridUrl). Once overridePromise settles with a gridUrl, do
-  // not block Promise.all on a slower SteamGridDB response.
-  const gridCoverPromise = cachedOverride?.gridUrl
-    ? Promise.resolve(cachedOverride.gridUrl)
-    : game.game
-      ? settle(steamGridImageService.getCover(game.game))
-      : Promise.resolve(null);
-  const coverPromise = overridePromise.then(override =>
-    override?.gridUrl ? override.gridUrl : gridCoverPromise
-  );
+  const steamAppId = normalizeSteamAppId(game.steamAppId);
+  const lookupSteam = steamAppId
+    ? name =>
+        steamService.getGameDetails(name, name === game.game ? { steamAppId } : undefined)
+    : steamService.getGameDetails;
+
+  const steamPromise = game.game
+    ? findGameDetails(game.game, lookupSteam).catch(error => {
+        console.error("Steam lookup failed:", error);
+        return STEAM_FAILED;
+      })
+    : Promise.resolve(null);
+  const indexImagePromise = settle(loadIndexImage(game));
+
+  // Pipeline banner preloading immediately once override + steam (and
+  // indexImage only when needed) settle, instead of waiting on cover lookups.
+  const bannerPreloadPromise = (async () => {
+    const override = await overridePromise;
+    if (override?.heroUrl) {
+      return preloadImage(override.heroUrl, BANNER_IMAGE_TIMEOUT_MS);
+    }
+    const steamResult = await steamPromise;
+    const steamData = steamResult === STEAM_FAILED ? null : steamResult;
+    const screenshot = steamData?.screenshots?.[0]
+      ? steamService.formatImageUrl(steamData.screenshots[0].url, "screenshot_huge")
+      : null;
+    const banner = screenshot || (await indexImagePromise);
+    return preloadImage(banner, BANNER_IMAGE_TIMEOUT_MS);
+  })();
+
+  // Start cover resolution/preloading at t=0:
+  // - Cached override gridUrl -> preload directly, skip Steam/SGDB.
+  // - Cached SGDB cover -> preload in parallel with overridePromise.
+  // - Known steamAppId -> preload Steam's official 600x900 portrait cover
+  //   directly from Steam CDN (avoiding the slow 2-step throttled SteamGridDB
+  //   lookup); fall back to SteamGridDB if Steam returns an image error (404).
+  // - Otherwise -> start SteamGridDB getCover() in parallel with overridePromise
+  //   and preload as soon as the cover URL resolves.
+  const cachedSgdbCover =
+    !cachedOverride?.gridUrl && game.game
+      ? steamGridImageService.peekCover?.(game.game)
+      : undefined;
+  const steamPortraitUrl =
+    !cachedOverride?.gridUrl && !cachedSgdbCover && steamAppId
+      ? steamPortraitCoverUrl(steamAppId)
+      : null;
+  const steamPortraitPreload = steamPortraitUrl
+    ? preloadImageWithStatus(steamPortraitUrl, COVER_IMAGE_TIMEOUT_MS)
+    : null;
+  const cachedCoverPreload = cachedOverride?.gridUrl
+    ? preloadImage(cachedOverride.gridUrl, COVER_IMAGE_TIMEOUT_MS)
+    : cachedSgdbCover
+      ? preloadImage(cachedSgdbCover, COVER_IMAGE_TIMEOUT_MS)
+      : null;
+  const gridCoverPromise =
+    cachedOverride?.gridUrl || cachedSgdbCover || steamPortraitUrl || !game.game
+      ? Promise.resolve(null)
+      : settle(steamGridImageService.getCover(game.game));
+
+  const coverPromise = (async () => {
+    const override = await overridePromise;
+    if (override?.gridUrl) {
+      await (override.gridUrl === cachedOverride?.gridUrl
+        ? cachedCoverPreload
+        : preloadImage(override.gridUrl, COVER_IMAGE_TIMEOUT_MS));
+      return override.gridUrl;
+    }
+    if (cachedSgdbCover) {
+      await cachedCoverPreload;
+      return cachedSgdbCover;
+    }
+    if (steamPortraitUrl) {
+      const status = await steamPortraitPreload;
+      if (status !== "error") {
+        return steamPortraitUrl;
+      }
+      // Older Steam title without a 600x900 library capsule: fall back to SGDB
+      const sgdbCover = game.game
+        ? await settle(steamGridImageService.getCover(game.game))
+        : null;
+      if (sgdbCover) {
+        await preloadImage(sgdbCover, COVER_IMAGE_TIMEOUT_MS);
+        return sgdbCover;
+      }
+    } else {
+      const sgdbCover = await gridCoverPromise;
+      if (sgdbCover) {
+        await preloadImage(sgdbCover, COVER_IMAGE_TIMEOUT_MS);
+        return sgdbCover;
+      }
+    }
+    const steamResult = await steamPromise;
+    const steamData = steamResult === STEAM_FAILED ? null : steamResult;
+    const steamCover = steamData?.cover
+      ? steamService.formatImageUrl(steamData.cover.url, "cover_big")
+      : null;
+    if (steamCover) {
+      await preloadImage(steamCover, COVER_IMAGE_TIMEOUT_MS);
+    }
+    return null;
+  })();
 
   const [override, steamResult, indexImage, coverGridUrl] = await Promise.all([
     overridePromise,
-    game.game
-      ? findGameDetails(game.game, steamService.getGameDetails).catch(error => {
-          console.error("Steam lookup failed:", error);
-          return STEAM_FAILED;
-        })
-      : null,
-    settle(loadIndexImage(game)),
+    steamPromise,
+    indexImagePromise,
     coverPromise,
+    bannerPreloadPromise,
   ]);
 
   const steamFailed = steamResult === STEAM_FAILED;
   const steamData = steamFailed ? null : steamResult;
-
-  // Same precedence the download page renders with
-  const steamCover = steamData?.cover
-    ? steamService.formatImageUrl(steamData.cover.url, "cover_big")
-    : null;
-  const banner =
-    override?.heroUrl ||
-    (steamData?.screenshots?.[0]
-      ? steamService.formatImageUrl(steamData.screenshots[0].url, "screenshot_huge")
-      : indexImage);
-
-  await Promise.all([
-    preloadImage(banner, BANNER_IMAGE_TIMEOUT_MS),
-    preloadImage(coverGridUrl || steamCover, COVER_IMAGE_TIMEOUT_MS),
-  ]);
 
   return {
     key: keyFor(game),
@@ -163,10 +250,17 @@ const start = game => {
   if (existing && (!existing.result || Date.now() - existing.at < ENTRY_TTL_MS)) {
     return existing;
   }
-  const entry = { promise: null, result: null, at: Date.now() };
+  const entry = {
+    promise: null,
+    result: null,
+    preparePromise: null,
+    timedOut: false,
+    at: Date.now(),
+  };
   entry.promise = resolveGamePage(game)
     .then(result => {
       entry.result = result;
+      entry.timedOut = false;
       entry.at = Date.now();
       // A failed Steam lookup is not kept: the next open asks again
       if (result.steamFailed && entries.get(key) === entry) entries.delete(key);
@@ -190,6 +284,23 @@ const gamePagePreparer = {
     return entry?.result && Date.now() - entry.at < ENTRY_TTL_MS ? entry.result : null;
   },
 
+  /**
+   * True when an in-flight preparation already exceeded PREPARE_TIMEOUT_MS so
+   * the destination page renders progressively instead of waiting a second time.
+   */
+  hasTimedOut(game) {
+    if (!game) return false;
+    const entry = entries.get(keyFor(game));
+    return Boolean(entry && !entry.result && entry.timedOut);
+  },
+
+  /** The still-in-flight preparation promise for a game, or null. */
+  pending(game) {
+    if (!game) return null;
+    const entry = entries.get(keyFor(game));
+    return entry && !entry.result ? entry.promise : null;
+  },
+
   /** Starts preparing in the background, e.g. when a card is hovered. */
   prefetch(game) {
     if (game?.game || game?.gameID) start(game);
@@ -198,14 +309,33 @@ const gamePagePreparer = {
   /**
    * Resolves once the page is ready, or after a short ceiling so a slow
    * network never blocks opening a game. Resolves null on timeout or failure.
+   * Subsequent calls for the same timed-out preparation return null immediately
+   * instead of starting a second timeout window.
    */
   prepare(game) {
     if (!game?.game && !game?.gameID) return Promise.resolve(null);
-    const { promise } = start(game);
-    return Promise.race([
-      promise,
-      new Promise(resolve => setTimeout(() => resolve(null), PREPARE_TIMEOUT_MS)),
-    ]);
+    const entry = start(game);
+    if (entry.result && Date.now() - entry.at < ENTRY_TTL_MS) {
+      return Promise.resolve(entry.result);
+    }
+    if (!entry.preparePromise) {
+      entry.preparePromise = new Promise(resolve => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          entry.timedOut = true;
+          resolve(null);
+        }, PREPARE_TIMEOUT_MS);
+        entry.promise.then(result => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(result);
+        });
+      });
+    }
+    return entry.preparePromise;
   },
 
   matches(result, game) {

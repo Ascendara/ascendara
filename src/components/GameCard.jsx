@@ -364,6 +364,9 @@ function GameCardContent({ game, compact, viewCount }) {
       <div
         className="press flex cursor-pointer gap-4 rounded-lg p-2 transition-all hover:bg-secondary/50"
         onClick={handleCardClick}
+        onPointerDown={e => {
+          if (e.button === 0) gamePagePreparer.prefetch(game);
+        }}
       >
         <img
           src={cachedImage || game.banner || game.image}
@@ -474,6 +477,12 @@ function GameCardContent({ game, compact, viewCount }) {
             );
           }}
           onPointerLeave={() => clearTimeout(prefetchTimer.current)}
+          onPointerDown={e => {
+            if (e.button === 0) {
+              clearTimeout(prefetchTimer.current);
+              gamePagePreparer.prefetch(game);
+            }
+          }}
           aria-busy={isLoading}
           className="press group relative flex h-full cursor-pointer flex-col overflow-hidden border-none bg-card transition-all duration-300 animate-in fade-in-50 hover:-translate-y-1 hover:shadow-2xl hover:shadow-primary/10"
         >
