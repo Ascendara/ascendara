@@ -243,16 +243,285 @@ function registerDownloadHandlers() {
     }
   });
 
+  // Cache parsed <dir>.ascendara.json download status by file mtimeMs + size so
+  // idle games are not re-read on every poll. Also remember which library
+  // directories have already had .ascendara-updates recovered for their current mtime.
+  const downloadMetadataCache = new Map();
+  const recoveredUpdateDirs = new Map();
+  const EMPTY_BACKUP_SET = new Set();
+
+  function buildDownloadRecord(gameData, dir) {
+    if (!gameData.downloadingData) return null;
+    const { downloadingData } = gameData;
+    const isActive =
+      downloadingData.downloading ||
+      downloadingData.extracting ||
+      downloadingData.updating ||
+      downloadingData.verifying ||
+      downloadingData.stopped ||
+      downloadingData.pendingManualInstall ||
+      downloadingData.awaitingRecoveryAction ||
+      (downloadingData.verifyError && downloadingData.verifyError.length > 0) ||
+      downloadingData.error;
+
+    if (!isActive) return null;
+
+    // Parse progress - handle both "50.5%" string and numeric values
+    let progress = 0;
+
+    // Use extraction progress if extracting, otherwise use download progress
+    if (
+      downloadingData.extracting &&
+      downloadingData.extractionProgress?.percentComplete != null
+    ) {
+      const progressStr = String(downloadingData.extractionProgress.percentComplete);
+      progress = parseFloat(progressStr.replace("%", "")) || 0;
+    } else if (downloadingData.progressCompleted) {
+      const progressStr = String(downloadingData.progressCompleted);
+      progress = parseFloat(progressStr.replace("%", "")) || 0;
+    }
+
+    progress = Number.isFinite(progress) ? Math.max(0, Math.min(100, progress)) : 0;
+    const rawDownloadProgress = parseFloat(downloadingData.progressCompleted);
+    const downloadProgress = Number.isFinite(rawDownloadProgress)
+      ? Math.max(0, Math.min(100, rawDownloadProgress))
+      : 0;
+    const status =
+      downloadingData.pendingManualInstall || downloadingData.awaitingRecoveryAction
+        ? "actionRequired"
+        : downloadingData.error || downloadingData.verifyError?.length
+          ? "error"
+          : downloadingData.paused
+            ? "paused"
+            : downloadingData.stopped
+              ? "stopped"
+              : downloadingData.verifying
+                ? "verifying"
+                : downloadingData.extracting
+                  ? "extracting"
+                  : downloadingData.waiting
+                    ? "queued"
+                    : downloadingData.updating
+                      ? "updating"
+                      : "downloading";
+    const transferring = status === "downloading" || status === "updating";
+
+    // Downloaded size is an estimate from transfer progress, never extraction progress.
+    let downloadedSize = "0 MB";
+    const totalSize = String(gameData.size || "Unknown");
+
+    // Calculate downloaded size if we have both progress and total size
+    // Use >= 0 instead of > 0 to handle edge cases
+    if (progress >= 0 && totalSize !== "Unknown") {
+      // Parse size (e.g., "2.2 GB" -> calculate downloaded)
+      const sizeMatch = totalSize.match(/(\d+\.?\d*)\s*(GB|MB|TB)/i);
+      if (sizeMatch) {
+        const sizeValue = parseFloat(sizeMatch[1]);
+        const sizeUnit = sizeMatch[2].toUpperCase();
+        const downloadedValue = ((sizeValue * downloadProgress) / 100).toFixed(2);
+        downloadedSize = `${downloadedValue} ${sizeUnit}`;
+      }
+    }
+
+    return {
+      privateSource: !!gameData.privateSource,
+      id: gameData.game || dir,
+      name: gameData.game || dir,
+      progress,
+      speed:
+        status === "extracting" && downloadingData.extractionProgress?.extractionSpeed
+          ? downloadingData.extractionProgress.extractionSpeed
+          : transferring
+            ? downloadingData.progressDownloadSpeeds || "0 B/s"
+            : "0 B/s",
+      eta:
+        status === "extracting" && downloadingData.extractionProgress?.currentFile
+          ? `Extracting: ${downloadingData.extractionProgress.filesExtracted}/${downloadingData.extractionProgress.totalFiles} files`
+          : transferring
+            ? downloadingData.timeUntilComplete || "Calculating..."
+            : "-",
+      status,
+      size: totalSize,
+      downloaded: downloadedSize,
+      error:
+        status === "error"
+          ? downloadingData.message ||
+            (typeof downloadingData.error === "string"
+              ? downloadingData.error
+              : "Download or verification failed")
+          : null,
+      paused: downloadingData.paused || false,
+      stopped: downloadingData.stopped || false,
+      // Include all downloadingData fields for frontend
+      downloadingData: {
+        downloading: downloadingData.downloading || false,
+        extracting: downloadingData.extracting || false,
+        verifying: downloadingData.verifying || false,
+        updating: downloadingData.updating || false,
+        stopped: downloadingData.stopped || false,
+        paused: downloadingData.paused || false,
+        waiting: downloadingData.waiting || false,
+        pendingManualInstall: downloadingData.pendingManualInstall || false,
+        awaitingRecoveryAction: downloadingData.awaitingRecoveryAction || false,
+        recoverableError: downloadingData.recoverableError || null,
+        manualInstallerPath: downloadingData.manualInstallerPath || null,
+        progressCompleted: downloadingData.progressCompleted,
+        progressDownloadSpeeds: downloadingData.progressDownloadSpeeds,
+        timeUntilComplete: downloadingData.timeUntilComplete,
+        extractionProgress: downloadingData.extractionProgress || null,
+        verifyError: downloadingData.verifyError || null,
+        error: downloadingData.error || null,
+      },
+    };
+  }
+
+  async function scanDownloads(settings) {
+    if (!settings.downloadDirectory) {
+      downloadMetadataCache.clear();
+      recoveredUpdateDirs.clear();
+      return [];
+    }
+
+    const allDownloadDirectories = [
+      ...new Set(
+        [settings.downloadDirectory, ...(settings.additionalDirectories || [])].filter(
+          Boolean
+        )
+      ),
+    ];
+    const activeDirs = new Set(allDownloadDirectories);
+    const seenPaths = new Set();
+    const downloads = [];
+
+    for (const downloadDir of allDownloadDirectories) {
+      try {
+        let subdirectories = await fs.promises.readdir(downloadDir, {
+          withFileTypes: true,
+        });
+        const hasUpdatesDir = subdirectories.some(
+          dirent => dirent.isDirectory() && dirent.name === ".ascendara-updates"
+        );
+        let backedUp = EMPTY_BACKUP_SET;
+
+        if (hasUpdatesDir) {
+          const updatesDir = path.join(downloadDir, ".ascendara-updates");
+          const updatesStat = await fs.promises.stat(updatesDir).catch(() => null);
+          if (
+            updatesStat &&
+            recoveredUpdateDirs.get(downloadDir) !== updatesStat.mtimeMs
+          ) {
+            let skippedLocked = false;
+            await gameUpdateBackup.recoverLibrary(downloadDir, async (name, action) => {
+              try {
+                return await withDownloadOperation(name, action);
+              } catch (err) {
+                if (err.message === "Another download operation is still in progress.") {
+                  skippedLocked = true;
+                }
+                throw err;
+              }
+            });
+            if (!skippedLocked) {
+              const postStat = await fs.promises.stat(updatesDir).catch(() => null);
+              if (postStat) recoveredUpdateDirs.set(downloadDir, postStat.mtimeMs);
+              else recoveredUpdateDirs.delete(downloadDir);
+            }
+            // Recovery may restore a backed-up game folder into downloadDir
+            subdirectories = await fs.promises.readdir(downloadDir, {
+              withFileTypes: true,
+            });
+          }
+          // Only games listed here can have a backup left to clean up
+          backedUp = new Set(await fs.promises.readdir(updatesDir).catch(() => []));
+        } else {
+          recoveredUpdateDirs.delete(downloadDir);
+        }
+
+        // .ascendara-updates holds pre-update backups and .ascendara-moving-*
+        // holds games being moved between libraries, neither a download
+        const gameDirectories = subdirectories
+          .filter(
+            dirent =>
+              dirent.isDirectory() &&
+              dirent.name !== ".ascendara-updates" &&
+              !dirent.name.startsWith(".ascendara-moving-")
+          )
+          .map(dirent => dirent.name);
+
+        // Read every game at once; one at a time took seconds on big libraries
+        const dirDownloads = await Promise.all(
+          gameDirectories.map(async dir => {
+            const gameInfoPath = path.join(downloadDir, dir, `${dir}.ascendara.json`);
+            seenPaths.add(gameInfoPath);
+            try {
+              const stats = await fs.promises.stat(gameInfoPath);
+              let cached = downloadMetadataCache.get(gameInfoPath);
+              if (
+                !cached ||
+                cached.mtimeMs !== stats.mtimeMs ||
+                cached.size !== stats.size
+              ) {
+                const gameInfoData = await fs.promises.readFile(gameInfoPath, "utf8");
+                const gameData = JSON.parse(gameInfoData);
+                cached = {
+                  mtimeMs: stats.mtimeMs,
+                  size: stats.size,
+                  hasDownloadingData: Boolean(gameData.downloadingData),
+                  download: buildDownloadRecord(gameData, dir),
+                };
+                downloadMetadataCache.set(gameInfoPath, cached);
+              }
+              if (!cached.hasDownloadingData && backedUp.has(dir)) {
+                await withDownloadOperation(dir, () =>
+                  gameUpdateBackup.finish(path.join(downloadDir, dir))
+                );
+              }
+              return cached.download;
+            } catch {
+              downloadMetadataCache.delete(gameInfoPath);
+              // Silently skip games without .ascendara.json files
+              return null;
+            }
+          })
+        );
+        downloads.push(...dirDownloads.filter(Boolean));
+      } catch (error) {
+        console.error(`[get-downloads] Error reading directory ${downloadDir}:`, error);
+      }
+    }
+
+    for (const cachedPath of downloadMetadataCache.keys()) {
+      if (!seenPaths.has(cachedPath)) {
+        downloadMetadataCache.delete(cachedPath);
+      }
+    }
+    for (const dir of recoveredUpdateDirs.keys()) {
+      if (!activeDirs.has(dir)) {
+        recoveredUpdateDirs.delete(dir);
+      }
+    }
+
+    return downloads;
+  }
+
   // Check if any game is downloading
   ipcMain.handle("is-downloader-running", async () => {
     try {
+      for (const child of downloadProcesses.values()) {
+        if (child && child.exitCode == null && child.signalCode == null) {
+          return true;
+        }
+      }
       const settings = settingsManager.getSettings();
       if (!settings.downloadDirectory) return false;
-
-      const gamesFilePath = path.join(settings.downloadDirectory, "games.json");
-      const gamesData = JSON.parse(fs.readFileSync(gamesFilePath, "utf8"));
-
-      return Object.values(gamesData).some(game => game.downloadingData);
+      const downloads = await scanDownloads(settings);
+      return downloads.some(
+        d =>
+          d.downloadingData?.downloading ||
+          d.downloadingData?.extracting ||
+          d.downloadingData?.updating ||
+          d.downloadingData?.verifying
+      );
     } catch (error) {
       console.error("Error checking downloader status:", error);
       return false;
@@ -270,204 +539,7 @@ function registerDownloadHandlers() {
   // Get current downloads
   ipcMain.handle("get-downloads", async () => {
     try {
-      const settings = settingsManager.getSettings();
-
-      if (!settings.downloadDirectory) {
-        return [];
-      }
-
-      const allDownloadDirectories = [
-        settings.downloadDirectory,
-        ...(settings.additionalDirectories || []),
-      ].filter(Boolean);
-
-      const downloads = [];
-
-      for (const downloadDir of allDownloadDirectories) {
-        try {
-          await gameUpdateBackup.recoverLibrary(downloadDir, withDownloadOperation);
-          const subdirectories = await fs.promises.readdir(downloadDir, {
-            withFileTypes: true,
-          });
-          // .ascendara-updates holds pre-update backups, not a game
-          const gameDirectories = subdirectories
-            .filter(
-              dirent => dirent.isDirectory() && dirent.name !== ".ascendara-updates"
-            )
-            .map(dirent => dirent.name);
-          // Only games listed here can have a backup left to clean up
-          const backedUp = new Set(
-            await fs.promises
-              .readdir(path.join(downloadDir, ".ascendara-updates"))
-              .catch(() => [])
-          );
-
-          // Read every game at once; one at a time took seconds on big libraries
-          const dirDownloads = await Promise.all(
-            gameDirectories.map(async dir => {
-              const gameInfoPath = path.join(downloadDir, dir, `${dir}.ascendara.json`);
-              try {
-                const gameInfoData = await fs.promises.readFile(gameInfoPath, "utf8");
-                const gameData = JSON.parse(gameInfoData);
-                if (!gameData.downloadingData && backedUp.has(dir)) {
-                  await withDownloadOperation(dir, () =>
-                    gameUpdateBackup.finish(path.join(downloadDir, dir))
-                  );
-                }
-
-                // Check if this game has active downloadingData
-                if (gameData.downloadingData) {
-                  const { downloadingData } = gameData;
-                  const isActive =
-                    downloadingData.downloading ||
-                    downloadingData.extracting ||
-                    downloadingData.updating ||
-                    downloadingData.verifying ||
-                    downloadingData.stopped ||
-                    downloadingData.pendingManualInstall ||
-                    downloadingData.awaitingRecoveryAction ||
-                    (downloadingData.verifyError &&
-                      downloadingData.verifyError.length > 0) ||
-                    downloadingData.error;
-
-                  if (isActive) {
-                    // Parse progress - handle both "50.5%" string and numeric values
-                    let progress = 0;
-
-                    // Use extraction progress if extracting, otherwise use download progress
-                    if (
-                      downloadingData.extracting &&
-                      downloadingData.extractionProgress?.percentComplete != null
-                    ) {
-                      const progressStr = String(
-                        downloadingData.extractionProgress.percentComplete
-                      );
-                      progress = parseFloat(progressStr.replace("%", "")) || 0;
-                    } else if (downloadingData.progressCompleted) {
-                      const progressStr = String(downloadingData.progressCompleted);
-                      progress = parseFloat(progressStr.replace("%", "")) || 0;
-                    }
-
-                    progress = Number.isFinite(progress)
-                      ? Math.max(0, Math.min(100, progress))
-                      : 0;
-                    const rawDownloadProgress = parseFloat(
-                      downloadingData.progressCompleted
-                    );
-                    const downloadProgress = Number.isFinite(rawDownloadProgress)
-                      ? Math.max(0, Math.min(100, rawDownloadProgress))
-                      : 0;
-                    const status =
-                      downloadingData.pendingManualInstall ||
-                      downloadingData.awaitingRecoveryAction
-                        ? "actionRequired"
-                        : downloadingData.error || downloadingData.verifyError?.length
-                          ? "error"
-                          : downloadingData.paused
-                            ? "paused"
-                            : downloadingData.stopped
-                              ? "stopped"
-                              : downloadingData.verifying
-                                ? "verifying"
-                                : downloadingData.extracting
-                                  ? "extracting"
-                                  : downloadingData.waiting
-                                    ? "queued"
-                                    : downloadingData.updating
-                                      ? "updating"
-                                      : "downloading";
-                    const transferring =
-                      status === "downloading" || status === "updating";
-
-                    // Downloaded size is an estimate from transfer progress, never extraction progress.
-                    let downloadedSize = "0 MB";
-                    const totalSize = String(gameData.size || "Unknown");
-
-                    // Calculate downloaded size if we have both progress and total size
-                    // Use >= 0 instead of > 0 to handle edge cases
-                    if (progress >= 0 && totalSize !== "Unknown") {
-                      // Parse size (e.g., "2.2 GB" -> calculate downloaded)
-                      const sizeMatch = totalSize.match(/(\d+\.?\d*)\s*(GB|MB|TB)/i);
-                      if (sizeMatch) {
-                        const sizeValue = parseFloat(sizeMatch[1]);
-                        const sizeUnit = sizeMatch[2].toUpperCase();
-                        const downloadedValue = (
-                          (sizeValue * downloadProgress) /
-                          100
-                        ).toFixed(2);
-                        downloadedSize = `${downloadedValue} ${sizeUnit}`;
-                      }
-                    }
-
-                    const download = {
-                      privateSource: !!gameData.privateSource,
-                      id: gameData.game || dir,
-                      name: gameData.game || dir,
-                      progress: progress,
-                      speed:
-                        status === "extracting" &&
-                        downloadingData.extractionProgress?.extractionSpeed
-                          ? downloadingData.extractionProgress.extractionSpeed
-                          : transferring
-                            ? downloadingData.progressDownloadSpeeds || "0 B/s"
-                            : "0 B/s",
-                      eta:
-                        status === "extracting" &&
-                        downloadingData.extractionProgress?.currentFile
-                          ? `Extracting: ${downloadingData.extractionProgress.filesExtracted}/${downloadingData.extractionProgress.totalFiles} files`
-                          : transferring
-                            ? downloadingData.timeUntilComplete || "Calculating..."
-                            : "-",
-                      status,
-                      size: totalSize,
-                      downloaded: downloadedSize,
-                      error:
-                        status === "error"
-                          ? downloadingData.message ||
-                            (typeof downloadingData.error === "string"
-                              ? downloadingData.error
-                              : "Download or verification failed")
-                          : null,
-                      paused: downloadingData.paused || false,
-                      stopped: downloadingData.stopped || false,
-                      // Include all downloadingData fields for frontend
-                      downloadingData: {
-                        downloading: downloadingData.downloading || false,
-                        extracting: downloadingData.extracting || false,
-                        verifying: downloadingData.verifying || false,
-                        updating: downloadingData.updating || false,
-                        stopped: downloadingData.stopped || false,
-                        paused: downloadingData.paused || false,
-                        waiting: downloadingData.waiting || false,
-                        pendingManualInstall:
-                          downloadingData.pendingManualInstall || false,
-                        awaitingRecoveryAction:
-                          downloadingData.awaitingRecoveryAction || false,
-                        recoverableError: downloadingData.recoverableError || null,
-                        manualInstallerPath: downloadingData.manualInstallerPath || null,
-                        progressCompleted: downloadingData.progressCompleted,
-                        progressDownloadSpeeds: downloadingData.progressDownloadSpeeds,
-                        timeUntilComplete: downloadingData.timeUntilComplete,
-                        extractionProgress: downloadingData.extractionProgress || null,
-                        verifyError: downloadingData.verifyError || null,
-                        error: downloadingData.error || null,
-                      },
-                    };
-                    return download;
-                  }
-                }
-              } catch (error) {
-                // Silently skip games without .ascendara.json files
-              }
-              return null;
-            })
-          );
-          downloads.push(...dirDownloads.filter(Boolean));
-        } catch (error) {
-          console.error(`[get-downloads] Error reading directory ${downloadDir}:`, error);
-        }
-      }
-      return downloads;
+      return await scanDownloads(settingsManager.getSettings());
     } catch (error) {
       console.error("[get-downloads] Error getting downloads:", error);
       return [];

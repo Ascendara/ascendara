@@ -25,6 +25,7 @@ let lastSampleAt = 0;
 // Where new downloads began, newest last. `age` is in samples back from the live edge.
 const MAX_MARKERS = 4;
 const markers = [];
+const wakeListeners = new Set();
 
 /** Set the activity so far apart from the download that is starting now. */
 export const markDownloadStart = label => {
@@ -40,6 +41,7 @@ export const markDownloadStart = label => {
   const age = now - lastSampleAt > 1000 ? -1 : -(now - lastSampleAt) / SAMPLE_MS;
   markers.push({ age, label, created: now });
   if (markers.length > MAX_MARKERS) markers.shift();
+  for (const wake of wakeListeners) wake();
 };
 
 /** Split a speed in MB/s into a display value and unit. */
@@ -111,6 +113,7 @@ const SpeedGraph = memo(
     const markerLabelRefs = useRef([]);
     const tooltipRef = useRef(null);
     const hoverX = useRef(null);
+    const wakeRef = useRef(null);
     const latest = useRef({});
     latest.current = { peak, labels, paused };
 
@@ -118,22 +121,114 @@ const SpeedGraph = memo(
       const container = containerRef.current;
       let width = container.clientWidth;
       let height = container.clientHeight;
-      const observer = new ResizeObserver(() => {
-        width = container.clientWidth;
-        height = container.clientHeight;
-      });
-      observer.observe(container);
+      // Cache measured widths via ResizeObserver so rAF never triggers forced
+      // synchronous layout reflows (offsetWidth) after mutating SVG/DOM styles.
+      const markerLabelWidths = new Array(MAX_MARKERS).fill(0);
+      let tooltipWidth = 0;
+      const lastGridLabels = ["", ""];
+      let lastTooltipText = "";
 
       let scale = niceCeil(Math.max(highest(currentStart(), POINTS) * 1.15, 0.1));
       let previous = performance.now();
-      let frame;
+      let frame = null;
+      let idleTimer = null;
+      let wasStopped = true;
+      let wasPaused = latest.current.paused;
+      let disposed = false;
+
+      const hasNonZeroTarget = () =>
+        Math.max(
+          0,
+          speedRef?.current || 0,
+          diskRef?.current?.extract || 0,
+          diskRef?.current?.read || 0,
+          diskRef?.current?.write || 0
+        ) > 0.0005;
+
+      const stopIdleWatcher = () => {
+        if (idleTimer !== null) {
+          clearInterval(idleTimer);
+          idleTimer = null;
+        }
+      };
+
+      const scheduleFrame = () => {
+        if (disposed || frame !== null) return;
+        stopIdleWatcher();
+        frame = requestAnimationFrame(draw);
+      };
+
+      const startIdleWatcher = () => {
+        if (disposed || idleTimer !== null || latest.current.paused) return;
+        idleTimer = setInterval(() => {
+          if (disposed || latest.current.paused) {
+            stopIdleWatcher();
+            return;
+          }
+          if (hasNonZeroTarget() || markers.length > 0) {
+            stopIdleWatcher();
+            scheduleFrame();
+          }
+        }, SAMPLE_MS);
+      };
+
+      const readEntryWidth = entry => {
+        const box = Array.isArray(entry.borderBoxSize)
+          ? entry.borderBoxSize[0]
+          : entry.borderBoxSize;
+        if (box && typeof box.inlineSize === "number") return box.inlineSize;
+        return entry.contentRect?.width ?? 0;
+      };
+
+      const observer = new ResizeObserver(entries => {
+        let changed = false;
+        for (const entry of entries) {
+          if (entry.target === container) {
+            const nextWidth = container.clientWidth;
+            const nextHeight = container.clientHeight;
+            if (nextWidth !== width || nextHeight !== height) {
+              width = nextWidth;
+              height = nextHeight;
+              changed = true;
+            }
+          } else if (entry.target === tooltipRef.current) {
+            const nextWidth = readEntryWidth(entry);
+            if (nextWidth !== tooltipWidth) {
+              tooltipWidth = nextWidth;
+              changed = true;
+            }
+          } else {
+            const idx = markerLabelRefs.current.indexOf(entry.target);
+            if (idx !== -1) {
+              const nextWidth = readEntryWidth(entry);
+              if (nextWidth !== markerLabelWidths[idx]) {
+                markerLabelWidths[idx] = nextWidth;
+                changed = true;
+              }
+            }
+          }
+        }
+        if (changed) scheduleFrame();
+      });
+      observer.observe(container);
+      if (tooltipRef.current) observer.observe(tooltipRef.current);
+      for (let i = 0; i < MAX_MARKERS; i++) {
+        if (markerLabelRefs.current[i]) observer.observe(markerLabelRefs.current[i]);
+      }
 
       const draw = now => {
-        frame = requestAnimationFrame(draw);
-        const elapsed = Math.min(100, now - previous);
+        frame = null;
+        if (disposed) return;
+
+        const elapsed = wasStopped ? 16 : Math.min(100, Math.max(0, now - previous));
+        wasStopped = false;
         previous = now;
 
         const paused = latest.current.paused;
+        // Resuming from pause continues from where curves froze without jumping.
+        if (wasPaused && !paused) lastSampleAt = now;
+        wasPaused = paused;
+
         // Ease toward the reported values so one-second updates read as a curve.
         const targets = {
           download: speedRef?.current,
@@ -161,7 +256,19 @@ const SpeedGraph = memo(
           for (const marker of markers) marker.age++;
           while (markers.length && markers[0].age > POINTS) markers.shift();
         }
-        if (!width || !height) return;
+        if (!width || !height) {
+          const hiddenIdle =
+            !hasNonZeroTarget() && markers.length === 0 && highest(0, POINTS) <= 0.0005;
+          if (paused) {
+            wasStopped = true;
+          } else if (hiddenIdle) {
+            wasStopped = true;
+            startIdleWatcher();
+          } else {
+            frame = requestAnimationFrame(draw);
+          }
+          return;
+        }
 
         const shift = (now - lastSampleAt) / SAMPLE_MS;
         const right = width - PLOT_RIGHT;
@@ -173,6 +280,7 @@ const SpeedGraph = memo(
         const start = currentStart();
         const targetScale = niceCeil(Math.max(highest(start, POINTS) * 1.15, 0.1));
         scale += (targetScale - scale) * (1 - Math.exp(-elapsed / 300));
+        if (Math.abs(targetScale - scale) < 0.001) scale = targetScale;
         const pastTop = highest(0, start);
         const shrink = Math.min(1, (scale * 0.8) / Math.max(pastTop, 0.0001));
         const y = value =>
@@ -193,6 +301,7 @@ const SpeedGraph = memo(
             ? countLabel(value, filesUnit)
             : speedLabel(value);
         let onlyExtract = true;
+        let anySeriesShown = false;
 
         for (const { key } of SERIES) {
           const values = history[key];
@@ -206,6 +315,7 @@ const SpeedGraph = memo(
             live[key] > 0.0005 && !paused ? "" : "none";
           dotRefs.current[key].style.opacity = shown && hovering ? 1 : 0;
           if (!shown) continue;
+          anySeriesShown = true;
           if (key !== "extract") onlyExtract = false;
 
           let path = "";
@@ -246,7 +356,11 @@ const SpeedGraph = memo(
           gridRefs.current[i].style.opacity = visible ? 1 : 0;
           labelRefs.current[i].style.transform = `translateY(${lineY - 15}px)`;
           labelRefs.current[i].style.opacity = visible ? 1 : 0;
-          labelRefs.current[i].textContent = format(onlyExtract ? "extract" : "", value);
+          const nextText = format(onlyExtract ? "extract" : "", value);
+          if (lastGridLabels[i] !== nextText) {
+            labelRefs.current[i].textContent = nextText;
+            lastGridLabels[i] = nextText;
+          }
         });
 
         // Everything before a download's start dims behind a divider that slides in.
@@ -270,7 +384,7 @@ const SpeedGraph = memo(
           line.setAttribute("y1", height - (height - 4) * appear);
           line.style.opacity = appear * edge;
           if (label.textContent !== marker.label) label.textContent = marker.label;
-          const left = Math.min(x + 7, width - label.offsetWidth - 8);
+          const left = Math.min(x + 7, width - markerLabelWidths[i] - 8);
           label.style.transform = `translate(${left}px, ${(1 - appear) * 6}px)`;
           label.style.opacity = appear * edge;
         }
@@ -290,19 +404,48 @@ const SpeedGraph = memo(
           const seconds = Math.round((stepsBack * SAMPLE_MS) / 1000);
           hoverLineRef.current.setAttribute("x1", pointer);
           hoverLineRef.current.setAttribute("x2", pointer);
-          tooltipRef.current.textContent = `${readout.join(" · ")} · ${seconds ? `-${seconds}s` : "now"}`;
-          const half = tooltipRef.current.offsetWidth / 2 + 8;
+          const nextTooltipText = `${readout.join(" · ")} · ${seconds ? `-${seconds}s` : "now"}`;
+          if (lastTooltipText !== nextTooltipText) {
+            tooltipRef.current.textContent = nextTooltipText;
+            lastTooltipText = nextTooltipText;
+          }
+          const half = tooltipWidth / 2 + 8;
           const left = Math.max(half, Math.min(width - half, pointer));
           tooltipRef.current.style.transform = `translate(${left}px, ${Math.max(0, readoutTop - 34)}px) translateX(-50%)`;
         }
+
+        const quiescent =
+          !anySeriesShown &&
+          !hasNonZeroTarget() &&
+          markers.length === 0 &&
+          scale === targetScale;
+        if (paused) {
+          wasStopped = true;
+        } else if (quiescent) {
+          wasStopped = true;
+          startIdleWatcher();
+        } else {
+          frame = requestAnimationFrame(draw);
+        }
       };
-      frame = requestAnimationFrame(draw);
+
+      wakeRef.current = scheduleFrame;
+      wakeListeners.add(scheduleFrame);
+      scheduleFrame();
 
       return () => {
-        cancelAnimationFrame(frame);
+        disposed = true;
+        wakeRef.current = null;
+        wakeListeners.delete(scheduleFrame);
+        stopIdleWatcher();
+        if (frame !== null) cancelAnimationFrame(frame);
         observer.disconnect();
       };
     }, [speedRef, diskRef]);
+
+    useEffect(() => {
+      wakeRef.current?.();
+    }, [paused, peak, labels, high]);
 
     return (
       <div
@@ -311,9 +454,11 @@ const SpeedGraph = memo(
         onMouseMove={event => {
           hoverX.current =
             event.clientX - event.currentTarget.getBoundingClientRect().left;
+          wakeRef.current?.();
         }}
         onMouseLeave={() => {
           hoverX.current = null;
+          wakeRef.current?.();
         }}
       >
         <svg
