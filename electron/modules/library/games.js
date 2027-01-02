@@ -92,6 +92,19 @@ function clearArtworkCaches() {
   localIndexImgIdPending.clear();
 }
 
+function isPrimaryAssetPattern(type, pattern) {
+  if (type === "grid") {
+    return pattern === "grid.ascendara.jpg" || pattern === "grid.ascendara.png";
+  }
+  if (type === "hero") {
+    return pattern === "hero.ascendara.jpg" || pattern === "hero.ascendara.png";
+  }
+  if (type === "logo") {
+    return pattern === "logo.ascendara.png" || pattern === "logo.ascendara.jpg";
+  }
+  return pattern === "header.ascendara.jpg" || pattern === "header.ascendara.png";
+}
+
 function cacheResolvedImagePath(cacheKey, filePath, game) {
   if (gameImagePathCache.has(cacheKey)) {
     gameImagePathCache.delete(cacheKey);
@@ -2206,7 +2219,9 @@ function registerGameHandlers() {
           const p = path.join(customDir, pattern);
           const buffer = await tryReadFile(p);
           if (buffer) {
-            cacheResolvedImagePath(cacheKey, p, game);
+            if (isPrimaryAssetPattern(type, pattern)) {
+              cacheResolvedImagePath(cacheKey, p, game);
+            }
             return buffer.toString("base64");
           }
         }
@@ -2223,7 +2238,9 @@ function registerGameHandlers() {
           const p = path.join(stdDir, pattern);
           const buffer = await tryReadFile(p).catch(() => null);
           if (buffer) {
-            cacheResolvedImagePath(cacheKey, p, game);
+            if (isPrimaryAssetPattern(type, pattern)) {
+              cacheResolvedImagePath(cacheKey, p, game);
+            }
             return buffer.toString("base64");
           }
         }
@@ -2239,7 +2256,6 @@ function registerGameHandlers() {
         const p = path.join(centralGamesDir, baseName + ext);
         const buffer = await tryReadFile(p).catch(() => null);
         if (buffer) {
-          cacheResolvedImagePath(cacheKey, p, game);
           return buffer.toString("base64");
         }
       }

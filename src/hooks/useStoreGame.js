@@ -16,33 +16,35 @@ let focusListener = null;
 let focusRefreshPromise = null;
 let artworkWindowListener = null;
 
-// Bounded concurrency queue so initial mounts and focus refreshes never fire
-// hundreds of simultaneous storeAccounts IPC calls.
-let activeStoreTasks = 0;
-const storeTaskQueue = [];
-
-const drainStoreTaskQueue = () => {
-  while (activeStoreTasks < STORE_IPC_CONCURRENCY && storeTaskQueue.length > 0) {
-    const next = storeTaskQueue.shift();
-    activeStoreTasks += 1;
-    next();
-  }
+// Separate bounded concurrency queues so slow HTTPS artwork downloads cannot
+// head-of-line block fast local gameDetails checks.
+const createLimiter = maxConcurrent => {
+  let active = 0;
+  const queue = [];
+  const drain = () => {
+    while (active < maxConcurrent && queue.length > 0) {
+      const next = queue.shift();
+      active += 1;
+      next();
+    }
+  };
+  return task =>
+    new Promise((resolve, reject) => {
+      queue.push(() => {
+        Promise.resolve()
+          .then(task)
+          .then(resolve, reject)
+          .finally(() => {
+            active -= 1;
+            drain();
+          });
+      });
+      drain();
+    });
 };
 
-const scheduleStoreTask = task =>
-  new Promise((resolve, reject) => {
-    const run = () => {
-      Promise.resolve()
-        .then(task)
-        .then(resolve, reject)
-        .finally(() => {
-          activeStoreTasks -= 1;
-          drainStoreTaskQueue();
-        });
-    };
-    storeTaskQueue.push(run);
-    drainStoreTaskQueue();
-  });
+const scheduleDetailsTask = createLimiter(STORE_IPC_CONCURRENCY);
+const scheduleArtworkTask = createLimiter(STORE_IPC_CONCURRENCY);
 
 const lruGet = (cache, key) => {
   if (!cache.has(key)) return undefined;
@@ -76,7 +78,7 @@ const detailsEqual = (a, b) => {
 
 const fetchGameDetails = (key, store, id) => {
   if (pendingDetails.has(key)) return pendingDetails.get(key);
-  const task = scheduleStoreTask(async () => {
+  const task = scheduleDetailsTask(async () => {
     const result = await globalThis.window.electron.storeAccounts.gameDetails(store, id);
     if (!result.success) throw new Error(result.error);
     return result.data;
@@ -111,7 +113,7 @@ const fetchGameDetails = (key, store, id) => {
 
 const fetchGameArtwork = (key, store, id) => {
   if (pendingArtwork.has(key)) return pendingArtwork.get(key);
-  const task = scheduleStoreTask(async () => {
+  const task = scheduleArtworkTask(async () => {
     const result = await globalThis.window.electron.storeAccounts.artwork(store, id);
     if (!result.success) throw new Error(result.error);
     lruSet(images, key, result.data, STORE_ARTWORK_CACHE_MAX);

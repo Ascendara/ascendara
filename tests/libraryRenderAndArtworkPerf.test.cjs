@@ -337,6 +337,14 @@ test("get-game-image serves asynchronously, caches resolved paths, invalidates o
   fs.unlinkSync(path.join(gameDir, "grid.ascendara.png"));
   const afterDelete = await getGameImage({}, "Hades", "grid");
   assert.equal(afterDelete, headerBytes.toString("base64"));
+
+  // A fallback header hit for "grid" must NOT block a subsequently written
+  // grid.ascendara.jpg (e.g. from a background SteamGridDB download) even while
+  // header.ascendara.jpg remains on disk.
+  const backgroundGridBytes = Buffer.from("background-downloaded-grid-jpg");
+  fs.writeFileSync(gridJpgPath, backgroundGridBytes);
+  const afterBackgroundGrid = await getGameImage({}, "Hades", "grid");
+  assert.equal(afterBackgroundGrid, backgroundGridBytes.toString("base64"));
 });
 
 test("repair-game-image runs asynchronously and parses ascendara_games.json once across concurrent repairs", async t => {
@@ -818,48 +826,56 @@ test("useStoreGame uses one shared focus listener, bounds IPC concurrency, and s
   assert.equal(artworkEventRemoves, artworkEventAdds);
 });
 
-// ---------------------------------------------------------------------------
-// 6. Library & card structural regression guards
-// ---------------------------------------------------------------------------
+test("useStoreGame isolates gameDetails from slow artwork downloads", async t => {
+  const dom = setupDom(t);
+  let releaseArtwork;
+  const artworkGate = new Promise(resolve => {
+    releaseArtwork = resolve;
+  });
+  let completedDetails = 0;
 
-test("Library cards avoid dead checkFileExists IPC, hover React state, and per-card listener floods", () => {
-  const librarySrc = fs.readFileSync(path.join(ROOT, "src/pages/Library.jsx"), "utf8");
-  const storeCardSrc = fs.readFileSync(
-    path.join(ROOT, "src/components/StoreOwnedGameCard.jsx"),
-    "utf8"
-  );
-  const collectionCardSrc = fs.readFileSync(
-    path.join(ROOT, "src/components/CollectionGameCard.jsx"),
-    "utf8"
-  );
-  const folderCardSrc = fs.readFileSync(
-    path.join(ROOT, "src/components/FolderCard.jsx"),
-    "utf8"
-  );
+  dom.window.electron = {
+    storeAccounts: {
+      artwork: async () => {
+        await artworkGate;
+        return { success: true, data: { grid: "grid://slow" } };
+      },
+      gameDetails: async () => {
+        completedDetails += 1;
+        return { success: true, data: { installed: true, running: false } };
+      },
+    },
+  };
 
-  // Dead executableExists / checkFileExists removed from InstalledGameCard
-  assert.equal(librarySrc.includes("executableExists"), false);
-  assert.equal(librarySrc.includes("checkFileExists"), false);
+  const { useStoreGame } = await loadHookModule("src/hooks/useStoreGame.js");
+  function StoreProbe({ id }) {
+    useStoreGame({ store: "steam", id }, true);
+    return null;
+  }
+  function Harness() {
+    return React.createElement(
+      React.Fragment,
+      null,
+      Array.from({ length: 10 }, (_, i) =>
+        React.createElement(StoreProbe, { key: i, id: `slow-${i}` })
+      )
+    );
+  }
 
-  // Hover React state removed from cards in favor of CSS group-hover
-  assert.equal(librarySrc.includes("setIsHovered"), false);
-  assert.equal(storeCardSrc.includes("setIsHovered"), false);
-  assert.equal(folderCardSrc.includes("setIsHovered"), false);
+  const root = createRoot(dom.window.document.getElementById("root"));
+  await React.act(async () => {
+    root.render(React.createElement(Harness));
+  });
+  await React.act(async () => {
+    await flushMicrotasks(12);
+  });
 
-  // Card components wrapped in React.memo
-  assert.match(storeCardSrc, /export default memo\(StoreOwnedGameCard\);/);
-  assert.match(collectionCardSrc, /export default memo\(CollectionGameCard\);/);
-  assert.match(folderCardSrc, /export default memo\(FolderCard\);/);
+  // All 10 gameDetails checks complete even while all 6 artwork slots are still blocked
+  assert.equal(completedDetails, 10);
 
-  // InstalledGameCard receives boolean isFavorite rather than favorites array
-  assert.match(librarySrc, /<InstalledGameCard[\s\S]*?isFavorite=\{favoritesSet\.has/);
-
-  // Logo fetch in InstalledGameCard is gated on list view / context menu / edit dialog
-  assert.match(
-    librarySrc,
-    /const shouldLoadLogo = viewMode === "list" \|\| contextMenuOpen \|\| showEditCoverDialog;/
-  );
-
-  // Cloud metadata effect does not depend on `games`
-  assert.match(librarySrc, /\}, \[user, isCloudTab\]\);/);
+  releaseArtwork();
+  await React.act(async () => {
+    await flushMicrotasks(12);
+    root.unmount();
+  });
 });

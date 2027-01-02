@@ -1344,6 +1344,7 @@ const Library = () => {
 
     const uid = user.uid || "__signed_in__";
     if (!isCloudTab && cloudFetchedForUidRef.current === uid) {
+      setLoadingCloudGames(false);
       return undefined;
     }
 
@@ -5137,9 +5138,8 @@ const InstalledGameCard = memo(
       };
     }, [gameId]); // Only depend on game ID
 
-    // Defer logo fetching in Grid view until list view, context menu, or edit
-    // cover dialog needs it.
-    const shouldLoadLogo = viewMode === "list" || contextMenuOpen || showEditCoverDialog;
+    // Defer logo fetching in Grid view until list view or context menu needs it.
+    const shouldLoadLogo = viewMode === "list" || contextMenuOpen;
     useEffect(() => {
       if (!shouldLoadLogo) return undefined;
       let isMounted = true;
@@ -7666,7 +7666,7 @@ const DraggableGameCard = ({ game, children, disabled = false }) => {
 };
 
 // Droppable wrapper for folder cards
-const DroppableFolderCard = memo(({ folder, onOpen, onDropGame, children }) => {
+const DroppableFolderCard = ({ folder, onOpen, onDropGame, children }) => {
   const [{ isOver, canDrop }, drop] = useDrop(
     () => ({
       accept: "GAME",
@@ -7702,8 +7702,6 @@ const DroppableFolderCard = memo(({ folder, onOpen, onDropGame, children }) => {
       {children}
     </div>
   );
-});
-
-DroppableFolderCard.displayName = "DroppableFolderCard";
+};
 
 export default Library;
