@@ -326,6 +326,7 @@ contextBridge.exposeInMainWorld("electron", {
   downloadSharedIndex: outputPath =>
     ipcRenderer.invoke("download-shared-index", outputPath),
   getLocalIndexHealth: () => ipcRenderer.invoke("get-local-index-health"),
+  hasLocalIndexFile: () => ipcRenderer.invoke("has-local-index-file"),
   repairLocalIndex: () => ipcRenderer.invoke("repair-local-index"),
   syncCommunityIndex: () => ipcRenderer.invoke("sync-community-index"),
   getIndexCover: imgID => ipcRenderer.invoke("get-index-cover", imgID),
@@ -760,6 +761,10 @@ contextBridge.exposeInMainWorld("electron", {
   getAutomaticUpdateCapability: () =>
     ipcRenderer.invoke("get-automatic-update-capability"),
   isBrokenVersion: () => ipcRenderer.invoke("is-broken-version"),
+  onBrokenVersionDetected: callback =>
+    preloadIpc.subscribe("broken-version-detected", callback, {
+      selectArgs: args => [args[0]],
+    }),
   deleteInstaller: () => ipcRenderer.invoke("delete-installer"),
   uninstallAscendara: () => ipcRenderer.invoke("uninstall-ascendara"),
   switchBranch: branch => ipcRenderer.invoke("switch-branch", branch),

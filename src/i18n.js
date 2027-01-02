@@ -1,22 +1,30 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import ar from "./translations/ar.json";
-import bn from "./translations/bn.json";
 import en from "./translations/en.json";
-import es from "./translations/es.json";
-import hi from "./translations/hi.json";
-import ja from "./translations/ja.json";
-import pt from "./translations/pt.json";
-import ru from "./translations/ru.json";
-import zhCN from "./translations/zh-CN.json";
-import it from "./translations/it.json";
-import de from "./translations/de.json";
-import fr from "./translations/fr.json";
 import realDebridResources from "./i18n/realDebridResources";
 import featureCenterResources from "./i18n/featureCenterResources";
 import { baseLanguages } from "./lib/languages";
 
 export { baseLanguages };
+
+// Static map of dynamic import loaders so Vite splits each non-English bundled
+// locale into its own on-demand chunk instead of bloating the entry bundle.
+const bundledLocaleLoaders = {
+  ar: () => import("./translations/ar.json"),
+  bn: () => import("./translations/bn.json"),
+  de: () => import("./translations/de.json"),
+  es: () => import("./translations/es.json"),
+  fr: () => import("./translations/fr.json"),
+  hi: () => import("./translations/hi.json"),
+  it: () => import("./translations/it.json"),
+  ja: () => import("./translations/ja.json"),
+  pt: () => import("./translations/pt.json"),
+  ru: () => import("./translations/ru.json"),
+  "zh-CN": () => import("./translations/zh-CN.json"),
+};
+
+const loadedBundledLocales = new Set(["en"]);
+const pendingBundledLoads = new Map();
 
 // All available languages, including downloaded ones
 export const languages = { ...baseLanguages };
@@ -56,21 +64,73 @@ export const getClosestSupportedLanguage = lang => {
   return match || "en";
 };
 
-// Initialize i18next with base translations
+export const isBundledLanguage = code =>
+  code === "en" || Object.hasOwn(bundledLocaleLoaders, code);
+
+export const isBundledLanguageLoaded = code => loadedBundledLocales.has(code);
+
+// Apply supplemental in-repo copy overlays (Real-Debrid, Feature Center) once a
+// locale's base bundle is loaded, so we never pre-populate partial namespaces
+// for unloaded locales.
+export const applyLocaleOverlays = code => {
+  if (code === "en") {
+    i18n.addResourceBundle(
+      "en",
+      "translation",
+      { realDebrid: realDebridResources },
+      true,
+      true
+    );
+  }
+  if (Object.hasOwn(featureCenterResources, code)) {
+    i18n.addResourceBundle(code, "translation", featureCenterResources[code], true, true);
+  }
+};
+
+/**
+ * Lazily load a bundled non-English translation chunk on demand.
+ * Concurrent calls for the same locale share one in-flight import.
+ */
+export const loadBundledLanguage = code => {
+  if (code === "en" || loadedBundledLocales.has(code)) {
+    return Promise.resolve(true);
+  }
+  if (!Object.hasOwn(bundledLocaleLoaders, code)) {
+    return Promise.resolve(false);
+  }
+  if (pendingBundledLoads.has(code)) {
+    return pendingBundledLoads.get(code);
+  }
+  const loadPromise = bundledLocaleLoaders[code]()
+    .then(module => {
+      const translation = module?.default ?? module;
+      if (
+        !translation ||
+        typeof translation !== "object" ||
+        Array.isArray(translation) ||
+        !Object.keys(translation).length
+      ) {
+        throw new Error(`Bundled translation for ${code} is missing or invalid`);
+      }
+      i18n.addResourceBundle(code, "translation", translation, true, true);
+      applyLocaleOverlays(code);
+      loadedBundledLocales.add(code);
+      return true;
+    })
+    .finally(() => {
+      if (pendingBundledLoads.get(code) === loadPromise) {
+        pendingBundledLoads.delete(code);
+      }
+    });
+  pendingBundledLoads.set(code, loadPromise);
+  return loadPromise;
+};
+
+// Initialize i18next with English synchronously as the default and fallback;
+// other bundled locales load on demand via loadBundledLanguage().
 i18n.use(initReactI18next).init({
   resources: {
     en: { translation: en },
-    ar: { translation: ar },
-    bn: { translation: bn },
-    es: { translation: es },
-    hi: { translation: hi },
-    ja: { translation: ja },
-    pt: { translation: pt },
-    ru: { translation: ru },
-    "zh-CN": { translation: zhCN },
-    it: { translation: it },
-    de: { translation: de },
-    fr: { translation: fr },
   },
   lng: "en",
   fallbackLng: "en",
@@ -79,17 +139,6 @@ i18n.use(initReactI18next).init({
   },
 });
 
-i18n.addResourceBundle(
-  "en",
-  "translation",
-  { realDebrid: realDebridResources },
-  true,
-  true
-);
-
-// Feature Center copy lives in its own bundle to keep the base translation files smaller.
-for (const [language, resources] of Object.entries(featureCenterResources)) {
-  i18n.addResourceBundle(language, "translation", resources, true, true);
-}
+applyLocaleOverlays("en");
 
 export default i18n;

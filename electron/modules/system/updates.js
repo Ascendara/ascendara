@@ -47,9 +47,14 @@ let notificationShown = false;
 let updateDownloadInProgress = false;
 let downloadUpdatePromise = null;
 let isBrokenVersion = false;
+let brokenVersionCheckPromise = null;
 let languageCheckInProgress = false;
 let translationUpdateInProgress = false;
 let availableVersion = null;
+
+// Bound how long the renderer's `is-broken-version` IPC call waits on an
+// in-flight startup check so offline/stalled networks never hang the handler.
+const BROKEN_VERSION_IPC_TIMEOUT_MS = 10000;
 
 // Portable copies update by downloading the new portable build from the release.
 const PORTABLE_RELEASES_URL = "https://github.com/Ascendara/ascendara/releases/latest";
@@ -147,21 +152,41 @@ async function rememberTestingBranch(branch) {
 }
 
 /**
- * Check if current version is broken
+ * Check if current version is broken.
+ * Deduplicates concurrent calls, never rejects, and notifies any open renderer
+ * windows if a broken version is detected after they have already mounted.
  */
-async function checkBrokenVersion() {
-  try {
-    const response = await axios.get(`${API_URL}/app/brokenversions`, {
-      timeout: 10000,
-    });
-    const brokenVersions = response.data;
-    isBrokenVersion = brokenVersions.includes(appVersion);
-    console.log(
-      `Current version ${appVersion} is ${isBrokenVersion ? "broken" : "not broken"}`
-    );
-  } catch (error) {
-    console.error("Error checking for broken versions:", error);
-  }
+function checkBrokenVersion() {
+  if (brokenVersionCheckPromise) return brokenVersionCheckPromise;
+  const check = (async () => {
+    try {
+      const response = await axios.get(`${API_URL}/app/brokenversions`, {
+        timeout: 10000,
+      });
+      const brokenVersions = response.data;
+      isBrokenVersion =
+        Array.isArray(brokenVersions) && brokenVersions.includes(appVersion);
+      console.log(
+        `Current version ${appVersion} is ${isBrokenVersion ? "broken" : "not broken"}`
+      );
+      if (isBrokenVersion) {
+        BrowserWindow.getAllWindows().forEach(window => {
+          if (!window?.isDestroyed?.() && !window?.webContents?.isDestroyed?.()) {
+            window?.webContents?.send("broken-version-detected", true);
+          }
+        });
+      }
+    } catch (error) {
+      console.error("Error checking for broken versions:", error);
+    } finally {
+      if (brokenVersionCheckPromise === check) {
+        brokenVersionCheckPromise = null;
+      }
+    }
+    return isBrokenVersion;
+  })();
+  brokenVersionCheckPromise = check;
+  return check;
 }
 
 /**
@@ -661,8 +686,26 @@ function registerUpdateHandlers() {
     return updateDownloaded;
   });
 
-  ipcMain.handle("is-broken-version", () => {
-    return isBrokenVersion;
+  ipcMain.handle("is-broken-version", async () => {
+    const pending = brokenVersionCheckPromise;
+    if (!pending) return isBrokenVersion;
+    let timer = null;
+    try {
+      const result = await Promise.race([
+        pending,
+        new Promise(resolve => {
+          timer = setTimeout(
+            () => resolve(isBrokenVersion),
+            BROKEN_VERSION_IPC_TIMEOUT_MS
+          );
+        }),
+      ]);
+      return Boolean(result);
+    } catch {
+      return isBrokenVersion;
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   ipcMain.handle("switch-branch", async (_, branch) => {

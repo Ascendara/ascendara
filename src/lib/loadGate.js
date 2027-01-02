@@ -23,6 +23,7 @@ let pending = 0;
 let armed = false;
 let done = false;
 let settleTimer = null;
+let maxWaitTimer = null;
 let resolveReady = null;
 const ready = new Promise(resolve => {
   resolveReady = resolve;
@@ -33,6 +34,9 @@ const finish = () => {
   if (done) return;
   done = true;
   clearTimeout(settleTimer);
+  clearTimeout(maxWaitTimer);
+  settleTimer = null;
+  maxWaitTimer = null;
   resolveReady();
 };
 
@@ -75,7 +79,7 @@ export function releaseWhenDecoded(release, url) {
 export function whenBootReady() {
   if (!armed) {
     armed = true;
-    setTimeout(finish, MAX_WAIT_MS);
+    maxWaitTimer = setTimeout(finish, MAX_WAIT_MS);
     scheduleCheck();
   }
   return ready;
@@ -84,24 +88,49 @@ export function whenBootReady() {
 /** Resolves when boot is over, without asking it to finish. */
 export const afterBoot = () => ready;
 
-/**
- * Run the launch-time community index sync during boot so a newer index is in
- * place before Home loads, instead of swapping in under the user a few seconds
- * later. Waits at most INDEX_SYNC_WAIT_MS; a slower sync finishes in the
- * background and refreshes the UI the usual way.
- */
-export function syncIndexDuringBoot(settings) {
-  if (settings?.backgroundIndexSync === false || !usesOfficialIndex(settings)) {
-    return Promise.resolve(null);
+async function hasExistingLocalIndex(settings) {
+  if (!settings?.localIndex) return false;
+  if (typeof window.electron?.hasLocalIndexFile === "function") {
+    try {
+      return Boolean(await window.electron.hasLocalIndexFile());
+    } catch {
+      return false;
+    }
   }
+  return false;
+}
+
+/**
+ * Start the launch-time community index sync during boot.
+ * When a completed local index already exists on disk, Home mounts immediately
+ * from the local copy while the sync runs in the background (and AutomaticIndexRefresher
+ * picks up the in-flight promise via takeBootIndexSync(), with any update firing
+ * "index-refreshed"). When no local index exists yet, wait up to INDEX_SYNC_WAIT_MS
+ * so the initial screen isn't empty.
+ */
+export async function syncIndexDuringBoot(settings) {
+  if (settings?.backgroundIndexSync === false || !usesOfficialIndex(settings)) {
+    return null;
+  }
+  const hasLocal = await hasExistingLocalIndex(settings);
   bootIndexSync = window.electron.syncCommunityIndex().catch(error => ({
     success: false,
     error: error?.message || String(error),
   }));
-  return Promise.race([
-    bootIndexSync,
-    new Promise(resolve => setTimeout(() => resolve(null), INDEX_SYNC_WAIT_MS)),
-  ]);
+  if (hasLocal) {
+    return null;
+  }
+  let waitTimer = null;
+  try {
+    return await Promise.race([
+      bootIndexSync,
+      new Promise(resolve => {
+        waitTimer = setTimeout(() => resolve(null), INDEX_SYNC_WAIT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(waitTimer);
+  }
 }
 
 /** The boot-time sync, handed out once so the background refresher reuses it. */
