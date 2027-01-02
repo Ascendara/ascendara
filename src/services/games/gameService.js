@@ -5,7 +5,7 @@ import { activePrivateSourceIds } from "@/lib/activePrivateSources";
 import {
   groupCatalogGames,
   normalizeCatalogTitle,
-  titlesMatch,
+  titleMatchBuckets,
   titlesMatchNormalized,
 } from "@/lib/catalogMatch";
 import {
@@ -33,6 +33,100 @@ const updateCheckCache = new Map(); // "gameID|version" -> { result, expires }
 // Multi-entry groups from the last catalog load, keyed by normalized title.
 // Used by findSourceEntries so old versions stay reachable from the Sources UI.
 let sourceEntryGroups = new Map();
+let sourceEntryGroupIndex = null;
+
+const setSourceEntryGroups = groups => {
+  sourceEntryGroups = groups;
+  sourceEntryGroupIndex = null;
+};
+
+const getSourceEntryGroupIndex = () => {
+  if (sourceEntryGroupIndex) return sourceEntryGroupIndex;
+  const byBucket = new Map();
+  const order = new Map();
+  let idx = 0;
+  for (const key of sourceEntryGroups.keys()) {
+    order.set(key, idx++);
+    for (const bucket of titleMatchBuckets(key)) {
+      let list = byBucket.get(bucket);
+      if (!list) {
+        list = [];
+        byBucket.set(bucket, list);
+      }
+      list.push(key);
+    }
+  }
+  sourceEntryGroupIndex = { byBucket, order };
+  return sourceEntryGroupIndex;
+};
+
+const buildCatalogTitleIndexes = games => {
+  const officialTitleMap = new Map();
+  const byExact = new Map();
+  const byBucket = new Map();
+  for (let i = 0; i < games.length; i++) {
+    const game = games[i];
+    const rawName = game?.game || game?.name || "";
+    const key = normalizeCatalogTitle(rawName);
+    if (!key) continue;
+
+    // Combined catalogs also hold external games; only official ones count for findCatalogMatch
+    if (!game.customSource && game.game) {
+      const officialKey = game.game === rawName ? key : normalizeCatalogTitle(game.game);
+      if (officialKey && !officialTitleMap.has(officialKey)) {
+        officialTitleMap.set(officialKey, game);
+      }
+    }
+
+    let exactList = byExact.get(key);
+    if (!exactList) {
+      exactList = [];
+      byExact.set(key, exactList);
+      for (const bucket of titleMatchBuckets(key)) {
+        let bucketList = byBucket.get(bucket);
+        if (!bucketList) {
+          bucketList = [];
+          byBucket.set(bucket, bucketList);
+        }
+        bucketList.push(key);
+      }
+    }
+    exactList.push({ game, index: i });
+  }
+  return {
+    officialTitleMap,
+    listingsIndex: { byExact, byBucket },
+  };
+};
+
+const ensureCatalogTitleIndexes = games => {
+  if (games === memoryCache.games) {
+    if (!memoryCache.listingsIndex || !memoryCache.officialTitleMap) {
+      const built = buildCatalogTitleIndexes(games);
+      memoryCache.officialTitleMap = built.officialTitleMap;
+      memoryCache.listingsIndex = built.listingsIndex;
+    }
+    return {
+      officialTitleMap: memoryCache.officialTitleMap,
+      listingsIndex: memoryCache.listingsIndex,
+    };
+  }
+  return buildCatalogTitleIndexes(games);
+};
+
+// Monotonic epoch bumped whenever the active catalog cache is invalidated/replaced
+let cacheEpoch = 0;
+let fallbackSeq = 0;
+let legacyCatalogCacheCleared = false;
+
+// Cached local-index gameID lookup used as fallback in custom-source mode so
+// repeated misses don't re-read and re-parse ascendara_games.json from disk.
+let fallbackLocalIndexCache = {
+  path: null,
+  gameIdMap: null,
+  timestamp: 0,
+  inFlightByPath: new Map(),
+};
 
 // Memory cache to avoid localStorage reads
 let inFlightLoad = null;
@@ -43,6 +137,8 @@ let memoryCache = {
   lastUpdated: null,
   imageIdMap: null, // Cache for image ID lookups
   gameIdMap: null, // Cache for game ID lookups
+  officialTitleMap: null, // Lazy Map<normalizedTitle, game> for findCatalogMatch
+  listingsIndex: null, // Lazy exact + bucketed index for findListings
   isLocalIndex: false, // Track if using local index
   localIndexPath: null, // Path to local index
   customSourceUrl: null, // Active custom source URL (Hydra Library)
@@ -361,7 +457,7 @@ const gameService = {
 
     // From here on the catalog comes from a single source (or the index), so
     // any groups from the previous combined load no longer apply.
-    sourceEntryGroups = new Map();
+    setSourceEntryGroups(new Map());
 
     // Custom Sources Mode: fetch directly from a Hydra-compatible JSON source.
     // No local index, no images, no Python scraper - just fetch + map + cache.
@@ -398,6 +494,7 @@ const gameService = {
     // If local index path changed, invalidate cache
     if (memoryCache.localIndexPath !== localIndexPath) {
       console.log("[GameService] Local index path changed, invalidating cache");
+      cacheEpoch += 1;
       memoryCache = {
         games: null,
         metadata: null,
@@ -405,6 +502,8 @@ const gameService = {
         lastUpdated: null,
         imageIdMap: null,
         gameIdMap: null,
+        officialTitleMap: null,
+        listingsIndex: null,
         isLocalIndex: true,
         localIndexPath: localIndexPath,
         customSourceUrl: null,
@@ -537,7 +636,7 @@ const gameService = {
     // Editions, extras and patch versions of one game become a single card.
     // Older versions remain listed under the game's sources on the download page.
     const grouped = groupCatalogGames(flatGames);
-    sourceEntryGroups = grouped.groups;
+    setSourceEntryGroups(grouped.groups);
     const games = grouped.games;
     const sources = entries.filter(e => !e.official).map(e => e.source);
     return {
@@ -562,7 +661,7 @@ const gameService = {
   _groupCatalogData(data) {
     if (!Array.isArray(data?.games)) return data;
     const grouped = groupCatalogGames(data.games);
-    sourceEntryGroups = grouped.groups;
+    setSourceEntryGroups(grouped.groups);
     return {
       ...data,
       games: grouped.games,
@@ -812,6 +911,7 @@ const gameService = {
   ) {
     try {
       const now = Date.now();
+      cacheEpoch += 1;
 
       // Create image ID map for efficient lookups
       const imageIdMap = new Map();
@@ -821,7 +921,9 @@ const gameService = {
         }
       });
 
-      // Update memory cache
+      // Update memory cache (the full catalog already lives on disk in the local
+      // index or custom source store, so writing multi-MB JSON to localStorage is
+      // unnecessary and blocks the main thread)
       memoryCache = {
         games: data.games,
         metadata: data.metadata,
@@ -829,17 +931,24 @@ const gameService = {
         lastUpdated: data.metadata?.getDate,
         imageIdMap, // Store the map in memory cache
         gameIdMap: null,
+        officialTitleMap: null,
+        listingsIndex: null,
         isLocalIndex,
         localIndexPath,
         customSourceUrl,
       };
 
-      // Update localStorage cache
-      localStorage.setItem(CACHE_KEY, JSON.stringify(data.games));
-      localStorage.setItem(METADATA_CACHE_KEY, JSON.stringify(data.metadata));
-      localStorage.setItem(CACHE_TIMESTAMP_KEY, now.toString());
-      if (data.metadata?.getDate) {
-        localStorage.setItem(LAST_UPDATED_KEY, data.metadata.getDate);
+      // Reclaim quota once from legacy installs that persisted the full catalog
+      if (!legacyCatalogCacheCleared) {
+        legacyCatalogCacheCleared = true;
+        try {
+          localStorage.removeItem(CACHE_KEY);
+          localStorage.removeItem(METADATA_CACHE_KEY);
+          localStorage.removeItem(CACHE_TIMESTAMP_KEY);
+          localStorage.removeItem(LAST_UPDATED_KEY);
+        } catch {
+          // Ignore storage errors
+        }
       }
     } catch (error) {
       console.error("Error updating cache:", error);
@@ -870,7 +979,13 @@ const gameService = {
     const target = this.normalizeForMatch(name);
     if (!target) return null;
     const { games, metadata } = await this.getCachedData();
-    if (metadata?.customSource || !Array.isArray(games)) return null;
+    if (metadata?.customSource || !Array.isArray(games) || !games.length) return null;
+
+    if (games === memoryCache.games) {
+      const { officialTitleMap } = ensureCatalogTitleIndexes(games);
+      return officialTitleMap.get(target) || null;
+    }
+
     // Combined catalogs also hold external games; only official ones count
     return (
       games.find(
@@ -893,15 +1008,63 @@ const gameService = {
     const target = this.normalizeForMatch(name);
     if (!target) return [];
     const { games } = await this.getCachedData();
-    if (!Array.isArray(games)) return [];
+    if (!Array.isArray(games) || !games.length) return [];
 
     const grouped = sourceEntryGroups.get(target);
-    if (grouped) return grouped;
-    for (const [key, entries] of sourceEntryGroups) {
-      if (titlesMatchNormalized(key, target)) return entries;
+    if (grouped) return grouped.slice();
+
+    if (sourceEntryGroups.size > 0) {
+      const { byBucket, order } = getSourceEntryGroupIndex();
+      const checked = new Set();
+      let bestKey = null;
+      let bestOrder = Infinity;
+      for (const bucket of titleMatchBuckets(target)) {
+        const candidates = byBucket.get(bucket);
+        if (!candidates) continue;
+        for (const key of candidates) {
+          if (checked.has(key)) continue;
+          checked.add(key);
+          const keyOrder = order.get(key);
+          if (keyOrder < bestOrder && titlesMatchNormalized(key, target)) {
+            bestKey = key;
+            bestOrder = keyOrder;
+          }
+        }
+      }
+      if (bestKey !== null) return sourceEntryGroups.get(bestKey).slice();
     }
 
-    return games.filter(game => titlesMatch(game.game || game.name || "", name));
+    const { listingsIndex: index } = ensureCatalogTitleIndexes(games);
+
+    const matchedKeys = new Set();
+    if (index.byExact.has(target)) {
+      matchedKeys.add(target);
+    }
+    const checked = new Set([target]);
+    for (const bucket of titleMatchBuckets(target)) {
+      const candidates = index.byBucket.get(bucket);
+      if (!candidates) continue;
+      for (const key of candidates) {
+        if (checked.has(key)) continue;
+        checked.add(key);
+        if (titlesMatchNormalized(key, target)) {
+          matchedKeys.add(key);
+        }
+      }
+    }
+
+    if (matchedKeys.size === 0) return [];
+    if (matchedKeys.size === 1) {
+      const [onlyKey] = matchedKeys;
+      return index.byExact.get(onlyKey).map(entry => entry.game);
+    }
+
+    const matches = [];
+    for (const key of matchedKeys) {
+      matches.push(...index.byExact.get(key));
+    }
+    matches.sort((a, b) => a.index - b.index);
+    return matches.map(entry => entry.game);
   },
 
   async getGamesByCategory(category) {
@@ -939,11 +1102,19 @@ const gameService = {
 
   clearMemoryCache() {
     console.log("[GameService] Clearing memory cache");
+    cacheEpoch += 1;
+    fallbackSeq += 1;
     // A load already under way may be reading the index being swapped out
     inFlightLoad = null;
     // Index-based update answers depend on the index that is being swapped out
     updateCheckCache.clear();
-    sourceEntryGroups = new Map();
+    setSourceEntryGroups(new Map());
+    fallbackLocalIndexCache = {
+      path: null,
+      gameIdMap: null,
+      timestamp: 0,
+      inFlightByPath: new Map(),
+    };
     memoryCache = {
       games: null,
       metadata: null,
@@ -951,6 +1122,8 @@ const gameService = {
       lastUpdated: null,
       imageIdMap: null,
       gameIdMap: null,
+      officialTitleMap: null,
+      listingsIndex: null,
       isLocalIndex: false,
       localIndexPath: null,
       customSourceUrl: null,
@@ -1044,12 +1217,61 @@ const gameService = {
     }
   },
 
+  async _getFallbackLocalGameIdMap(localIndexPath) {
+    if (!localIndexPath) return null;
+    if (
+      fallbackLocalIndexCache.path === localIndexPath &&
+      fallbackLocalIndexCache.gameIdMap &&
+      Date.now() - fallbackLocalIndexCache.timestamp < CACHE_DURATION
+    ) {
+      return fallbackLocalIndexCache.gameIdMap;
+    }
+    const existing = fallbackLocalIndexCache.inFlightByPath.get(localIndexPath);
+    if (existing) {
+      return existing;
+    }
+
+    const epoch = cacheEpoch;
+    const seq = ++fallbackSeq;
+    const inFlightMap = fallbackLocalIndexCache.inFlightByPath;
+    const pending = this.fetchDataFromLocalIndex(localIndexPath)
+      .then(localData => {
+        if (!Array.isArray(localData?.games)) return null;
+        const map = new Map();
+        for (const entry of localData.games) {
+          if (entry?.gameID && !map.has(entry.gameID)) {
+            map.set(entry.gameID, {
+              ...entry,
+              download_links: entry.download_links || {},
+            });
+          }
+        }
+        // Only the latest fallback request in the current cache epoch may populate
+        // the cache, preventing a slow older path read from clobbering a newer one.
+        if (epoch === cacheEpoch && seq === fallbackSeq) {
+          fallbackLocalIndexCache.path = localIndexPath;
+          fallbackLocalIndexCache.gameIdMap = map;
+          fallbackLocalIndexCache.timestamp = Date.now();
+        }
+        return map;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (inFlightMap.get(localIndexPath) === pending) {
+          inFlightMap.delete(localIndexPath);
+        }
+      });
+
+    inFlightMap.set(localIndexPath, pending);
+    return pending;
+  },
+
   async findGameByGameID(gameID) {
     try {
       // Ensure we have the latest data
       if (!memoryCache.gameIdMap) {
         const data = await this.getCachedData();
-        if (!memoryCache.gameIdMap) {
+        if (!memoryCache.gameIdMap && data.games === memoryCache.games) {
           // Create game ID map if it doesn't exist
           const gameIdMap = new Map();
           data.games.forEach(game => {
@@ -1067,22 +1289,15 @@ const gameService = {
       }
 
       // O(1) lookup from the map
-      let game = memoryCache.gameIdMap.get(gameID);
+      let game = memoryCache.gameIdMap?.get(gameID) || null;
 
-      // If not found and a custom/private source is active, fall back to the local index
+      // If not found and a custom/private source is active, fall back to a cached
+      // local index map so repeated misses do not re-read ascendara_games.json
       if (!game && memoryCache.customSourceUrl) {
         const settings = await window.electron?.getSettings?.();
         if (settings?.localIndex) {
-          const localData = await this.fetchDataFromLocalIndex(settings.localIndex).catch(
-            () => null
-          );
-          const localMatch = localData?.games?.find(g => g.gameID === gameID);
-          if (localMatch) {
-            game = {
-              ...localMatch,
-              download_links: localMatch.download_links || {},
-            };
-          }
+          const fallbackMap = await this._getFallbackLocalGameIdMap(settings.localIndex);
+          game = fallbackMap?.get(gameID) || null;
         }
       }
 
