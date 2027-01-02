@@ -59,7 +59,6 @@ const preloadImageWithStatus = (url, timeoutMs) =>
       resolve(status);
     };
     const timer = setTimeout(() => finish("timeout"), timeoutMs);
-    timer?.unref?.();
     img.onload = () => {
       clearTimeout(timer);
       // Decoding up front keeps the first paint from stalling on the image
@@ -328,7 +327,6 @@ const gamePagePreparer = {
           entry.timedOut = true;
           resolve(null);
         }, PREPARE_TIMEOUT_MS);
-        timer?.unref?.();
         entry.promise.then(result => {
           if (settled) return;
           settled = true;
