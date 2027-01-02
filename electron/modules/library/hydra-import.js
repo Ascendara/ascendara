@@ -6,7 +6,13 @@ const fs = require("fs-extra");
 const os = require("os");
 const path = require("path");
 const { readLevelDB } = require("./leveldb-reader");
-const { saveImportedGame, ensureImportedAssets } = require("./launcher-import");
+const {
+  createImportBatch,
+  mapConcurrent,
+  ensureImportedAssets,
+} = require("./launcher-import");
+
+const ASSET_CONCURRENCY = 4;
 
 const PREFIXES = {
   games: "!games!",
@@ -175,6 +181,7 @@ async function importHydraGames(
     database: databaseOverride,
     downloadAssets = ensureImportedAssets,
     onAssetsUpdated = () => {},
+    io = fs,
   } = {}
 ) {
   if (!settings.downloadDirectory) return { success: false, error: "directoryRequired" };
@@ -184,33 +191,34 @@ async function importHydraGames(
   if (data.locked) return { success: false, error: "hydraRunning" };
   const { candidates } = await hydraCandidates(data);
   const result = { success: true, imported: 0, skipped: 0, failed: 0 };
-  const installedCache = new Map();
   const added = [];
-  for (const candidate of candidates) {
+  if (candidates.length) {
+    const batch = await createImportBatch(settings, io);
     try {
-      const { status, record } = saveImportedGame(
-        candidate,
-        settings,
-        fs,
-        installedCache
-      );
-      result[status === "added" ? "imported" : "skipped"]++;
-      if (status === "added") added.push(record);
-    } catch {
-      result.failed++;
+      for (const candidate of candidates) {
+        try {
+          const { status, record } = await batch.save(candidate);
+          result[status === "added" ? "imported" : "skipped"]++;
+          if (status === "added") added.push(record);
+        } catch {
+          result.failed++;
+        }
+      }
+    } finally {
+      await batch.flush();
     }
   }
   // Artwork can take a while; fetch it after reporting back
-  (async () => {
-    for (const record of added) {
+  if (added.length) {
+    void mapConcurrent(added, ASSET_CONCURRENCY, async record => {
       try {
         await downloadAssets(record);
         onAssetsUpdated(record.game);
       } catch {
         // The library retries missing artwork when the game is shown
       }
-    }
-  })();
+    });
+  }
   return result;
 }
 

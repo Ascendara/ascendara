@@ -7,9 +7,17 @@ const fs = require("fs-extra");
 const os = require("os");
 const path = require("path");
 const { readLiteDB } = require("./litedb-reader");
-const { saveImportedGame, sameGame, ensureImportedAssets } = require("./launcher-import");
+const {
+  createImportBatch,
+  normalizeName,
+  mapConcurrent,
+  writeJsonAtomic,
+  ensureImportedAssets,
+} = require("./launcher-import");
 
 const LOCKED_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
+const LIBRARY_IO_CONCURRENCY = 12;
+const ASSET_CONCURRENCY = 4;
 
 function expandPlayniteFolder(value, env) {
   return value.replace(/%AppData%/gi, env.APPDATA || "");
@@ -148,54 +156,111 @@ function libraryDirectories(settings) {
   ];
 }
 
-// Ascendara games that already exist, each with a save that writes it back
-function libraryEntries(settings, io) {
+// Ascendara games that already exist, batched per games.json / metadata file so
+// playtime updates rewrite each modified file once asynchronously.
+async function loadLibraryEntries(settings, io = fs) {
   const entries = [];
+  const gamesFiles = [];
+  const dirtyInstalled = new Map();
+
   for (const directory of libraryDirectories(settings)) {
     const gamesFile = path.join(directory, "games.json");
-    if (io.existsSync(gamesFile)) {
-      const data = JSON.parse(io.readFileSync(gamesFile, "utf8"));
+    try {
+      const data = JSON.parse(await io.readFile(gamesFile, "utf8"));
+      const fileRecord = { file: gamesFile, data, dirty: false };
+      gamesFiles.push(fileRecord);
       for (const game of Array.isArray(data.games) ? data.games : []) {
         if (game._isDeleted) continue;
         entries.push({
           game,
-          save: () => io.writeFileSync(gamesFile, JSON.stringify(data, null, 2)),
+          markDirty: () => {
+            fileRecord.dirty = true;
+          },
         });
       }
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
     }
-    if (!io.existsSync(directory)) continue;
-    for (const entry of io.readdirSync(directory, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const file = path.join(directory, entry.name, `${entry.name}.ascendara.json`);
-      if (!io.existsSync(file)) continue;
-      const game = JSON.parse(io.readFileSync(file, "utf8"));
-      if (game._isDeleted) continue;
+
+    let dirEntries = [];
+    try {
+      dirEntries = await io.readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") throw error;
+    }
+    const subdirs = dirEntries.filter(entry => entry.isDirectory());
+    const installed = await mapConcurrent(
+      subdirs,
+      LIBRARY_IO_CONCURRENCY,
+      async entry => {
+        const file = path.join(directory, entry.name, `${entry.name}.ascendara.json`);
+        try {
+          const game = JSON.parse(await io.readFile(file, "utf8"));
+          return game._isDeleted ? null : { file, game };
+        } catch (error) {
+          if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null;
+          throw error;
+        }
+      }
+    );
+    for (const item of installed) {
+      if (!item) continue;
       entries.push({
-        game,
-        save: () => io.writeFileSync(file, JSON.stringify(game, null, 2)),
+        game: item.game,
+        markDirty: () => {
+          dirtyInstalled.set(item.file, item.game);
+        },
       });
     }
   }
-  return entries;
+
+  return {
+    entries,
+    async flush() {
+      const dirtyGamesFiles = gamesFiles.filter(item => item.dirty);
+      for (const item of dirtyGamesFiles) {
+        await writeJsonAtomic(item.file, item.data, io);
+        item.dirty = false;
+      }
+      if (dirtyInstalled.size) {
+        await mapConcurrent(
+          [...dirtyInstalled.entries()],
+          LIBRARY_IO_CONCURRENCY,
+          async ([file, game]) => {
+            await writeJsonAtomic(file, game, io);
+            dirtyInstalled.delete(file);
+          }
+        );
+      }
+    },
+  };
 }
 
 // Gives matching Ascendara games their Playnite playtime as a local
 // adjustment. Games that already have one keep it, so a playtime the user set
 // isn't overwritten and running the import again changes nothing.
-function applyPlaynitePlaytime(times, settings, io = fs) {
+async function applyPlaynitePlaytime(times, settings, io = fs) {
   const result = { updated: 0, skipped: 0 };
-  const entries = libraryEntries(settings, io);
+  const { entries, flush } = await loadLibraryEntries(settings, io);
+  // sameGame(entry.game, { game: name }) matches solely on normalized name
+  const byName = new Map();
+  for (const entry of entries) {
+    const key = normalizeName(entry.game.game || entry.game.name);
+    if (key && !byName.has(key)) byName.set(key, entry);
+  }
   for (const { game: name, seconds } of times) {
-    const match = entries.find(entry => sameGame(entry.game, { game: name }));
+    const key = normalizeName(name);
+    const match = key ? byName.get(key) : null;
     if (!match) continue;
     if (Number(match.game.playTimeAdjustment)) {
       result.skipped++;
       continue;
     }
     match.game.playTimeAdjustment = seconds;
-    match.save();
+    match.markDirty();
     result.updated++;
   }
+  await flush();
   return result;
 }
 
@@ -208,17 +273,24 @@ async function detectPlaynite({ database: databaseOverride, settings } = {}) {
   const times = playniteTimes(data.games);
   // Playtime only lands on games in the library, or ones this import adds.
   // Before setup picks a library folder there are none of the former.
-  let entries = [];
+  const existingNames = new Set();
   try {
-    if (settings?.downloadDirectory) entries = libraryEntries(settings, fs);
+    if (settings?.downloadDirectory) {
+      const { entries } = await loadLibraryEntries(settings, fs);
+      for (const entry of entries) {
+        const key = normalizeName(entry.game.game || entry.game.name);
+        if (key) existingNames.add(key);
+      }
+    }
   } catch {
     // An unreadable library counts as empty
   }
   const imported = new Set(candidates.map(candidate => candidate.game));
-  const matched = times.filter(
-    ({ game }) =>
-      imported.has(game) || entries.some(entry => sameGame(entry.game, { game }))
-  ).length;
+  const matched = times.filter(({ game }) => {
+    if (imported.has(game)) return true;
+    const key = normalizeName(game);
+    return Boolean(key && existingNames.has(key));
+  }).length;
   return {
     found: true,
     games: candidates.map(candidate => candidate.game),
@@ -235,6 +307,7 @@ async function importPlaynite(
     playtime: importPlaytime = true,
     downloadAssets = ensureImportedAssets,
     onAssetsUpdated = () => {},
+    io = fs,
   } = {}
 ) {
   if (!settings.downloadDirectory) return { success: false, error: "directoryRequired" };
@@ -248,26 +321,31 @@ async function importPlaynite(
   if (importGames) {
     const { candidates } = await playniteCandidates(data.games);
     result.games = { imported: 0, skipped: 0, failed: 0 };
-    const installedCache = new Map();
-    for (const candidate of candidates) {
+    if (candidates.length) {
+      const batch = await createImportBatch(settings, io);
       try {
-        const { status, record } = saveImportedGame(
-          candidate,
-          settings,
-          fs,
-          installedCache
-        );
-        result.games[status === "added" ? "imported" : "skipped"]++;
-        if (status === "added") added.push(record);
-      } catch {
-        result.games.failed++;
+        for (const candidate of candidates) {
+          try {
+            const { status, record } = await batch.save(candidate);
+            result.games[status === "added" ? "imported" : "skipped"]++;
+            if (status === "added") added.push(record);
+          } catch {
+            result.games.failed++;
+          }
+        }
+      } finally {
+        await batch.flush();
       }
     }
   }
   // After the games, so ones imported just now already have their playtime
   if (importPlaytime) {
     try {
-      result.playtime = applyPlaynitePlaytime(playniteTimes(data.games), settings, fs);
+      result.playtime = await applyPlaynitePlaytime(
+        playniteTimes(data.games),
+        settings,
+        io
+      );
     } catch (error) {
       console.error("[playnite-import] Playtime import failed:", error);
       result.playtime = { updated: 0, skipped: 0, failed: true };
@@ -275,16 +353,16 @@ async function importPlaynite(
   }
 
   // Artwork can take a while; fetch it after reporting back
-  (async () => {
-    for (const record of added) {
+  if (added.length) {
+    void mapConcurrent(added, ASSET_CONCURRENCY, async record => {
       try {
         await downloadAssets(record);
         onAssetsUpdated(record.game);
       } catch {
         // The library retries missing artwork when the game is shown
       }
-    }
-  })();
+    });
+  }
   return result;
 }
 
