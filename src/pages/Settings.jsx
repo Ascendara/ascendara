@@ -1268,7 +1268,10 @@ function Settings() {
             headerScrolled ? "border-border/60" : "border-transparent"
           }`}
         >
-          <h1 className="text-3xl font-bold tracking-tight">{t("settings.title")}</h1>
+          {/* As wide as the sidebar, so the search lines up with the settings */}
+          <h1 className="mb-0 min-w-0 text-2xl font-bold tracking-tight lg:mr-8 lg:w-[220px] lg:shrink-0">
+            {t("settings.title")}
+          </h1>
           <SettingsSearch
             categories={visibleCategories}
             platform={
@@ -1292,7 +1295,7 @@ function Settings() {
           />
         </header>
 
-        <div className="grid items-start gap-8 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-12">
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-12">
           <aside className="space-y-6 lg:sticky lg:top-[var(--settings-aside-top)] lg:max-h-[var(--settings-aside-max-h)] lg:overflow-y-auto lg:pb-2">
             {isReplaySeason() && <ReplayCard t={t} />}
             <SettingsNav

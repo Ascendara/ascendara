@@ -71,7 +71,7 @@ export default function SettingsSearch({ categories, platform, onSelect }) {
   return (
     <div
       role="search"
-      className="relative min-w-48 max-w-sm flex-1"
+      className="relative order-last w-full lg:order-none lg:w-auto lg:min-w-48 lg:max-w-sm lg:flex-1"
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
