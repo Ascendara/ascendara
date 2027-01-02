@@ -14,6 +14,7 @@ const { ipcMain, app, BrowserWindow } = require("electron");
 const unzipper = require("unzipper");
 const { runDependencyInstaller } = require("./dependency-installer");
 const { pickGpuName } = require("./gpu-name");
+const { calculateDirectorySize } = require("./dirSize");
 const {
   isDev,
   isWindows,
@@ -36,8 +37,19 @@ const gamesSizeCache = {
   directorySizes: [],
 };
 // Shared by concurrent callers (app startup prefetch, Library, health checks)
-// so they wait on one directory walk instead of each starting their own.
-let gamesSizeInFlight = null;
+// keyed by directory set so callers wait on one walk without returning stale
+// results when library directories change.
+const gamesSizeInFlightByKey = new Map();
+let gamesSizeGeneration = 0;
+
+// Short-lived per-game directory size cache for idle games without valid
+// installedBytes (legacy installs or folders modified after install).
+const GAME_DIR_SIZE_CACHE_TTL_MS = 30 * 60 * 1000;
+const GAME_DIR_SIZE_CACHE_MAX_ENTRIES = 500;
+// Allows for filesystem timestamp granularity (e.g. FAT32/exFAT/atomic rename)
+// when comparing a game directory's mtime against its .ascendara.json mtime.
+const GAME_DIR_MTIME_TOLERANCE_MS = 2000;
+const gameDirSizeCache = new Map();
 
 // Files antivirus software commonly flags in game downloads, used to check
 // whether a download folder is safe from quarantines.
@@ -178,34 +190,176 @@ async function getDiskSpace(directory) {
 }
 
 /**
- * Calculate size of directory recursively
+ * Calculate size of directory iteratively with bounded FS concurrency
  */
-async function getDirectorySize(directoryPath) {
+async function getDirectorySize(directoryPath, options) {
+  return calculateDirectorySize(directoryPath, {
+    ...options,
+    onReadDirError: (dirPath, error) => {
+      console.error(`Error calculating size for ${dirPath}:`, error);
+    },
+  });
+}
+
+function isManagedGameIdle(info) {
+  return Boolean(
+    info && typeof info === "object" && !info.isRunning && !info.downloadingData
+  );
+}
+
+function rememberGameDirSize(dirPath, entry) {
+  if (gameDirSizeCache.has(dirPath)) {
+    gameDirSizeCache.delete(dirPath);
+  } else if (gameDirSizeCache.size >= GAME_DIR_SIZE_CACHE_MAX_ENTRIES) {
+    const oldestKey = gameDirSizeCache.keys().next().value;
+    if (oldestKey !== undefined) gameDirSizeCache.delete(oldestKey);
+  }
+  gameDirSizeCache.set(dirPath, entry);
+}
+
+/**
+ * Measure a single subdirectory inside a library folder.
+ * For idle Ascendara game folders with an untouched directory mtime, reuse
+ * `installedBytes` from `<folder>.ascendara.json` (or our validated in-memory
+ * cache) instead of re-walking hundreds of thousands of files every 5 minutes.
+ */
+async function calculateGameSubdirectorySize(entryPath, entryName) {
+  if (entryName === ".ascendara-updates" || entryName.startsWith(".ascendara-moving-")) {
+    gameDirSizeCache.delete(entryPath);
+    return getDirectorySize(entryPath);
+  }
+
+  const infoPath = path.join(entryPath, `${entryName}.ascendara.json`);
+  let dirStat;
+  let infoStat;
+  let info;
   try {
-    // Dirents tell us the entry type without an lstat per entry, and walking
-    // siblings in parallel lets libuv's thread pool overlap the disk I/O.
-    const entries = await nativeFs.promises.readdir(directoryPath, {
-      withFileTypes: true,
+    const [dStat, iStat, raw] = await Promise.all([
+      nativeFs.promises.lstat(entryPath),
+      nativeFs.promises.lstat(infoPath),
+      nativeFs.promises.readFile(infoPath, "utf8"),
+    ]);
+    if (dStat.isSymbolicLink()) {
+      gameDirSizeCache.delete(entryPath);
+      return 0;
+    }
+    if (!iStat.isFile()) {
+      gameDirSizeCache.delete(entryPath);
+      return getDirectorySize(entryPath);
+    }
+    dirStat = dStat;
+    infoStat = iStat;
+    info = JSON.parse(raw);
+  } catch {
+    gameDirSizeCache.delete(entryPath);
+    return getDirectorySize(entryPath);
+  }
+
+  if (!isManagedGameIdle(info)) {
+    gameDirSizeCache.delete(entryPath);
+    return getDirectorySize(entryPath);
+  }
+
+  const now = Date.now();
+  const cached = gameDirSizeCache.get(entryPath);
+  if (
+    cached &&
+    cached.dirMtimeMs === dirStat.mtimeMs &&
+    cached.infoMtimeMs === infoStat.mtimeMs &&
+    cached.infoSize === infoStat.size &&
+    now - cached.measuredAt < GAME_DIR_SIZE_CACHE_TTL_MS
+  ) {
+    return cached.size;
+  }
+
+  const hasValidInstalledBytes =
+    info.sizeMeasured === true &&
+    Number.isSafeInteger(info.installedBytes) &&
+    info.installedBytes > 0;
+
+  // Trust `installedBytes` only on cold start (no cache entry yet) or when the
+  // downloader wrote a new `installedBytes` value, and seed `gameDirSizeCache`
+  // so subsequent metadata rewrites cannot revert a measured diverged size and
+  // subdirectory edits still converge once the TTL expires.
+  if (
+    hasValidInstalledBytes &&
+    (!cached || cached.installedBytes !== info.installedBytes) &&
+    dirStat.mtimeMs <= infoStat.mtimeMs + GAME_DIR_MTIME_TOLERANCE_MS
+  ) {
+    rememberGameDirSize(entryPath, {
+      size: info.installedBytes,
+      dirMtimeMs: dirStat.mtimeMs,
+      infoMtimeMs: infoStat.mtimeMs,
+      infoSize: infoStat.size,
+      installedBytes: info.installedBytes,
+      measuredAt: now,
     });
+    return info.installedBytes;
+  }
 
-    const sizes = await Promise.all(
-      entries.map(async entry => {
-        if (entry.isSymbolicLink()) return 0; // Ignoring symbolic links (like z:)
-        const entryPath = path.join(directoryPath, entry.name);
-        if (entry.isDirectory()) return getDirectorySize(entryPath);
-        try {
-          return (await nativeFs.promises.lstat(entryPath)).size;
-        } catch {
-          return 0;
-        }
-      })
-    );
+  const size = await getDirectorySize(entryPath);
+  rememberGameDirSize(entryPath, {
+    size,
+    dirMtimeMs: dirStat.mtimeMs,
+    infoMtimeMs: infoStat.mtimeMs,
+    infoSize: infoStat.size,
+    installedBytes: hasValidInstalledBytes ? info.installedBytes : null,
+    measuredAt: Date.now(),
+  });
+  return size;
+}
 
-    return sizes.reduce((total, size) => total + size, 0);
+/**
+ * Calculate total bytes of a game library directory while reusing validated
+ * installed game sizes and keeping active FS operations bounded.
+ */
+async function calculateLibraryDirectorySize(libraryDir) {
+  let entries;
+  try {
+    entries = await nativeFs.promises.readdir(libraryDir, { withFileTypes: true });
   } catch (error) {
-    console.error(`Error calculating size for ${directoryPath}:`, error);
+    console.error(`Error calculating size for ${libraryDir}:`, error);
     return 0;
   }
+
+  let total = 0;
+  const seenDirs = new Set();
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry.isSymbolicLink()) continue;
+    const entryPath = path.join(libraryDir, entry.name);
+
+    if (entry.isDirectory()) {
+      seenDirs.add(entryPath);
+      total += await calculateGameSubdirectorySize(entryPath, entry.name);
+    } else if (entry.isFile()) {
+      try {
+        total += (await nativeFs.promises.lstat(entryPath)).size;
+      } catch {}
+    } else {
+      try {
+        const stats = await nativeFs.promises.lstat(entryPath);
+        if (stats.isSymbolicLink()) continue;
+        if (stats.isDirectory()) {
+          seenDirs.add(entryPath);
+          total += await calculateGameSubdirectorySize(entryPath, entry.name);
+        } else {
+          total += stats.size;
+        }
+      } catch {}
+    }
+  }
+
+  // Prune cached entries for games removed from this library directory
+  const normalizedLibraryDir = path.dirname(path.join(libraryDir, "_"));
+  for (const cachedPath of gameDirSizeCache.keys()) {
+    if (path.dirname(cachedPath) === normalizedLibraryDir && !seenDirs.has(cachedPath)) {
+      gameDirSizeCache.delete(cachedPath);
+    }
+  }
+
+  return total;
 }
 
 function getGamesSizeCacheFile() {
@@ -228,39 +382,56 @@ function loadPersistedGamesSize() {
 }
 
 async function calculateGamesSize(directories) {
-  const directorySizes = await Promise.all(
-    directories.map(async dir => {
+  const key = directories.join("\0");
+  const existing = gamesSizeInFlightByKey.get(key);
+  if (existing) return existing;
+
+  const generation = ++gamesSizeGeneration;
+  const pending = (async () => {
+    const directorySizes = [];
+    // Walk library roots sequentially so peak libuv FS concurrency stays bounded
+    // to DIR_WALK_CONCURRENCY across multi-drive libraries.
+    for (const dir of directories) {
       try {
-        return { path: dir, size: await getDirectorySize(dir) };
+        directorySizes.push({
+          path: dir,
+          size: await calculateLibraryDirectorySize(dir),
+        });
       } catch (err) {
-        return { path: dir, size: 0, error: err.message };
+        directorySizes.push({ path: dir, size: 0, error: err.message });
       }
-    })
-  );
-  const totalSize = directorySizes.reduce((total, dir) => total + dir.size, 0);
+    }
+    const totalSize = directorySizes.reduce((total, dir) => total + dir.size, 0);
 
-  gamesSizeCache.totalSize = totalSize;
-  gamesSizeCache.directorySizes = directorySizes;
-  gamesSizeCache.lastCalculated = Date.now();
-  fs.writeJson(getGamesSizeCacheFile(), gamesSizeCache).catch(() => {});
+    if (generation === gamesSizeGeneration) {
+      gamesSizeCache.totalSize = totalSize;
+      gamesSizeCache.directorySizes = directorySizes;
+      gamesSizeCache.lastCalculated = Date.now();
+      fs.writeJson(getGamesSizeCacheFile(), gamesSizeCache).catch(() => {});
+    }
 
-  return { totalSize, directorySizes };
+    return { totalSize, directorySizes };
+  })().finally(() => {
+    if (gamesSizeInFlightByKey.get(key) === pending) {
+      gamesSizeInFlightByKey.delete(key);
+    }
+  });
+
+  gamesSizeInFlightByKey.set(key, pending);
+  return pending;
 }
 
 /**
- * Check if a file exists using PowerShell
+ * Check if a file exists without spawning a shell process
  */
 async function checkFileExists(filePath) {
-  return new Promise(resolve => {
-    const command = `powershell -Command "Test-Path '${filePath}'"`;
-    exec(command, (error, stdout) => {
-      if (error) {
-        resolve(false);
-        return;
-      }
-      resolve(stdout.trim().toLowerCase() === "true");
-    });
-  });
+  if (!filePath || typeof filePath !== "string") return false;
+  try {
+    await nativeFs.promises.access(filePath, nativeFs.constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -305,21 +476,16 @@ async function checkDependencyInstalled(depInfo) {
 }
 
 /**
- * Check the installation status of all game dependencies
+ * Check the installation status of all game dependencies concurrently
  */
 async function checkGameDependencies() {
-  const results = [];
-
-  for (const [file, info] of Object.entries(DEPENDENCY_REGISTRY_PATHS)) {
-    const isInstalled = await checkDependencyInstalled(info);
-    results.push({
+  return Promise.all(
+    Object.entries(DEPENDENCY_REGISTRY_PATHS).map(async ([file, info]) => ({
       name: info.name,
-      file: file,
-      installed: isInstalled,
-    });
-  }
-
-  return results;
+      file,
+      installed: await checkDependencyInstalled(info),
+    }))
+  );
 }
 
 /**
@@ -471,14 +637,7 @@ function registerSystemHandlers() {
         return { success: false, calculating: false, totalSize: 0, directorySizes: [] };
       }
 
-      const refresh = () => {
-        if (!gamesSizeInFlight) {
-          gamesSizeInFlight = calculateGamesSize(directories).finally(() => {
-            gamesSizeInFlight = null;
-          });
-        }
-        return gamesSizeInFlight;
-      };
+      const refresh = () => calculateGamesSize(directories);
 
       // A cached result is only usable if it covers the same set of directories
       const cachedPaths = gamesSizeCache.directorySizes.map(dir => dir.path);
@@ -1325,5 +1484,7 @@ module.exports = {
   registerSystemHandlers,
   checkDownloadFolder,
   getDirectorySize,
+  calculateGamesSize,
+  checkFileExists,
   checkGameDependencies,
 };
