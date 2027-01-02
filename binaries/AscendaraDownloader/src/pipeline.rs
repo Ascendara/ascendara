@@ -1134,8 +1134,10 @@ impl Job {
                 Ok(())
             })?
         };
-        self.state.data().insert("verifying".into(), json!(false));
+        // Without errors it stays "verifying" until complete() records the finished
+        // install: an update with no phase set looks like it started over.
         if !outcome.errors.is_empty() {
+            self.state.data().insert("verifying".into(), json!(false));
             self.state.data().insert("verifyError".into(), install::verify_errors_json(&outcome.errors));
             let repairable = !self.update_flow
                 && !self.state.info.get("privateSource").map(|v| !v.is_null()).unwrap_or(false)
@@ -1708,6 +1710,26 @@ mod tests {
         let mut marked = plan.clone();
         marked["installed"] = json!(true);
         assert!(install_finished(&game, &marked, true, &stop).unwrap());
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    #[test]
+    fn installed_update_stays_verifying_until_complete() {
+        let game = std::env::temp_dir().join(format!("ascendara-verifying-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&game);
+        let stage = game.join(".ascendara-stage-1");
+        let payload = stage.join("payload");
+        std::fs::create_dir_all(&payload).unwrap();
+        std::fs::write(payload.join("game.exe"), b"exe").unwrap();
+        let path = game.join("G.ascendara.json");
+        let info = json!({"game": "G", "downloadingData": {"updating": true, "extracting": true}});
+        std::fs::write(&path, serde_json::to_vec(&info).unwrap()).unwrap();
+        let state = GameState::new(path.clone(), info, StopFlag::default());
+        let mut job = Job::new("G".into(), game.clone(), state, true, None, true);
+        let manifest = Manifest::from([("game.exe".to_string(), 3u64)]);
+        job.install(&payload, &manifest, &stage).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["downloadingData"]["verifying"], json!(true));
         let _ = std::fs::remove_dir_all(&game);
     }
 
