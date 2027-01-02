@@ -119,6 +119,7 @@ import LibraryTransferSettings from "@/components/LibraryTransferSettings";
 import HydraImportSettings from "@/components/HydraImportSettings";
 import PlayniteImportSettings from "@/components/PlayniteImportSettings";
 import PluginSettings from "@/components/PluginSettings";
+import SettingsSearch from "@/components/SettingsSearch";
 import NavigationOrderList from "@/components/NavigationOrderList";
 import { DEFAULT_NAVIGATION_ORDER } from "@/lib/navigationOrder";
 import AppBranchPicker, { getAppBranch } from "@/components/AppBranchPicker";
@@ -1268,6 +1269,19 @@ function Settings() {
           }`}
         >
           <h1 className="text-3xl font-bold tracking-tight">{t("settings.title")}</h1>
+          <SettingsSearch
+            categories={visibleCategories}
+            platform={
+              isOnWindows ? "windows" : isOnLinux ? "linux" : isOnMac ? "mac" : null
+            }
+            onSelect={result =>
+              setJumpTarget({
+                id: result.scrollTo,
+                category: result.category.id,
+                requestedAt: Date.now(),
+              })
+            }
+          />
           <SettingsVersionInfo
             t={t}
             isExperiment={isExperiment}

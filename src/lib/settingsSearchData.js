@@ -1052,7 +1052,210 @@ export const settingsSearchData = [
     section: "Advanced",
     scrollTo: "quick-support",
   },
+  {
+    id: "compat-mode",
+    title: "Compact Mode",
+    description: "Show only Library and Settings in the navigation bar",
+    keywords: ["compact", "minimal", "simple", "navigation", "library only"],
+    section: "General",
+    scrollTo: "compat-mode",
+  },
+  {
+    id: "disable-game-download-pages",
+    title: "Disable Game Download Pages",
+    description: "Hide Home, Search and Downloads and block game pages",
+    keywords: ["disable", "hide", "home", "search", "downloads", "pages", "block"],
+    section: "General",
+    scrollTo: "disable-game-download-pages",
+  },
+  {
+    id: "safekeep",
+    title: "Safekeep",
+    description: "Keep copies of game files that antivirus software removes",
+    keywords: ["safekeep", "antivirus", "defender", "dll", "quarantine", "restore"],
+    section: "Downloads",
+    scrollTo: "safekeep",
+  },
+  {
+    id: "torrent-client",
+    title: "Torrent Client / qBittorrent",
+    description: "Use the built-in torrent client or your own qBittorrent",
+    keywords: ["torrent", "client", "qbittorrent", "web ui", "host", "port"],
+    section: "Downloads",
+    scrollTo: "torrent-downloads",
+  },
+  {
+    id: "torrent-bind-interface",
+    title: "Bind Torrents to Network Interface",
+    description: "Only send torrent traffic through one network adapter, such as a VPN",
+    keywords: [
+      "torrent",
+      "vpn",
+      "bind",
+      "network",
+      "interface",
+      "adapter",
+      "kill switch",
+    ],
+    section: "Downloads",
+    scrollTo: "torrent-downloads",
+  },
+  {
+    id: "plugins",
+    title: "Plugins",
+    description: "Browse, install and manage community plugins",
+    keywords: ["plugins", "extensions", "addons", "mods", "community", "install"],
+    section: "Plugins",
+    scrollTo: "plugins",
+  },
 ];
+
+// Settings that only exist on some platforms. Anything not listed is everywhere
+export const settingsPlatforms = {
+  "exclude-folders": ["windows"],
+  safekeep: ["windows"],
+  "playnite-import": ["windows"],
+  components: ["windows"],
+  "auto-create-shortcuts": ["windows", "linux"],
+  "compatibility-layer": ["linux", "mac"],
+};
+
+// The translated [title, description] each setting shows on the page, so the
+// Preferences search matches what people read in their own language. Settings
+// not listed here fall back to their English title and description
+export const settingsLabelKeys = {
+  theme: ["settings.themes"],
+  "custom-colors": ["settings.themeStudio.title", "settings.themeStudio.description"],
+  "smooth-transitions": [
+    "settings.smoothTransitions",
+    "settings.smoothTransitionsDescription",
+  ],
+  "compact-dock-on-scroll": [
+    "settings.compactDockOnScroll",
+    "settings.compactDockOnScrollDescription",
+  ],
+  "dim-menu-bar-on-scroll": [
+    "settings.dimMenuBarOnScroll",
+    "settings.dimMenuBarOnScrollDescription",
+  ],
+  "navigation-order": [
+    "settings.navigationOrderTitle",
+    "settings.navigationOrderDescription",
+  ],
+  "reduce-effects": ["settings.reduceEffects", "settings.reduceEffectsDescription"],
+  "side-scrollbar": ["settings.sideScrollBar", "settings.sideScrollBarDescription"],
+  "window-controls": ["settings.windowControls", "settings.windowControlsDescription"],
+  "menu-bar-side": ["settings.menuBarSide", "settings.menuBarSideDescription"],
+  "home-search": ["settings.homeSearch", "settings.homeSearchDescription"],
+  "compat-mode": ["settings.compatMode", "settings.compatModeDescription"],
+  "disable-game-download-pages": [
+    "settings.disableGameDownloadPages",
+    "settings.disableGameDownloadPagesDescription",
+  ],
+  "default-landing-page": [
+    "settings.defaultLandingPage",
+    "settings.defaultLandingPageDescription",
+  ],
+  "auto-update": ["settings.ascendaraUpdates", "settings.ascendaraUpdatesDescription2"],
+  notifications: ["settings.notifications", "settings.notificationsDescription"],
+  "notification-sounds": ["settings.sounds.title", "settings.sounds.description"],
+  "open-on-startup": ["settings.openOnStartup", "settings.openOnStartupDescription"],
+  "start-minimized": ["settings.startMinimized", "settings.startMinimizedDescription"],
+  "quick-launch": ["settings.quickLaunch", "settings.quickLaunchDescription"],
+  language: ["settings.languageSettings", "settings.languageSettingsDescription"],
+  "ascendara-index": ["localRefresh.ascendaraIndex"],
+  "external-sources": ["externalSources.title", "externalSources.description"],
+  "combine-sources": ["externalSources.combineTitle", "externalSources.combineDesc"],
+  "index-background-sync": [
+    "localRefresh.backgroundSync",
+    "localRefresh.backgroundSyncDesc",
+  ],
+  "index-storage-location": [
+    "localRefresh.storageLocation",
+    "localRefresh.storageLocationDesc",
+  ],
+  "index-blacklist": ["localRefresh.blacklist", "localRefresh.blacklistDesc"],
+  "exclude-folders": ["settings.excludeFolders", "settings.excludeFoldersDescription"],
+  safekeep: ["settings.safekeep.title", "settings.safekeep.description"],
+  "single-stream": ["settings.singleStream", "settings.singleStreamDescription"],
+  "download-threads": ["settings.downloadThreads", "settings.downloadThreadsDescription"],
+  "post-download-behavior": [
+    "settings.behaviorAfterDownload",
+    "settings.behaviorAfterDownloadDescription",
+  ],
+  "download-limit": ["settings.downloadLimit", "settings.downloadLimitDescription"],
+  "download-directory": ["settings.defaultDownloadLocation"],
+  "download-locations": ["settings.additionalLocations"],
+  "torrent-downloads": ["settings.torrenting", "settings.torrentingDescription"],
+  "torrent-client": ["settings.torrentClient.title"],
+  "torrent-bind-interface": [
+    "settings.torrentBindInterface.title",
+    "settings.torrentBindInterface.description",
+  ],
+  "torznab-search": ["settings.torznab.title", "settings.torznab.description"],
+  "usenet-client": ["settings.usenet.title", "settings.usenet.description"],
+  "debrid-enable": ["debrid.settingsTitle", "debrid.settingsDescription"],
+  "debrid-accounts": ["debrid.accountsTitle", "debrid.accountsDescription"],
+  "debrid-order": ["debrid.priorityOrder", "debrid.priorityDescription"],
+  "discord-rpc": ["settings.discordRPC", "settings.discordRPCDescription"],
+  "discord-rpc-mature": [
+    "settings.discordRPCHideMature",
+    "settings.discordRPCHideMatureDescription",
+  ],
+  "live-ping": ["settings.livePing", "settings.livePingDescription"],
+  "hide-on-game-launch": [
+    "settings.hideOnGameLaunch",
+    "settings.hideOnGameLaunchDescription",
+  ],
+  "mature-content": ["settings.matureContent", "settings.matureContentDescription"],
+  "auto-create-shortcuts": [
+    "settings.autoCreateShortcuts",
+    "settings.autoCreateShortcutsDescription",
+  ],
+  "prompt-game-support": [
+    "settings.promptGameSupport",
+    "settings.promptGameSupportDescription",
+  ],
+  "extra-game-options": [
+    "settings.extraGameOptions",
+    "settings.extraGameOptionsDescription",
+  ],
+  "big-picture-settings": ["settings.bigPictureSettings"],
+  "controller-type": ["settings.controllerType", "settings.controllerTypeDescription"],
+  "big-picture-sounds": [
+    "settings.bigPictureSounds",
+    "settings.bigPictureSoundsDescription",
+  ],
+  "keyboard-layout": ["settings.keyboardLayout", "settings.keyboardLayoutDescription"],
+  "achievement-watcher": [
+    "settings.achievementWatcher.title",
+    "settings.achievementWatcher.description",
+  ],
+  ludusavi: ["settings.gameBackup.title", "settings.gameBackup.description"],
+  "backup-directory": ["settings.gameBackup.backupLocation"],
+  "library-transfer": [
+    "settings.libraryTransfer.title",
+    "settings.libraryTransfer.description",
+  ],
+  "hydra-import": ["settings.hydraImport.title", "settings.hydraImport.description"],
+  "playnite-import": [
+    "settings.playniteImport.title",
+    "settings.playniteImport.description",
+  ],
+  "compatibility-layer": ["welcome.compatibilityLayer"],
+  timemachine: [
+    "settings.ascendaraTimechine",
+    "settings.showOldDownloadLinksDescription",
+  ],
+  "workshop-downloader": [
+    "settings.ascendaraWorkshopDownloader",
+    "settings.ascendaraWorkshopDownloaderDescription",
+  ],
+  components: ["settings.components", "settings.componentsDescription"],
+  plugins: ["settings.categories.plugins.title", "settings.plugins.description"],
+  "app-branch": ["settings.appBranch.title", "settings.appBranch.description"],
+  "quick-support": ["settings.quickSupport", "settings.supportDesc"],
+};
 
 // Search badges are the Settings category names. Each maps to the category
 // opened instead when a setting isn't available on this platform
