@@ -444,8 +444,10 @@ export const loginUser = async (email, password) => {
  */
 export const logoutUser = async () => {
   try {
+    invalidateAscendAccessCache();
     await updateUserStatus("offline", "", true, false);
     await signOut(auth);
+    invalidateAscendAccessCache();
     return { success: true, error: null };
   } catch (error) {
     console.error("Logout error:", error);
@@ -705,6 +707,7 @@ export const subscribeToUserData = (uid, callback) => {
     docSnap => {
       if (docSnap.exists()) {
         const data = docSnap.data();
+        syncAscendAccessWithUserSnapshot(uid, data);
         callback({
           ...data,
           bio: data.bio || null,
@@ -717,6 +720,7 @@ export const subscribeToUserData = (uid, callback) => {
           },
         });
       } else {
+        syncAscendAccessWithUserSnapshot(uid, null);
         callback(null);
       }
     },
@@ -837,7 +841,18 @@ export const subscribeToAuthChanges = callback => {
     console.warn("[Firebase] Auth not initialized, returning no-op unsubscribe");
     return () => {};
   }
-  return onAuthStateChanged(auth, callback);
+  let lastAuthUid = undefined;
+  return onAuthStateChanged(auth, user => {
+    const nextUid = user?.uid ?? null;
+    if (
+      (lastAuthUid !== undefined && nextUid !== lastAuthUid) ||
+      (lastVerifiedAccessUid !== null && nextUid !== lastVerifiedAccessUid)
+    ) {
+      invalidateAscendAccessCache();
+    }
+    lastAuthUid = nextUid;
+    callback(user);
+  });
 };
 
 /**
@@ -1950,205 +1965,99 @@ export const registerHardwareId = async (hardwareId, userId) => {
   }
 };
 
-/**
- * Verify user's Ascend access (subscription only - trial removed)
- * This checks server-side data that can't be manipulated client-side
- * @param {string} hardwareId - Optional hardware ID (kept for compatibility)
- * @returns {Promise<{hasAccess: boolean, daysRemaining: number, isSubscribed: boolean, isVerified: boolean, trialBlocked: boolean, noTrial: boolean, noTrialReason: string|null, error: string|null}>}
- */
-export const verifyAscendAccess = async (hardwareId = null) => {
-  try {
-    if (!auth || !db) {
-      return {
-        hasAccess: false,
-        daysRemaining: 0,
-        isSubscribed: false,
-        isVerified: false,
-        trialBlocked: false,
-        noTrial: false,
-        noTrialReason: null,
-        error: "Firebase not initialized",
-      };
-    }
+const ASCEND_ACCESS_CACHE_TTL_MS = 45 * 1000;
+const ascendAccessCache = new Map(); // uid -> { hardwareId, result, expiresAt }
+const ascendAccessInFlight = new Map(); // `${uid}|${hwKey}` -> Promise<result>
+const ascendAccessDocSignatures = new Map(); // uid -> serialized access fields
+let ascendAccessCacheGeneration = 0;
+let lastVerifiedAccessUid = null;
 
-    const user = auth.currentUser;
-    if (!user) {
-      return {
-        hasAccess: false,
-        daysRemaining: 0,
-        isSubscribed: false,
-        isVerified: false,
-        trialBlocked: false,
-        noTrial: false,
-        noTrialReason: null,
-        error: "Not authenticated",
-      };
-    }
+const serializeTimestamp = value => {
+  if (!value) return null;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value.toDate === "function") return value.toDate().getTime();
+  if (value instanceof Date) return value.getTime();
+  return value;
+};
 
-    const userDoc = await getDoc(doc(db, "users", user.uid));
-    if (!userDoc.exists()) {
-      const authCreationTime = new Date(user.metadata.creationTime);
-      const now = new Date();
-      const trialEndDate = new Date(authCreationTime.getTime() + 7 * 24 * 60 * 60 * 1000);
-      const daysRemaining = Math.ceil((trialEndDate - now) / (24 * 60 * 60 * 1000));
+const getAscendAccessDocSignature = data => {
+  if (!data) return "missing";
+  return JSON.stringify([
+    Boolean(data.verified || data.owner || data.contributor),
+    Boolean(data.ascendSubscription?.active),
+    data.ascendSubscription?.lifetime === true,
+    serializeTimestamp(data.ascendSubscription?.expiresAt),
+    data.noTrial === true,
+    data.noTrialReason || null,
+    serializeTimestamp(data.createdAt),
+  ]);
+};
 
-      return {
-        hasAccess: daysRemaining > 0,
-        daysRemaining: Math.max(0, daysRemaining),
-        isSubscribed: false,
-        isVerified: false,
-        trialBlocked: false,
-        noTrial: false,
-        noTrialReason: null,
-        error: null,
-      };
-    }
-
-    const userData = userDoc.data();
-
-    // Check if user is verified (owner, contributor, or verified badge)
-    // Verified users get full access without subscription
-    if (userData.verified || userData.owner || userData.contributor) {
-      return {
-        hasAccess: true,
-        daysRemaining: -1,
-        isSubscribed: false,
-        isVerified: true,
-        trialBlocked: false,
-        noTrial: false,
-        noTrialReason: null,
-        error: null,
-      };
-    }
-
-    // Check if user has active subscription (bypasses hardware check and noTrial)
-    if (userData.ascendSubscription?.active) {
-      // Lifetime subscriptions don't have expiration dates
-      if (userData.ascendSubscription.lifetime === true) {
-        return {
-          hasAccess: true,
-          daysRemaining: -1,
-          isSubscribed: true,
-          isVerified: false,
-          trialBlocked: false,
-          noTrial: false,
-          noTrialReason: null,
-          error: null,
-        };
-      }
-
-      const expiresAt = userData.ascendSubscription.expiresAt?.toDate();
-      // If active flag is true, trust it regardless of expiration date
-      // This prevents subscribed users from being treated as trial users
-      if (!expiresAt || expiresAt > new Date()) {
-        return {
-          hasAccess: true,
-          daysRemaining: -1,
-          isSubscribed: true,
-          isVerified: false,
-          trialBlocked: false,
-          noTrial: false,
-          noTrialReason: null,
-          error: null,
-        };
-      }
-      // If subscription is marked active but expired, still grant access
-      // The active flag should be the source of truth (managed server-side)
-      return {
-        hasAccess: true,
-        daysRemaining: -1,
-        isSubscribed: true,
-        isVerified: false,
-        trialBlocked: false,
-        noTrial: false,
-        noTrialReason: null,
-        error: null,
-      };
-    }
-
-    // Check if user is blocked from free trial
-    if (userData.noTrial === true) {
-      return {
-        hasAccess: false,
-        daysRemaining: 0,
-        isSubscribed: false,
-        isVerified: false,
-        trialBlocked: false,
-        noTrial: true,
-        noTrialReason: userData.noTrialReason || null,
-        error: null,
-      };
-    }
-
-    // Check hardware ID for trial abuse (non-blocking - don't fail access check if this fails)
-    if (hardwareId) {
-      try {
-        // If user doesn't have a hardware ID stored, check for trial abuse but DON'T register yet
-        // Registration happens in handleGoogleSignIn after duplicate account check
-        const storedHardwareId = await getPrivateHardwareId(user.uid);
-        if (!storedHardwareId) {
-          // Check if this hardware ID was used by another account with expired trial
-          const hwCheck = await checkHardwareIdTrial(hardwareId);
-          if (hwCheck.used && hwCheck.trialExpired && hwCheck.linkedUserId !== user.uid) {
-            // This hardware already used a trial on another account
-            return {
-              hasAccess: false,
-              daysRemaining: 0,
-              isSubscribed: false,
-              isVerified: false,
-              trialBlocked: true,
-              noTrial: false,
-              noTrialReason: null,
-              error: "Trial already used on this device",
-            };
-          }
-          // NOTE: Hardware ID registration is handled by handleGoogleSignIn for new users
-          // to avoid race condition with duplicate account check
-        } else if (storedHardwareId !== hardwareId) {
-          // User has a different hardware ID stored - could be using multiple devices
-          // Check if the new hardware ID has an expired trial
-          const hwCheck = await checkHardwareIdTrial(hardwareId);
-          if (hwCheck.used && hwCheck.trialExpired && hwCheck.linkedUserId !== user.uid) {
-            return {
-              hasAccess: false,
-              daysRemaining: 0,
-              isSubscribed: false,
-              isVerified: false,
-              trialBlocked: true,
-              noTrial: false,
-              noTrialReason: null,
-              error: "Trial already used on this device",
-            };
-          }
-        }
-      } catch (hwError) {
-        // Hardware ID check failed - log but don't block access
-        console.warn("Hardware ID check failed:", hwError);
+export const invalidateAscendAccessCache = (uid = null) => {
+  ascendAccessCacheGeneration += 1;
+  if (uid) {
+    ascendAccessCache.delete(uid);
+    ascendAccessDocSignatures.delete(uid);
+    const prefix = `${uid}|`;
+    for (const key of ascendAccessInFlight.keys()) {
+      if (key.startsWith(prefix)) {
+        ascendAccessInFlight.delete(key);
       }
     }
+    if (lastVerifiedAccessUid === uid) {
+      lastVerifiedAccessUid = null;
+    }
+    return;
+  }
+  ascendAccessCache.clear();
+  ascendAccessInFlight.clear();
+  ascendAccessDocSignatures.clear();
+  lastVerifiedAccessUid = null;
+};
 
-    // Check trial period (7 days from account creation)
-    // Use Firebase Auth creation time as the source of truth (can't be manipulated client-side)
+const syncAscendAccessWithUserSnapshot = (uid, data) => {
+  const nextSignature = getAscendAccessDocSignature(data);
+  if (ascendAccessDocSignatures.has(uid)) {
+    if (ascendAccessDocSignatures.get(uid) !== nextSignature) {
+      invalidateAscendAccessCache(uid);
+    }
+  } else {
+    const cached = ascendAccessCache.get(uid);
+    if (cached) {
+      const liveVerified = Boolean(
+        data && (data.verified || data.owner || data.contributor)
+      );
+      const liveSubscribed = Boolean(
+        data && !liveVerified && data.ascendSubscription?.active
+      );
+      const liveNoTrial = Boolean(
+        data && !liveVerified && !liveSubscribed && data.noTrial === true
+      );
+      if (
+        cached.result.isVerified !== liveVerified ||
+        cached.result.isSubscribed !== liveSubscribed ||
+        cached.result.noTrial !== liveNoTrial ||
+        cached.result.noTrialReason !== (liveNoTrial ? data.noTrialReason || null : null)
+      ) {
+        invalidateAscendAccessCache(uid);
+      }
+    }
+  }
+  ascendAccessDocSignatures.set(uid, nextSignature);
+};
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("ascendara:checkout-verified", () => {
+    invalidateAscendAccessCache();
+  });
+}
+
+const fetchAscendAccessStatus = async (user, hardwareId) => {
+  const userDoc = await getDoc(doc(db, "users", user.uid));
+  if (!userDoc.exists()) {
     const authCreationTime = new Date(user.metadata.creationTime);
-    const storedCreationTime = userData.createdAt?.toDate?.() || null;
     const now = new Date();
-
-    // For new accounts, storedCreationTime might be null (serverTimestamp not yet resolved)
-    // In that case, trust the auth creation time
-    let createdAt = authCreationTime;
-
-    if (storedCreationTime) {
-      const timeDiff = Math.abs(authCreationTime - storedCreationTime);
-      // If times differ by more than 5 minutes, use the earlier (more restrictive) date
-      // Allow 5 min tolerance for serverTimestamp resolution delays
-      if (timeDiff > 300000) {
-        console.warn("[AscendAccess] Creation time mismatch detected");
-        createdAt =
-          authCreationTime < storedCreationTime ? authCreationTime : storedCreationTime;
-      }
-    }
-
-    const trialEndDate = new Date(createdAt.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const trialEndDate = new Date(authCreationTime.getTime() + 7 * 24 * 60 * 60 * 1000);
     const daysRemaining = Math.ceil((trialEndDate - now) / (24 * 60 * 60 * 1000));
 
     return {
@@ -2161,8 +2070,176 @@ export const verifyAscendAccess = async (hardwareId = null) => {
       noTrialReason: null,
       error: null,
     };
-  } catch (error) {
-    console.error("Verify Ascend access error:", error);
+  }
+
+  const userData = userDoc.data();
+
+  // Check if user is verified (owner, contributor, or verified badge)
+  // Verified users get full access without subscription
+  if (userData.verified || userData.owner || userData.contributor) {
+    return {
+      hasAccess: true,
+      daysRemaining: -1,
+      isSubscribed: false,
+      isVerified: true,
+      trialBlocked: false,
+      noTrial: false,
+      noTrialReason: null,
+      error: null,
+    };
+  }
+
+  // Check if user has active subscription (bypasses hardware check and noTrial)
+  if (userData.ascendSubscription?.active) {
+    // Lifetime subscriptions don't have expiration dates
+    if (userData.ascendSubscription.lifetime === true) {
+      return {
+        hasAccess: true,
+        daysRemaining: -1,
+        isSubscribed: true,
+        isVerified: false,
+        trialBlocked: false,
+        noTrial: false,
+        noTrialReason: null,
+        error: null,
+      };
+    }
+
+    const expiresAt = userData.ascendSubscription.expiresAt?.toDate();
+    // If active flag is true, trust it regardless of expiration date
+    // This prevents subscribed users from being treated as trial users
+    if (!expiresAt || expiresAt > new Date()) {
+      return {
+        hasAccess: true,
+        daysRemaining: -1,
+        isSubscribed: true,
+        isVerified: false,
+        trialBlocked: false,
+        noTrial: false,
+        noTrialReason: null,
+        error: null,
+      };
+    }
+    // If subscription is marked active but expired, still grant access
+    // The active flag should be the source of truth (managed server-side)
+    return {
+      hasAccess: true,
+      daysRemaining: -1,
+      isSubscribed: true,
+      isVerified: false,
+      trialBlocked: false,
+      noTrial: false,
+      noTrialReason: null,
+      error: null,
+    };
+  }
+
+  // Check if user is blocked from free trial
+  if (userData.noTrial === true) {
+    return {
+      hasAccess: false,
+      daysRemaining: 0,
+      isSubscribed: false,
+      isVerified: false,
+      trialBlocked: false,
+      noTrial: true,
+      noTrialReason: userData.noTrialReason || null,
+      error: null,
+    };
+  }
+
+  // Check hardware ID for trial abuse (non-blocking - don't fail access check if this fails)
+  if (hardwareId) {
+    try {
+      // If user doesn't have a hardware ID stored, check for trial abuse but DON'T register yet
+      // Registration happens in handleGoogleSignIn after duplicate account check
+      const storedHardwareId = await getPrivateHardwareId(user.uid);
+      if (!storedHardwareId) {
+        // Check if this hardware ID was used by another account with expired trial
+        const hwCheck = await checkHardwareIdTrial(hardwareId);
+        if (hwCheck.used && hwCheck.trialExpired && hwCheck.linkedUserId !== user.uid) {
+          // This hardware already used a trial on another account
+          return {
+            hasAccess: false,
+            daysRemaining: 0,
+            isSubscribed: false,
+            isVerified: false,
+            trialBlocked: true,
+            noTrial: false,
+            noTrialReason: null,
+            error: "Trial already used on this device",
+          };
+        }
+        // NOTE: Hardware ID registration is handled by handleGoogleSignIn for new users
+        // to avoid race condition with duplicate account check
+      } else if (storedHardwareId !== hardwareId) {
+        // User has a different hardware ID stored - could be using multiple devices
+        // Check if the new hardware ID has an expired trial
+        const hwCheck = await checkHardwareIdTrial(hardwareId);
+        if (hwCheck.used && hwCheck.trialExpired && hwCheck.linkedUserId !== user.uid) {
+          return {
+            hasAccess: false,
+            daysRemaining: 0,
+            isSubscribed: false,
+            isVerified: false,
+            trialBlocked: true,
+            noTrial: false,
+            noTrialReason: null,
+            error: "Trial already used on this device",
+          };
+        }
+      }
+    } catch (hwError) {
+      // Hardware ID check failed - log but don't block access
+      console.warn("Hardware ID check failed:", hwError);
+    }
+  }
+
+  // Check trial period (7 days from account creation)
+  // Use Firebase Auth creation time as the source of truth (can't be manipulated client-side)
+  const authCreationTime = new Date(user.metadata.creationTime);
+  const storedCreationTime = userData.createdAt?.toDate?.() || null;
+  const now = new Date();
+
+  // For new accounts, storedCreationTime might be null (serverTimestamp not yet resolved)
+  // In that case, trust the auth creation time
+  let createdAt = authCreationTime;
+
+  if (storedCreationTime) {
+    const timeDiff = Math.abs(authCreationTime - storedCreationTime);
+    // If times differ by more than 5 minutes, use the earlier (more restrictive) date
+    // Allow 5 min tolerance for serverTimestamp resolution delays
+    if (timeDiff > 300000) {
+      console.warn("[AscendAccess] Creation time mismatch detected");
+      createdAt =
+        authCreationTime < storedCreationTime ? authCreationTime : storedCreationTime;
+    }
+  }
+
+  const trialEndDate = new Date(createdAt.getTime() + 7 * 24 * 60 * 60 * 1000);
+  const daysRemaining = Math.ceil((trialEndDate - now) / (24 * 60 * 60 * 1000));
+
+  return {
+    hasAccess: daysRemaining > 0,
+    daysRemaining: Math.max(0, daysRemaining),
+    isSubscribed: false,
+    isVerified: false,
+    trialBlocked: false,
+    noTrial: false,
+    noTrialReason: null,
+    error: null,
+  };
+};
+
+/**
+ * Verify user's Ascend access (subscription only - trial removed)
+ * This checks server-side data that can't be manipulated client-side
+ * @param {string} hardwareId - Optional hardware ID (kept for compatibility)
+ * @param {{ forceRefresh?: boolean }} [options] - Cache bypass options
+ * @returns {Promise<{hasAccess: boolean, daysRemaining: number, isSubscribed: boolean, isVerified: boolean, trialBlocked: boolean, noTrial: boolean, noTrialReason: string|null, error: string|null}>}
+ */
+export const verifyAscendAccess = async (hardwareId = null, options = {}) => {
+  if (!auth || !db) {
     return {
       hasAccess: false,
       daysRemaining: 0,
@@ -2171,9 +2248,107 @@ export const verifyAscendAccess = async (hardwareId = null) => {
       trialBlocked: false,
       noTrial: false,
       noTrialReason: null,
-      error: error.message,
+      error: "Firebase not initialized",
     };
   }
+
+  const user = auth.currentUser;
+  if (!user) {
+    if (lastVerifiedAccessUid !== null) {
+      invalidateAscendAccessCache();
+    }
+    return {
+      hasAccess: false,
+      daysRemaining: 0,
+      isSubscribed: false,
+      isVerified: false,
+      trialBlocked: false,
+      noTrial: false,
+      noTrialReason: null,
+      error: "Not authenticated",
+    };
+  }
+
+  if (lastVerifiedAccessUid && lastVerifiedAccessUid !== user.uid) {
+    invalidateAscendAccessCache(lastVerifiedAccessUid);
+  }
+  lastVerifiedAccessUid = user.uid;
+
+  const hwKey = hardwareId ? String(hardwareId) : "";
+  const forceRefresh = Boolean(options?.forceRefresh);
+
+  if (!forceRefresh) {
+    const cached = ascendAccessCache.get(user.uid);
+    if (cached && Date.now() < cached.expiresAt) {
+      const hardwareSatisfied =
+        !hwKey ||
+        cached.hardwareId === hwKey ||
+        cached.result.isSubscribed ||
+        cached.result.isVerified ||
+        cached.result.noTrial;
+      if (hardwareSatisfied) {
+        return { ...cached.result };
+      }
+    }
+
+    const inFlightKey = `${user.uid}|${hwKey}`;
+    let pending = ascendAccessInFlight.get(inFlightKey);
+    if (!pending && !hwKey) {
+      const prefix = `${user.uid}|`;
+      for (const [key, promise] of ascendAccessInFlight.entries()) {
+        if (key.startsWith(prefix)) {
+          pending = promise;
+          break;
+        }
+      }
+    }
+    if (pending) {
+      return pending.then(result => ({ ...result }));
+    }
+  }
+
+  const inFlightKey = `${user.uid}|${hwKey}`;
+  if (forceRefresh) {
+    ascendAccessCacheGeneration += 1;
+  }
+  const generation = ascendAccessCacheGeneration;
+  const targetUid = user.uid;
+
+  const request = (async () => {
+    try {
+      const result = await fetchAscendAccessStatus(user, hardwareId);
+      if (
+        generation === ascendAccessCacheGeneration &&
+        auth?.currentUser?.uid === targetUid
+      ) {
+        ascendAccessCache.set(targetUid, {
+          hardwareId: hwKey,
+          result,
+          expiresAt: Date.now() + ASCEND_ACCESS_CACHE_TTL_MS,
+        });
+      }
+      return result;
+    } catch (error) {
+      console.error("Verify Ascend access error:", error);
+      return {
+        hasAccess: false,
+        daysRemaining: 0,
+        isSubscribed: false,
+        isVerified: false,
+        trialBlocked: false,
+        noTrial: false,
+        noTrialReason: null,
+        error: error.message,
+      };
+    } finally {
+      if (ascendAccessInFlight.get(inFlightKey) === request) {
+        ascendAccessInFlight.delete(inFlightKey);
+      }
+    }
+  })();
+
+  ascendAccessInFlight.set(inFlightKey, request);
+  return request.then(result => ({ ...result }));
 };
 
 // ==================== FRIEND SYSTEM ====================

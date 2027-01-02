@@ -1,4 +1,12 @@
-import { createContext, useContext, useState, useEffect, useRef } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   subscribeToAuthChanges,
   subscribeToIdTokenChanges,
@@ -249,19 +257,22 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   // Register new user
-  const register = async (email, password, displayName, hardwareId = null) => {
-    setError(null);
-    const result = await registerUser(email, password, displayName, hardwareId);
-    if (result.error) {
-      setError(result.error);
-    } else {
-      track("sign_up", { method: "email" });
-    }
-    return result;
-  };
+  const register = useCallback(
+    async (email, password, displayName, hardwareId = null) => {
+      setError(null);
+      const result = await registerUser(email, password, displayName, hardwareId);
+      if (result.error) {
+        setError(result.error);
+      } else {
+        track("sign_up", { method: "email" });
+      }
+      return result;
+    },
+    []
+  );
 
   // Login user
-  const login = async (email, password) => {
+  const login = useCallback(async (email, password) => {
     setError(null);
     const result = await loginUser(email, password);
     if (result.error) {
@@ -270,10 +281,10 @@ export const AuthProvider = ({ children }) => {
       track("login", { method: "email" });
     }
     return result;
-  };
+  }, []);
 
   // Logout user
-  const logout = async () => {
+  const logout = useCallback(async () => {
     setError(null);
     const result = await logoutUser();
     if (result.error) {
@@ -282,44 +293,44 @@ export const AuthProvider = ({ children }) => {
       track("logout");
     }
     return result;
-  };
+  }, []);
 
   // Reset password
-  const forgotPassword = async email => {
+  const forgotPassword = useCallback(async email => {
     setError(null);
     const result = await resetPassword(email);
     if (result.error) {
       setError(result.error);
     }
     return result;
-  };
+  }, []);
 
   // Update profile
-  const updateProfile = async profileData => {
+  const updateProfile = useCallback(async profileData => {
     setError(null);
     const result = await updateUserProfile(profileData);
     if (result.error) {
       setError(result.error);
-    } else if (user) {
+    } else if (userRef.current) {
       // Refresh user data
-      const { data } = await getUserData(user.uid);
+      const { data } = await getUserData(userRef.current.uid);
       setUserData(data);
     }
     return result;
-  };
+  }, []);
 
   // Change password
-  const updatePassword = async (currentPassword, newPassword) => {
+  const updatePassword = useCallback(async (currentPassword, newPassword) => {
     setError(null);
     const result = await changePassword(currentPassword, newPassword);
     if (result.error) {
       setError(result.error);
     }
     return result;
-  };
+  }, []);
 
   // Delete account (request deletion and sign out)
-  const removeAccount = async (password, reason) => {
+  const removeAccount = useCallback(async (password, reason) => {
     setError(null);
     const result = await deleteAccount(password, reason);
     if (result.error) {
@@ -329,38 +340,39 @@ export const AuthProvider = ({ children }) => {
       await logoutUser();
     }
     return result;
-  };
+  }, []);
 
   // Update user data in Firestore
-  const updateData = async data => {
+  const updateData = useCallback(async data => {
     setError(null);
-    if (!user) {
+    const currentUser = userRef.current;
+    if (!currentUser) {
       setError("No user logged in");
       return { success: false, error: "No user logged in" };
     }
-    const result = await updateUserData(user.uid, data);
+    const result = await updateUserData(currentUser.uid, data);
     if (result.error) {
       setError(result.error);
     } else {
       // Refresh user data
-      const { data: newData } = await getUserData(user.uid);
+      const { data: newData } = await getUserData(currentUser.uid);
       setUserData(newData);
     }
     return result;
-  };
+  }, []);
 
   // Resend verification email
-  const resendVerification = async () => {
+  const resendVerification = useCallback(async () => {
     setError(null);
     const result = await resendVerificationEmail();
     if (result.error) {
       setError(result.error);
     }
     return result;
-  };
+  }, []);
 
   // Google sign-in
-  const googleSignIn = async () => {
+  const googleSignIn = useCallback(async () => {
     setError(null);
     const result = await signInWithGoogle();
     if (result.error) {
@@ -369,10 +381,10 @@ export const AuthProvider = ({ children }) => {
       track("login", { method: "google" });
     }
     return result;
-  };
+  }, []);
 
   // Reload user to refresh emailVerified status
-  const reloadUser = async () => {
+  const reloadUser = useCallback(async () => {
     const result = await reloadCurrentUser();
     // Never surface an account that still owes its two-step code
     if (result.success && result.user && userRef.current) {
@@ -390,42 +402,64 @@ export const AuthProvider = ({ children }) => {
       });
     }
     return result;
-  };
+  }, []);
 
   // Load the account once the emailed code is accepted and the token refreshed
-  const completeTwoFactor = async () => {
+  const completeTwoFactor = useCallback(async () => {
     const current = getCurrentUser();
     if (current) await handleAuthUserRef.current?.(current);
-  };
+  }, []);
 
   // Clear error
-  const clearError = () => setError(null);
+  const clearError = useCallback(() => setError(null), []);
 
-  const value = {
-    // State
-    user,
-    userData,
-    loading,
-    error,
-    isAuthenticated: !!user,
-    isEmailVerified: user?.emailVerified ?? false,
+  const value = useMemo(
+    () => ({
+      // State
+      user,
+      userData,
+      loading,
+      error,
+      isAuthenticated: !!user,
+      isEmailVerified: user?.emailVerified ?? false,
 
-    // Actions
-    register,
-    login,
-    logout,
-    googleSignIn,
-    forgotPassword,
-    updateProfile,
-    updatePassword,
-    removeAccount,
-    updateData,
-    resendVerificationEmail: resendVerification,
-    reloadUser,
-    twoFactorUser,
-    completeTwoFactor,
-    clearError,
-  };
+      // Actions
+      register,
+      login,
+      logout,
+      googleSignIn,
+      forgotPassword,
+      updateProfile,
+      updatePassword,
+      removeAccount,
+      updateData,
+      resendVerificationEmail: resendVerification,
+      reloadUser,
+      twoFactorUser,
+      completeTwoFactor,
+      clearError,
+    }),
+    [
+      user,
+      userData,
+      loading,
+      error,
+      register,
+      login,
+      logout,
+      googleSignIn,
+      forgotPassword,
+      updateProfile,
+      updatePassword,
+      removeAccount,
+      updateData,
+      resendVerification,
+      reloadUser,
+      twoFactorUser,
+      completeTwoFactor,
+      clearError,
+    ]
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
