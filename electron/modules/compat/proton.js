@@ -7,6 +7,8 @@ const fs = require("fs-extra");
 const path = require("path");
 const os = require("os");
 const { execFile } = require("child_process");
+const { Readable, Transform } = require("stream");
+const { pipeline } = require("stream/promises");
 const { ipcMain, BrowserWindow } = require("electron");
 const {
   isLinux,
@@ -20,6 +22,112 @@ const { getSettingsManager } = require("../core/settings");
 const { mergeDllOverrides } = require("./onlinefix-parser");
 
 // Helpers
+
+const DOWNLOAD_PROGRESS_THROTTLE_MS = 150;
+
+/**
+ * Stream a fetch Response body directly to disk without buffering the entire
+ * archive in memory, throttling progress updates and removing partial files
+ * if the transfer fails or is aborted.
+ */
+async function streamResponseToFile(
+  response,
+  destPath,
+  {
+    fallbackTotalSize = 0,
+    throttleMs = DOWNLOAD_PROGRESS_THROTTLE_MS,
+    onProgress = null,
+    now = Date.now,
+    signal = null,
+  } = {}
+) {
+  if (!response?.body) {
+    throw new Error("Download response has no readable body");
+  }
+
+  const headerSize = Number(response.headers?.get?.("content-length"));
+  const fallbackSize = Number(fallbackTotalSize);
+  const totalSize =
+    Number.isFinite(headerSize) && headerSize > 0
+      ? headerSize
+      : Number.isFinite(fallbackSize) && fallbackSize > 0
+        ? fallbackSize
+        : 0;
+
+  let downloaded = 0;
+  let lastEmitAt = -Infinity;
+  let lastEmittedDownloaded = -1;
+  let lastEmittedRatio = -1;
+
+  const emitProgress = (force, completed = false) => {
+    if (!onProgress) return;
+    const current = now();
+    if (!force && current - lastEmitAt < throttleMs) return;
+    const ratio = completed ? 1 : totalSize > 0 ? Math.min(1, downloaded / totalSize) : 0;
+    if (force && downloaded === lastEmittedDownloaded && ratio === lastEmittedRatio) {
+      return;
+    }
+    lastEmitAt = current;
+    lastEmittedDownloaded = downloaded;
+    lastEmittedRatio = ratio;
+    onProgress({ downloaded, totalSize, ratio });
+  };
+
+  // Always emit initial 0% progress
+  emitProgress(true, false);
+
+  const source =
+    typeof ReadableStream !== "undefined" && response.body instanceof ReadableStream
+      ? Readable.fromWeb(response.body)
+      : typeof response.body.getReader === "function"
+        ? Readable.from(
+            (async function* () {
+              const reader = response.body.getReader();
+              try {
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  yield value;
+                }
+              } finally {
+                reader.releaseLock?.();
+              }
+            })()
+          )
+        : response.body;
+
+  const progressCounter = new Transform({
+    transform(chunk, _encoding, callback) {
+      downloaded += chunk.length;
+      emitProgress(false, false);
+      callback(null, chunk);
+    },
+  });
+
+  const writeStream = fs.createWriteStream(destPath);
+
+  try {
+    if (signal) {
+      await pipeline(source, progressCounter, writeStream, { signal });
+    } else {
+      await pipeline(source, progressCounter, writeStream);
+    }
+    // Always emit final 100% progress
+    emitProgress(true, true);
+    return { downloaded, totalSize };
+  } catch (err) {
+    await fs.remove(destPath).catch(() => {});
+    throw err;
+  }
+}
+
+function formatDownloadStatus(downloaded, totalSize) {
+  const downloadedMb = (downloaded / (1024 * 1024)).toFixed(1);
+  if (totalSize > 0) {
+    return `Downloading... ${downloadedMb} / ${(totalSize / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `Downloading... ${downloadedMb} MB`;
+}
 
 /**
  * Sanitize a game name for use as a folder name
@@ -401,15 +509,27 @@ async function downloadUmuProton(parentWindow) {
 
   const updateStatus = msg =>
     !progressWindow.isDestroyed() &&
-    progressWindow.webContents.executeJavaScript(
-      `document.querySelector('.status').textContent=${JSON.stringify(msg)};`
-    );
+    progressWindow.webContents
+      .executeJavaScript(
+        `document.querySelector('.status').textContent=${JSON.stringify(msg)};`
+      )
+      .catch(() => {});
   const updateProgress = pct =>
     !progressWindow.isDestroyed() &&
-    progressWindow.webContents.executeJavaScript(
-      `document.getElementById('prog').style.width='${pct}%';document.getElementById('pct').textContent='${Math.round(pct)}%';`
-    );
+    progressWindow.webContents
+      .executeJavaScript(
+        `document.getElementById('prog').style.width='${pct}%';document.getElementById('pct').textContent='${Math.round(pct)}%';`
+      )
+      .catch(() => {});
+  const updateDownloadUI = (pct, msg) =>
+    !progressWindow.isDestroyed() &&
+    progressWindow.webContents
+      .executeJavaScript(
+        `document.getElementById('prog').style.width='${pct}%';document.getElementById('pct').textContent='${Math.round(pct)}%';document.querySelector('.status').textContent=${JSON.stringify(msg)};`
+      )
+      .catch(() => {});
 
+  let tempPath = null;
   try {
     // 1. Get release info
     updateStatus("Fetching latest UMU-Proton release...");
@@ -423,7 +543,7 @@ async function downloadUmuProton(parentWindow) {
       updateStatus(`${info.name} is already installed!`);
       updateProgress(100);
       await new Promise(r => setTimeout(r, 2000));
-      progressWindow.close();
+      if (!progressWindow.isDestroyed()) progressWindow.close();
       return {
         success: true,
         message: "Already installed",
@@ -432,34 +552,25 @@ async function downloadUmuProton(parentWindow) {
       };
     }
 
-    // 2. Download
+    // 2. Download (streamed directly to disk with throttled IPC updates)
     updateStatus(`Downloading ${info.fileName} (${info.sizeFormatted})...`);
     updateProgress(10);
 
-    const tempPath = path.join(os.tmpdir(), info.fileName);
+    tempPath = path.join(
+      os.tmpdir(),
+      `${info.fileName}.${process.pid}.${Date.now()}.tmp`
+    );
 
     const downloadRes = await fetch(info.downloadUrl);
     if (!downloadRes.ok) throw new Error(`Download failed: ${downloadRes.status}`);
 
-    const totalSize = parseInt(downloadRes.headers.get("content-length") || info.size);
-    const reader = downloadRes.body.getReader();
-    const chunks = [];
-    let downloaded = 0;
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      downloaded += value.length;
-      const pct = 10 + (downloaded / totalSize) * 60;
-      updateProgress(pct);
-      updateStatus(
-        `Downloading... ${(downloaded / 1024 / 1024).toFixed(1)} / ${(totalSize / 1024 / 1024).toFixed(1)} MB`
-      );
-    }
-
-    const buffer = Buffer.concat(chunks);
-    await fs.writeFile(tempPath, buffer);
+    await streamResponseToFile(downloadRes, tempPath, {
+      fallbackTotalSize: info.size,
+      onProgress: ({ downloaded, totalSize, ratio }) => {
+        const pct = 10 + ratio * 60;
+        updateDownloadUI(pct, formatDownloadStatus(downloaded, totalSize));
+      },
+    });
 
     // 3. Extract
     updateStatus("Extracting (this may take a moment)...");
@@ -537,7 +648,7 @@ async function downloadUmuProton(parentWindow) {
     updateStatus(`${installedName} installed successfully!`);
     updateProgress(100);
     await new Promise(r => setTimeout(r, 2000));
-    progressWindow.close();
+    if (!progressWindow.isDestroyed()) progressWindow.close();
 
     return {
       success: true,
@@ -547,10 +658,14 @@ async function downloadUmuProton(parentWindow) {
     };
   } catch (err) {
     console.error("[Proton] UMU-Proton download failed:", err);
-    updateStatus(`Error: ${err.message}`);
-    await new Promise(r => setTimeout(r, 3000));
-    progressWindow.close();
+    if (!progressWindow.isDestroyed()) {
+      updateStatus(`Error: ${err.message}`);
+      await new Promise(r => setTimeout(r, 3000));
+      if (!progressWindow.isDestroyed()) progressWindow.close();
+    }
     return { success: false, message: err.message };
+  } finally {
+    if (tempPath) await fs.remove(tempPath).catch(() => {});
   }
 }
 
@@ -614,14 +729,16 @@ async function downloadUmuLauncher(parentWindow) {
 
   const updateStatus = m =>
     !progressWindow.isDestroyed() &&
-    progressWindow.webContents.executeJavaScript(
-      `document.querySelector('.status').textContent=${JSON.stringify(m)}`
-    );
+    progressWindow.webContents
+      .executeJavaScript(
+        `document.querySelector('.status').textContent=${JSON.stringify(m)}`
+      )
+      .catch(() => {});
   const updateProgress = p =>
     !progressWindow.isDestroyed() &&
-    progressWindow.webContents.executeJavaScript(
-      `document.getElementById('prog').style.width='${p}%'`
-    );
+    progressWindow.webContents
+      .executeJavaScript(`document.getElementById('prog').style.width='${p}%'`)
+      .catch(() => {});
 
   let tempDir;
   try {
@@ -646,7 +763,7 @@ async function downloadUmuLauncher(parentWindow) {
     const versionFile = path.join(linuxUmuDir, "version");
     if (fs.existsSync(linuxUmuBin) && fs.existsSync(versionFile)) {
       if (fs.readFileSync(versionFile, "utf8").trim() === version) {
-        progressWindow.close();
+        if (!progressWindow.isDestroyed()) progressWindow.close();
         return { success: true, alreadyInstalled: true };
       }
     }
@@ -655,28 +772,14 @@ async function downloadUmuLauncher(parentWindow) {
     updateStatus(`Downloading UMU v${version}...`);
     const downloadRes = await fetch(asset.browser_download_url);
     if (!downloadRes.ok) throw new Error(`Download failed: ${downloadRes.status}`);
-    const totalSize = Number(downloadRes.headers.get("content-length")) || asset.size;
-
-    const reader = downloadRes.body.getReader();
 
     const tmpTar = path.join(tempDir, "umu-launcher.tar");
-    const { pipeline } = require("stream/promises");
-    const { Readable } = require("stream");
-    let downloaded = 0;
-    await pipeline(
-      Readable.from(
-        (async function* () {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            downloaded += value.length;
-            if (totalSize) updateProgress(Math.min(80, (downloaded / totalSize) * 80));
-            yield value;
-          }
-        })()
-      ),
-      fs.createWriteStream(tmpTar)
-    );
+    await streamResponseToFile(downloadRes, tmpTar, {
+      fallbackTotalSize: asset.size,
+      onProgress: ({ ratio }) => {
+        updateProgress(Math.min(80, ratio * 80));
+      },
+    });
 
     // 3. Extract and cleanup
     updateStatus("Extracting UMU...");
@@ -716,13 +819,13 @@ async function downloadUmuLauncher(parentWindow) {
     updateStatus("Installation complete!");
     updateProgress(100);
     await new Promise(r => setTimeout(r, 1000));
-    progressWindow.close();
+    if (!progressWindow.isDestroyed()) progressWindow.close();
     return { success: true };
   } catch (err) {
     if (!progressWindow.isDestroyed()) {
       updateStatus("Error: " + err.message);
       await new Promise(r => setTimeout(r, 3000));
-      progressWindow.close();
+      if (!progressWindow.isDestroyed()) progressWindow.close();
     }
     return { success: false, error: err.message };
   } finally {
@@ -871,15 +974,27 @@ async function downloadProtonCachyOS(parentWindow) {
 
   const updateStatus = msg =>
     !progressWindow.isDestroyed() &&
-    progressWindow.webContents.executeJavaScript(
-      `document.querySelector('.status').textContent=${JSON.stringify(msg)};`
-    );
+    progressWindow.webContents
+      .executeJavaScript(
+        `document.querySelector('.status').textContent=${JSON.stringify(msg)};`
+      )
+      .catch(() => {});
   const updateProgress = pct =>
     !progressWindow.isDestroyed() &&
-    progressWindow.webContents.executeJavaScript(
-      `document.getElementById('prog').style.width='${pct}%';document.getElementById('pct').textContent='${Math.round(pct)}%';`
-    );
+    progressWindow.webContents
+      .executeJavaScript(
+        `document.getElementById('prog').style.width='${pct}%';document.getElementById('pct').textContent='${Math.round(pct)}%';`
+      )
+      .catch(() => {});
+  const updateDownloadUI = (pct, msg) =>
+    !progressWindow.isDestroyed() &&
+    progressWindow.webContents
+      .executeJavaScript(
+        `document.getElementById('prog').style.width='${pct}%';document.getElementById('pct').textContent='${Math.round(pct)}%';document.querySelector('.status').textContent=${JSON.stringify(msg)};`
+      )
+      .catch(() => {});
 
+  let tempPath = null;
   try {
     updateStatus("Fetching latest Proton CachyOS release...");
     updateProgress(5);
@@ -891,7 +1006,7 @@ async function downloadProtonCachyOS(parentWindow) {
       updateStatus(`${info.name} is already installed!`);
       updateProgress(100);
       await new Promise(r => setTimeout(r, 2000));
-      progressWindow.close();
+      if (!progressWindow.isDestroyed()) progressWindow.close();
       return {
         success: true,
         message: "Already installed",
@@ -903,29 +1018,20 @@ async function downloadProtonCachyOS(parentWindow) {
     updateStatus(`Downloading ${info.fileName} (${info.sizeFormatted})...`);
     updateProgress(10);
 
-    const tempPath = path.join(os.tmpdir(), info.fileName);
+    tempPath = path.join(
+      os.tmpdir(),
+      `${info.fileName}.${process.pid}.${Date.now()}.tmp`
+    );
     const downloadRes = await fetch(info.downloadUrl);
     if (!downloadRes.ok) throw new Error(`Download failed: ${downloadRes.status}`);
 
-    const totalSize = parseInt(downloadRes.headers.get("content-length") || info.size);
-    const reader = downloadRes.body.getReader();
-    const chunks = [];
-    let downloaded = 0;
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      downloaded += value.length;
-      const pct = 10 + (downloaded / totalSize) * 60;
-      updateProgress(pct);
-      updateStatus(
-        `Downloading... ${(downloaded / 1024 / 1024).toFixed(1)} / ${(totalSize / 1024 / 1024).toFixed(1)} MB`
-      );
-    }
-
-    const buffer = Buffer.concat(chunks);
-    await fs.writeFile(tempPath, buffer);
+    await streamResponseToFile(downloadRes, tempPath, {
+      fallbackTotalSize: info.size,
+      onProgress: ({ downloaded, totalSize, ratio }) => {
+        const pct = 10 + ratio * 60;
+        updateDownloadUI(pct, formatDownloadStatus(downloaded, totalSize));
+      },
+    });
 
     updateStatus("Extracting (this may take a moment)...");
     updateProgress(75);
@@ -985,7 +1091,7 @@ async function downloadProtonCachyOS(parentWindow) {
     updateStatus(`${installedName} installed successfully!`);
     updateProgress(100);
     await new Promise(r => setTimeout(r, 2000));
-    progressWindow.close();
+    if (!progressWindow.isDestroyed()) progressWindow.close();
 
     return {
       success: true,
@@ -995,10 +1101,14 @@ async function downloadProtonCachyOS(parentWindow) {
     };
   } catch (err) {
     console.error("[Proton] CachyOS download failed:", err);
-    updateStatus(`Error: ${err.message}`);
-    await new Promise(r => setTimeout(r, 3000));
-    progressWindow.close();
+    if (!progressWindow.isDestroyed()) {
+      updateStatus(`Error: ${err.message}`);
+      await new Promise(r => setTimeout(r, 3000));
+      if (!progressWindow.isDestroyed()) progressWindow.close();
+    }
     return { success: false, message: err.message };
+  } finally {
+    if (tempPath) await fs.remove(tempPath).catch(() => {});
   }
 }
 
@@ -1178,15 +1288,27 @@ async function downloadProtonGE(parentWindow) {
 
   const updateStatus = msg =>
     !progressWindow.isDestroyed() &&
-    progressWindow.webContents.executeJavaScript(
-      `document.querySelector('.status').textContent=${JSON.stringify(msg)};`
-    );
+    progressWindow.webContents
+      .executeJavaScript(
+        `document.querySelector('.status').textContent=${JSON.stringify(msg)};`
+      )
+      .catch(() => {});
   const updateProgress = pct =>
     !progressWindow.isDestroyed() &&
-    progressWindow.webContents.executeJavaScript(
-      `document.getElementById('prog').style.width='${pct}%';document.getElementById('pct').textContent='${Math.round(pct)}%';`
-    );
+    progressWindow.webContents
+      .executeJavaScript(
+        `document.getElementById('prog').style.width='${pct}%';document.getElementById('pct').textContent='${Math.round(pct)}%';`
+      )
+      .catch(() => {});
+  const updateDownloadUI = (pct, msg) =>
+    !progressWindow.isDestroyed() &&
+    progressWindow.webContents
+      .executeJavaScript(
+        `document.getElementById('prog').style.width='${pct}%';document.getElementById('pct').textContent='${Math.round(pct)}%';document.querySelector('.status').textContent=${JSON.stringify(msg)};`
+      )
+      .catch(() => {});
 
+  let tempPath = null;
   try {
     // 1. Get release info
     updateStatus("Fetching latest Proton-GE release...");
@@ -1199,7 +1321,7 @@ async function downloadProtonGE(parentWindow) {
       updateStatus(`${info.name} is already installed!`);
       updateProgress(100);
       await new Promise(r => setTimeout(r, 2000));
-      progressWindow.close();
+      if (!progressWindow.isDestroyed()) progressWindow.close();
       return {
         success: true,
         message: "Already installed",
@@ -1208,34 +1330,25 @@ async function downloadProtonGE(parentWindow) {
       };
     }
 
-    // 2. Download
+    // 2. Download (streamed directly to disk with throttled IPC updates)
     updateStatus(`Downloading ${info.fileName} (${info.sizeFormatted})...`);
     updateProgress(10);
 
-    const tempPath = path.join(os.tmpdir(), info.fileName);
+    tempPath = path.join(
+      os.tmpdir(),
+      `${info.fileName}.${process.pid}.${Date.now()}.tmp`
+    );
 
     const downloadRes = await fetch(info.downloadUrl);
     if (!downloadRes.ok) throw new Error(`Download failed: ${downloadRes.status}`);
 
-    const totalSize = parseInt(downloadRes.headers.get("content-length") || info.size);
-    const reader = downloadRes.body.getReader();
-    const chunks = [];
-    let downloaded = 0;
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      downloaded += value.length;
-      const pct = 10 + (downloaded / totalSize) * 60;
-      updateProgress(pct);
-      updateStatus(
-        `Downloading... ${(downloaded / 1024 / 1024).toFixed(1)} / ${(totalSize / 1024 / 1024).toFixed(1)} MB`
-      );
-    }
-
-    const buffer = Buffer.concat(chunks);
-    await fs.writeFile(tempPath, buffer);
+    await streamResponseToFile(downloadRes, tempPath, {
+      fallbackTotalSize: info.size,
+      onProgress: ({ downloaded, totalSize, ratio }) => {
+        const pct = 10 + ratio * 60;
+        updateDownloadUI(pct, formatDownloadStatus(downloaded, totalSize));
+      },
+    });
 
     // 3. Extract
     updateStatus("Extracting (this may take a moment)...");
@@ -1310,7 +1423,7 @@ async function downloadProtonGE(parentWindow) {
     updateStatus(`${installedName} installed successfully!`);
     updateProgress(100);
     await new Promise(r => setTimeout(r, 2000));
-    progressWindow.close();
+    if (!progressWindow.isDestroyed()) progressWindow.close();
 
     return {
       success: true,
@@ -1320,10 +1433,14 @@ async function downloadProtonGE(parentWindow) {
     };
   } catch (err) {
     console.error("[Proton] Download failed:", err);
-    updateStatus(`Error: ${err.message}`);
-    await new Promise(r => setTimeout(r, 3000));
-    progressWindow.close();
+    if (!progressWindow.isDestroyed()) {
+      updateStatus(`Error: ${err.message}`);
+      await new Promise(r => setTimeout(r, 3000));
+      if (!progressWindow.isDestroyed()) progressWindow.close();
+    }
     return { success: false, message: err.message };
+  } finally {
+    if (tempPath) await fs.remove(tempPath).catch(() => {});
   }
 }
 
@@ -1736,6 +1853,7 @@ module.exports = {
   getAllRunners,
   downloadProtonGE,
   getProtonGEInfo,
+  streamResponseToFile,
   resolveRunner,
   buildLaunchConfig,
   getCompatDataPath,

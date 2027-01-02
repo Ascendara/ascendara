@@ -16,8 +16,36 @@ try {
 const path = require("path");
 const os = require("os");
 const axios = require("axios");
-const { spawn, execSync } = require("child_process");
+const { spawn, execFile } = require("child_process");
+const { promisify } = require("util");
 const { app, ipcMain, shell, dialog, BrowserWindow } = require("electron");
+
+const execFileAsync = promisify(execFile);
+const STEAM_PROCESS_CHECK_TIMEOUT_MS = 3000;
+
+async function isSteamProcessRunning() {
+  try {
+    if (isWindows) {
+      const { stdout } = await execFileAsync(
+        "tasklist",
+        ["/FI", "IMAGENAME eq steam.exe", "/NH", "/FO", "CSV"],
+        {
+          encoding: "utf8",
+          windowsHide: true,
+          timeout: STEAM_PROCESS_CHECK_TIMEOUT_MS,
+        }
+      );
+      return /"steam\.exe"/i.test(stdout);
+    }
+    const { stdout } = await execFileAsync("pgrep", ["-x", "steam"], {
+      encoding: "utf8",
+      timeout: STEAM_PROCESS_CHECK_TIMEOUT_MS,
+    });
+    return stdout.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
 const { isDev, isWindows, isLinux, appDirectory } = require("../core/config");
 const {
   sanitizeGameName,
@@ -674,6 +702,8 @@ function registerGameHandlers() {
         let macCompat = {};
         // Mature games can stay off Discord (see discord-rpc)
         let mature = isMatureGame(installation);
+        let loadedGameInfo = null;
+        let loadedGameInfoPath = null;
 
         if (!isCustom) {
           const sanitizedGame = sanitizeGameName(game);
@@ -697,7 +727,9 @@ function registerGameHandlers() {
             throw new Error(`Game info file not found for ${game}`);
           }
 
-          const gameInfo = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
+          const gameInfo = JSON.parse(await fs.promises.readFile(gameInfoPath, "utf8"));
+          loadedGameInfo = gameInfo;
+          loadedGameInfoPath = gameInfoPath;
 
           // Use the executable other players got running, if there is one
           if (!specificExecutable) {
@@ -819,6 +851,7 @@ function registerGameHandlers() {
           if (!gameInfo) {
             throw new Error(`Game not found in games.json: ${game}`);
           }
+          loadedGameInfo = gameInfo;
 
           if (gameInfo.backups === true) backupOnClose = true;
 
@@ -957,63 +990,22 @@ function registerGameHandlers() {
 
         // Linux Proton/Wine: inject runner args
         if (isLinux && proton && proton.isWindowsExecutable(executable)) {
-          // Auto-detect UMU ID if not already set
-          try {
-            const {
-              autoDetectAndSaveUmuId,
-              getGameUmuId,
-            } = require("../compat/umu-database");
-            const existingId = await getGameUmuId(game);
-            if (!existingId) {
+          // Reuse already-loaded game metadata instead of re-reading .ascendara.json
+          // multiple times or re-scanning via getGameUmuId on every launch
+          const gameRunnerOverride = !isCustom
+            ? loadedGameInfo?.linuxRunner || null
+            : null;
+          const umuId = loadedGameInfo?.umuId || null;
+          if (!umuId) {
+            try {
+              const { autoDetectAndSaveUmuId } = require("../compat/umu-database");
               autoDetectAndSaveUmuId(game).catch(() => {});
+            } catch (e) {
+              console.warn("[Games] Could not trigger UMU ID auto-detection:", e.message);
             }
-          } catch (e) {}
-
-          // Read per-game runner override from game config if available
-          let gameRunnerOverride = null;
-          try {
-            if (!isCustom) {
-              const gameInfoPath = path.join(
-                gameDirectory,
-                `${sanitizeGameName(game)}.ascendara.json`
-              );
-              if (fs.existsSync(gameInfoPath)) {
-                const gi = JSON.parse(fs.readFileSync(gameInfoPath, "utf8"));
-                gameRunnerOverride = gi.linuxRunner || null;
-              }
-            }
-          } catch (e) {
-            console.warn("[Games] Could not read per-game runner override:", e.message);
           }
 
-          // Read umuId from game's json
-          let umuId = null;
-          try {
-            const { getGameUmuId } = require("../compat/umu-database");
-            umuId = await getGameUmuId(game);
-          } catch (e) {
-            console.warn("[Games] Could not read umuId:", e.message);
-          }
-
-          // Read Online-Fix metadata
-          let onlineFix = null;
-          try {
-            if (!isCustom) {
-              const gameInfoPath = path.join(
-                gameDirectory,
-                `${sanitizeGameName(game)}.ascendara.json`
-              );
-              if (fs.existsSync(gameInfoPath)) {
-                onlineFix =
-                  JSON.parse(fs.readFileSync(gameInfoPath, "utf8")).onlineFix || null;
-              }
-            } else {
-              const gameInfo = findCustomGame(game, settings);
-              onlineFix = gameInfo?.onlineFix || null;
-            }
-          } catch (e) {
-            console.warn("[Games] Could not read onlineFix metadata:", e.message);
-          }
+          let onlineFix = loadedGameInfo?.onlineFix || null;
 
           // Auto-scan if missing, stale (>7 days) or detected by older parser rules
           const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -1023,27 +1015,26 @@ function registerGameHandlers() {
             Date.now() - onlineFix._lastScan > SEVEN_DAYS_MS ||
             (onlineFix.detected && onlineFix._scanVersion !== ONLINEFIX_SCAN_VERSION);
           if (isStale) {
-            const persistOnlineFix = value => {
+            const persistOnlineFix = async value => {
               try {
                 if (!isCustom) {
-                  const giPath = path.join(
-                    gameDirectory,
-                    `${sanitizeGameName(game)}.ascendara.json`
-                  );
-                  if (fs.existsSync(giPath)) {
-                    const gi = JSON.parse(fs.readFileSync(giPath, "utf8"));
+                  const giPath =
+                    loadedGameInfoPath ||
+                    path.join(gameDirectory, `${sanitizeGameName(game)}.ascendara.json`);
+                  if (await fs.pathExists(giPath)) {
+                    const gi = JSON.parse(await fs.promises.readFile(giPath, "utf8"));
                     if (value) gi.onlineFix = value;
                     else delete gi.onlineFix;
-                    fs.writeFileSync(giPath, JSON.stringify(gi, null, 2));
+                    await fs.promises.writeFile(giPath, JSON.stringify(gi, null, 2));
                   }
                 } else {
                   const gamesPath = path.join(settings.downloadDirectory, "games.json");
-                  const gd = JSON.parse(fs.readFileSync(gamesPath, "utf8"));
+                  const gd = JSON.parse(await fs.promises.readFile(gamesPath, "utf8"));
                   const idx = gd.games.findIndex(g => g.game === game && !g._isDeleted);
                   if (idx !== -1) {
                     if (value) gd.games[idx].onlineFix = value;
                     else delete gd.games[idx].onlineFix;
-                    fs.writeFileSync(gamesPath, JSON.stringify(gd, null, 2));
+                    await fs.promises.writeFile(gamesPath, JSON.stringify(gd, null, 2));
                   }
                 }
               } catch (persistErr) {
@@ -1065,7 +1056,7 @@ function registerGameHandlers() {
                   `[Games] OnlineFix: auto-scan detected ${scanned.fixType} fix`
                 );
                 // Persist so the UI (Game Profiles) sees the detection
-                persistOnlineFix(scanned);
+                await persistOnlineFix(scanned);
               } else if (onlineFix?.detected) {
                 // A previous scan detected a fix that is no longer there (or was a
                 // false positive), so drop it instead of forcing Proton Direct
@@ -1073,11 +1064,11 @@ function registerGameHandlers() {
                   "[Games] OnlineFix: previous detection no longer valid, clearing"
                 );
                 onlineFix = null;
-                persistOnlineFix(null);
+                await persistOnlineFix(null);
               } else if (onlineFix) {
                 // Manually forced profile: keep it and bump the timestamp
                 onlineFix = { ...onlineFix, _lastScan: Date.now() };
-                persistOnlineFix(onlineFix);
+                await persistOnlineFix(onlineFix);
               }
             } catch (e) {
               console.warn("[Games] Auto-scan failed:", e.message);
@@ -1087,9 +1078,12 @@ function registerGameHandlers() {
           // Rescanned every launch so mods added since the last one are loaded
           let modOverrides = "";
           try {
-            modOverrides = scanModLoaderOverrides(compatScanDirectory || gameDirectory, {
-              executable,
-            });
+            modOverrides = await scanModLoaderOverrides(
+              compatScanDirectory || gameDirectory,
+              {
+                executable,
+              }
+            );
             if (modOverrides) {
               console.log(`[Games] Mod loader DLL overrides: ${modOverrides}`);
             }
@@ -1155,15 +1149,10 @@ function registerGameHandlers() {
           }
 
           if (launchConfig.mode === "proton-direct" && onlineFix?.detected) {
-            let steamRunning = false;
-            try {
-              execSync("pgrep -x steam", { stdio: "ignore" });
-              steamRunning = true;
+            const steamRunning = await isSteamProcessRunning();
+            if (steamRunning) {
               console.log("[Games] OnlineFix: Steam is running");
-            } catch {
-              steamRunning = false;
-            }
-            if (!steamRunning) {
+            } else {
               console.log("[Games] OnlineFix: Steam not running, showing dialog");
               event.sender.send("steam-not-running-warning", { game });
               return false;
@@ -2514,22 +2503,7 @@ function registerGameHandlers() {
   });
 
   // Is Steam running
-  ipcMain.handle("is-steam-running", () => {
-    try {
-      if (isWindows) {
-        const processes = execSync('tasklist /fi "imagename eq steam.exe" /fo csv /nh', {
-          encoding: "utf8",
-        });
-        return processes.toLowerCase().includes("steam.exe");
-      } else {
-        // Linux/macOS: check with pgrep
-        const result = execSync("pgrep -x steam", { encoding: "utf8" });
-        return result.trim().length > 0;
-      }
-    } catch (error) {
-      return false;
-    }
-  });
+  ipcMain.handle("is-steam-running", () => isSteamProcessRunning());
 
   // Launch game (legacy handler)
   ipcMain.handle("launch-game", async (_, game) => {
