@@ -549,3 +549,35 @@ test("requirements accept the page's edition-less Steam match", async () => {
   });
   assert.equal(match.name, "The Witcher: Enhanced Edition Director's Cut");
 });
+
+test("hltbSearchNames orders cleaned title first and findGameDetails accepts editionless direct matches", async () => {
+  const { hltbSearchNames, findGameDetails } = await load();
+
+  assert.deepEqual(hltbSearchNames("Hollow Knight"), ["Hollow Knight"]);
+  assert.deepEqual(hltbSearchNames(""), []);
+  assert.deepEqual(hltbSearchNames(null), []);
+  assert.deepEqual(hltbSearchNames("Cyberpunk 2077: Ultimate Edition, v2.1 + 5 DLCs"), [
+    "Cyberpunk 2077",
+    "Cyberpunk 2077: Ultimate Edition, v2.1 + 5 DLCs",
+  ]);
+  assert.deepEqual(
+    hltbSearchNames("The Last of Us Part II Remastered, v1.0 + Bonus Content"),
+    [
+      "The Last of Us Part II Remastered",
+      "The Last of Us Part II",
+      "The Last of Us Part II Remastered, v1.0 + Bonus Content",
+    ]
+  );
+
+  let lookupCalls = 0;
+  const matched = await findGameDetails("The Witcher Enhanced Edition", async () => {
+    lookupCalls += 1;
+    return {
+      appid: 20900,
+      name: "The Witcher: Enhanced Edition Director's Cut",
+      type: "game",
+    };
+  });
+  assert.equal(matched?.appid, 20900);
+  assert.equal(lookupCalls, 1, "should not run an extra fallback lookup");
+});

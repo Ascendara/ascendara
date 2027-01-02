@@ -394,6 +394,10 @@ const getGameDetailByIdSteam = async (appId, apiKey, lang = getDetailsLanguage()
         return match.data;
       }
 
+      if (data && typeof data === "object" && data[String(appId)]?.success === false) {
+        setAppDetailsCache(cacheKey, null);
+      }
+
       return null;
     } catch (error) {
       console.error("Error getting game details from Steam:", error);
@@ -439,6 +443,9 @@ const getGameDetailsSteam = async (
       }
 
       if (!gameDetails) {
+        if (readCachedLookup(gameName, "steam", lang) === null) {
+          return null;
+        }
         // Search for the game
         const { match: searchResult, confirmedMiss } =
           await searchGameSteamWithStatus(gameName);
@@ -1042,17 +1049,24 @@ const getGameDetails = async (gameName, config = {}) => {
   const useOtherPlatforms = Boolean(config?.otherPlatforms);
   const steamAppId = normalizeSteamAppId(config?.steamAppId);
 
-  // Check cache first (handles both cached hits and confirmed negative misses)
+  // Check cache first (handles both cached hits and confirmed negative misses).
+  // When an explicit steamAppId is provided, only reuse a cached hit matching
+  // that App ID, and don't let a prior name-only negative miss block a direct lookup.
   const cachedSteam = readCachedLookup(gameName, "steam", lang);
   if (cachedSteam) {
     // Ensure appid field exists in cached data (migration for old cache)
     if (!cachedSteam.appid && cachedSteam.id) {
       cachedSteam.appid = cachedSteam.id;
     }
-    return cachedSteam;
+    if (!steamAppId || String(cachedSteam.appid) === steamAppId) {
+      return cachedSteam;
+    }
   }
 
-  if (cachedSteam === null) {
+  if (
+    cachedSteam === null &&
+    (!steamAppId || appDetailsCache.get(`${lang}::${steamAppId}`) === null)
+  ) {
     return useOtherPlatforms ? findOtherPlatformGame(gameName) : null;
   }
 

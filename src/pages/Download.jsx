@@ -1713,17 +1713,7 @@ function PublicDownloadPage() {
       setSteamLoading(false);
     };
 
-    // Usually ready already: the card that opened this page prepared it
-    const ready = gamePagePreparer.peek(gameData);
-    if (ready) {
-      applyPrepared(ready);
-      setPagePrepared(true);
-      return;
-    }
-    // If the opening card already waited out PREPARE_TIMEOUT_MS, render
-    // progressively immediately instead of blocking for a second timeout cycle.
-    if (gamePagePreparer.hasTimedOut(gameData)) {
-      setPagePrepared(true);
+    const startProgressiveFallback = () => {
       const steamAppId = steamService.normalizeSteamAppId(gameData.steamAppId);
       const speculativePortraitUrl = steamAppId
         ? steamService.formatImageUrl(
@@ -1735,13 +1725,28 @@ function PublicDownloadPage() {
       const inflight = gamePagePreparer.pending(gameData);
       if (inflight) {
         inflight.then(prepared => {
-          if (!cancelled && prepared?.coverGridUrl) {
-            setCoverGridUrl(prev =>
-              !prev || prev === speculativePortraitUrl ? prepared.coverGridUrl : prev
-            );
-          }
+          if (cancelled || !prepared) return;
+          setCoverGridUrl(prev =>
+            prev === speculativePortraitUrl
+              ? prepared.coverGridUrl
+              : prev || prepared.coverGridUrl
+          );
         });
       }
+    };
+
+    // Usually ready already: the card that opened this page prepared it
+    const ready = gamePagePreparer.peek(gameData);
+    if (ready) {
+      applyPrepared(ready);
+      setPagePrepared(true);
+      return;
+    }
+    // If the opening card already waited out PREPARE_TIMEOUT_MS, render
+    // progressively immediately instead of blocking for a second timeout cycle.
+    if (gamePagePreparer.hasTimedOut(gameData)) {
+      setPagePrepared(true);
+      startProgressiveFallback();
       return () => {
         cancelled = true;
       };
@@ -1754,7 +1759,7 @@ function PublicDownloadPage() {
       if (prepared) {
         applyPrepared(prepared);
       } else {
-        loadProgressively({ skipCachedOverrideRefresh: true });
+        startProgressiveFallback();
       }
       setPagePrepared(true);
     });

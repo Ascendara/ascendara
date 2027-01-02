@@ -207,10 +207,7 @@ export async function findGameDetails(title, lookup) {
   } catch (error) {
     failure = error;
   }
-  const matched =
-    details?.name && isConfidentMatch(title, details.name, details.type) ? details : null;
-  if (matched) return matched;
-  if (details && isSameGame(title, details)) return details;
+  if (isSameGame(title, details)) return details;
   if (cleanGameTitle(title) !== String(title).trim()) {
     return matchSteamDetails(title, lookup);
   }

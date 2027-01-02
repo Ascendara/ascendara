@@ -20,21 +20,7 @@ const MAX_ENTRIES = 60;
 // key -> { promise, result, preparePromise, timedOut, at }
 const entries = new Map();
 
-const normalizeSteamAppId = value => {
-  if (typeof steamService.normalizeSteamAppId === "function") {
-    return steamService.normalizeSteamAppId(value);
-  }
-  if (typeof value === "number") {
-    return Number.isSafeInteger(value) && value > 0 ? String(value) : null;
-  }
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (!/^\d{1,11}$/.test(trimmed)) return null;
-    const numeric = Number(trimmed);
-    return Number.isSafeInteger(numeric) && numeric > 0 ? String(numeric) : null;
-  }
-  return null;
-};
+const normalizeSteamAppId = value => steamService.normalizeSteamAppId?.(value) ?? null;
 
 const steamPortraitCoverUrl = appId =>
   steamService.formatImageUrl(
